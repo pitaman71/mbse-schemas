@@ -66,7 +66,8 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
 2. **Adjacencies that project** (done, with `project(name)` and `at(key)` as methods, as amended): an adjacency member iterates its entries, projects them by its relation's links and
    properties, and indexes by its `unique` clause's key; entries written sorted by that key.
 3. **Lists as adjacencies** (3a done: one-link relations, open relations as lists, reading deduplicated, value
-   objects with adjacencies in one-link entries): `OfIndexed` removed; positional and keyed lists, extents and shapes as relations, and the
+   objects with adjacencies in one-link entries; 3c done: the meta-schemas' own lists as adjacencies, in declaration
+   order, a module's schemas keyed by name, and `OfApply` binding by name only): `OfIndexed` removed; positional and keyed lists, extents and shapes as relations, and the
    meta-schemas' own lists as adjacencies, which changes the module format.
 4. **`OfName`, `Intersects` and `Unions`**: `OfUnion` and `OfIntersection` removed; flat in memory, tagged by
    `variant_name` on the wire; subsumption; refinement by adding entries from another module.

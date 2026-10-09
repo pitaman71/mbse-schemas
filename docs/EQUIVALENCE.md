@@ -95,6 +95,7 @@ noticed.
 | Errors | built-in exceptions | built-in `TypeError`; `ValueError`, `AttributeError`, `KeyError`, `LookupError`, `NotImplementedError` from `Errors` | JavaScript lacks the others | throughout |
 | Callable entry points | objects with `__call__` | functions with the per-kind forms attached | no callable instances | PLN-01 |
 | Keyword arguments | `indent=2`, `closed=True` | `{ indent: 2 }`, `{ closed: true }` (`Plain.ReadOptions`) | no keyword arguments | JSN-04, PLN-16 |
+| Arguments of an application by name | `.arguments(rows=2, cols=3)` | `.arguments({ rows: 2n, cols: 3n })`, or a `Map` | no keyword arguments | PAR-03 |
 | A number kept as its text | `Plain.Number`, `float(number)`, compared with `==` and hashable | `Plain.Number` (the class `PlainNumber`, which messages name `Number`), `Number(number)`, frozen, compared by its `text` | no operator overloading; `Number` is JavaScript's own name | JSN-11, YML-01 |
 | What no schema declares | `Proxies.undeclared(value)` is a read-only `Mapping` (a `MappingProxyType` of a copy); builders' and visitors' `undeclared` pass a `dict` | `Proxies.undeclared(value)` is a copy, typed `ReadonlyMap`; they pass a `Map` | JavaScript has no read-only map at runtime, so a copy is what keeps the instance's own | PRX-19, PLN-16 |
 | Equality key of plain data | `Visitors.wire_key` | `Visitors.wireKey` (and `Visitors._copyPlain`, for what Python's `copy.deepcopy` does) | each language's naming | JSN-11 |

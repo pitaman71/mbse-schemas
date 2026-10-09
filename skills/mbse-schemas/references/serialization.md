@@ -54,6 +54,8 @@ module, then in the store. A schema that refers to itself must be named.
 - JSON is strict. YAML is read with the 1.2 core schema, so `no` is a string (no "Norway problem").
 - Nothing is coerced: `1`, `1.0` and `true` are different values, and a wrong type is an error. A number that is not
   an integer is read as a `Plain.Number`, which keeps its text, so plain data no schema types is written back as read.
+- An adjacency's entries are written sorted by the key its relation declares from that end, where the key's values
+  are ordered (numbers, strings, booleans); otherwise in the order they were added.
 - Reading is open-world by default: a property no schema declares is kept, written back after the declared ones, and
   read with `Proxies.undeclared(obj)`; validation's `Check` reports it as unknown. Reading with `closed=True`
   (`{ closed: true }` in TypeScript) refuses it with `DecodeError`.

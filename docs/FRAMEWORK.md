@@ -101,6 +101,10 @@ No cardinality is assumed by default. A relation declares cardinality with zero 
 is a set of its links and properties. `unique(S)` means that the links and properties not in `S`, taken together,
 determine the values of `S`: any two entries that agree on everything outside `S` must also agree on `S`.
 Equivalently, the links and properties outside `S` form a key. Each clause is a separate constraint, so any combination of keys can be expressed.
+Seen from one link, `me`, a clause whose complement holds `me` keys the entries by the rest of that complement:
+`Schemas.OfRelation.Data.keys(me)` lists those keys in declaration order, and `key(me)` is the first, which an
+adjacency is indexed by (`at`), its entries sorted by on the wire, and `Paths` name them by (the first key a path
+can write).
 
 - Pure ownership, where each child has at most one parent:
   `.links(parent, child).unique(parent)`
@@ -312,8 +316,13 @@ in-memory cache slices.
   are read-only attributes (`entry.owner`, `entry.phone`, `entry.label`). Generated classes (mbse-codegen-*) have the
   same members, so code that reads objects works on proxies and generated classes alike, as Resolved specifies
   (Adjacencies): an entry is a `Proxies.OfEntry.Data`. Any iterable will do; a set sorted by a comparator, which
-  would serve retrieval, is an open question. On the wire, an entry is written in its
-  adjacency's form, without the link the adjacency implies.
+  would serve retrieval, is an open question. A proxy's adjacency (`Proxies.OfAdjacency.Data`) also has
+  `project(name)`, each entry's link or property `name` in order, and `at(key)`, the entry with the key its relation
+  declares from this end (`Schemas.OfRelation.Data.key`), a `KeyError` for none and a `TypeError` where the relation
+  declares none (in TypeScript it replaces the array's own `at(index)`). On the wire, an entry is written in its
+  adjacency's form, without the link the adjacency implies, and an adjacency's entries are written sorted by that key
+  where every entry holds it as values of one ordered type (booleans false first, numbers by value, strings by code
+  point), and in the order they were added otherwise (a key holding a link, an entry without one).
 
 ## Typed bindings
 
@@ -862,10 +871,11 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
 - Multi-object snapshot naming: confirm `Plain.ToPlain(store).Reachable(schema, value)` /
   `Plain.FromPlain(store).Reachable(schema, plain)` (still marked PROPOSED in the example).
 - Snapshot determinism: must two serializations of the same state produce identical output? Entries are now written
-  with links and properties in the relation's declared order, but symbols are numbered in first-reference order, and
-  entry order within an adjacency depends on history, so a round trip can renumber symbols (see the `FamilyTree` and
-  `University` examples, which compare snapshots up to renumbering). Full determinism would need a canonical entry
-  order.
+  with links and properties in the relation's declared order, and an adjacency's entries sorted by its key where the
+  key is of ordered values, but symbols are numbered in first-reference order, and other adjacencies' entry order
+  depends on history, so a round trip can renumber symbols (see the `FamilyTree` and `University` examples, which
+  compare snapshots up to renumbering). Full determinism would need a canonical order for entries keyed by links, or
+  not keyed at all.
 - Uniqueness is global to a relation, but `Validators.Validate(...).Reachable` checks it only over the entries
   reachable from what was validated. Entries in another component that share only property values can go unchecked.
   Is a relation-wide check needed?
@@ -957,6 +967,18 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
     adjacency's named members are its relation's links and properties (`contact.tags.value`, a list's values), and
     nothing else of its own (in Python, dunders only; in TypeScript, symbols); indexing gives the entry (`tags[0]`);
     entries are added through the owner's builder;
+  - amended, as the user agreed: projection is a method, `project(name)` ("perhaps projection should be a method
+    `.project(name)` rather than an attribute of the adjacency"), and lookup by key is `at(key)` (a `KeyError` for
+    none), so no link or property name can collide with anything; the adjacency member stays a tuple (a frozen array
+    in TypeScript) of its entries, indexed by position, with these two methods. An adjacency's key is the
+    complement of the first `unique(S)` clause, in declaration order, whose complement holds the owner's link, less
+    that link; with no such clause, or an empty key, there is no `at`;
+  - `Paths` reads `unique(S)` backwards (`S` as the key, where the links and properties outside `S` are), which the
+    user confirmed is wrong; it is fixed to read keys as adjacencies do (`OfRelation.Data.keys(me)`, the first of them a
+    path can write), and paths, not identities, keep naming objects for transforms (the user: "we can keep paths"):
+    identities do not survive a reload, and paths survive a model rebuilt from its source. Relations declared with the
+    backwards reading (mbse-codegen-python's `Codegen.Defined`, `unique(output, name)`) are corrected where their
+    repositories adopt this release;
   - the palette models a standard, ISO/IEC 11404 (General-Purpose Datatypes), rather than inventing one, as the user
     agreed: 11404 characterizes a datatype by its values and properties (its conceptual notion), apart from its
     implementation in an environment, which is what dialects of IEEE 754, IEEE 1164 and each language's built-ins

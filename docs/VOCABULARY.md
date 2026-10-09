@@ -65,7 +65,8 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
    unknown.
 2. **Adjacencies that project** (done, with `project(name)` and `at(key)` as methods, as amended): an adjacency member iterates its entries, projects them by its relation's links and
    properties, and indexes by its `unique` clause's key; entries written sorted by that key.
-3. **Lists as adjacencies**: `OfIndexed` removed; positional and keyed lists, extents and shapes as relations, and the
+3. **Lists as adjacencies** (3a done: one-link relations, open relations as lists, reading deduplicated, value
+   objects with adjacencies in one-link entries): `OfIndexed` removed; positional and keyed lists, extents and shapes as relations, and the
    meta-schemas' own lists as adjacencies, which changes the module format.
 4. **`OfName`, `Intersects` and `Unions`**: `OfUnion` and `OfIntersection` removed; flat in memory, tagged by
    `variant_name` on the wire; subsumption; refinement by adding entries from another module.
@@ -75,6 +76,10 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
 7. **The release**, a minor version.
 
 ## Open questions
+
+- **A value object held by an entry of a relation of two or more links, with adjacencies.** The entry is written under
+  each object it links, so the value object is too, with one `$id`; reading would count the copies as one object, as
+  it counts the entry once. Until then, only a one-link relation's entries may hold value objects with adjacencies.
 
 - **The 11404 dialect**: checked against the standard's text (the list as recalled: primitives boolean, state,
   enumerated, character, ordinal, date-and-time, integer, rational, scaled, real, complex and void, with their

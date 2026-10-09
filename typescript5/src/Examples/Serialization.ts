@@ -179,7 +179,14 @@ const badSnapshots: PlainData[] = [
   mutated((s) => (objectsIn(s).get(root) as PlainMap).set("colour", "red")), // not a property or adjacency
   mutated((s) => (pricesOf(s)[0] as PlainMap).set("discount", 5n)), // not a link or property
 ];
-for (const snapshot of badSnapshots) raises(DecodeError, () => from_plain.Reachable(Product, snapshot));
+for (const snapshot of badSnapshots) { // read closed: what the schemas do not declare is refused too
+  raises(DecodeError, () => from_plain.Reachable(Product, snapshot, { closed: true }));
+}
+
+// Read open, by default, what the schemas do not declare is kept, and written back as it was read.
+const extended = mutated((s) => (objectsIn(s).get(root) as PlainMap).set("colour", "red"));
+assert(equal(Proxies.undeclared(from_plain.Reachable(Product, extended)), map({ colour: "red" })));
+assert(equal(Plain.ToPlain(store).Reachable(Product, from_plain.Reachable(Product, extended) as Instance), extended));
 
 // A single-object snapshot leaves references unresolved, so it cannot be deserialized on its own.
 raises(DecodeError, () => from_plain(Product, Plain.ToPlain(store)(Product, widget)));

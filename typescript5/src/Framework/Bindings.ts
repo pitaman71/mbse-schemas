@@ -15,8 +15,9 @@
  *   instance of each singleton schema, made by its builder.
  *
  * A state holds each property's value, natives as natives and other values in their plain form (an absent property
- * has no key, and a builder drops the keys whose value is null), and each adjacency's entries, each an `Entry` of its
- * links (the linked instances) and its properties. A binding may also declare `fixed` properties, whose value is the
+ * has no key, and a builder drops the keys whose value is null), each adjacency's entries, each an `Entry` of its
+ * links (the linked instances) and its properties, and the properties its schema does not declare (`undeclared`, plain
+ * data), as an entry does too. A binding may also declare `fixed` properties, whose value is the
  * class's (a tag), so that writing another throws; `exclusive` groups of properties, of which a state holds at most
  * one, so that writing one clears the others; and `implied` adjacencies, whose entries the other ends imply, so that
  * the builder ignores entries added to them.
@@ -30,16 +31,19 @@ import * as Schemas from "./Schemas.js";
 import * as Stores from "./Stores.js";
 import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfIndexed, OfIntersection, OfLink, OfNative, OfObject,
   OfProperty, OfUnion, Visitable } from "./Visitors.js";
+import { _copyPlain } from "./Visitors.js";
 
 /** One entry of an adjacency, seen from the instance: its other links and its properties. */
 export class Entry {
-  constructor(readonly links: Map<string, unknown> = new Map(), readonly properties: Map<string, unknown> = new Map()) {}
+  constructor(readonly links: Map<string, unknown> = new Map(), readonly properties: Map<string, unknown> = new Map(),
+    readonly undeclared: Map<string, unknown> = new Map()) {}
 }
 
 /** An instance's data in its schema's terms: property values by name (natives as natives, other values in their
  * plain form; an absent property has no key), and entries by adjacency name. */
 export class State {
-  constructor(public values: Map<string, unknown> = new Map(), readonly entries: Map<string, Entry[]> = new Map()) {}
+  constructor(public values: Map<string, unknown> = new Map(), readonly entries: Map<string, Entry[]> = new Map(),
+    readonly undeclared: Map<string, unknown> = new Map()) {}
 }
 
 /** What a binding may declare beyond its functions. */
@@ -90,6 +94,7 @@ export function accept(binding: Binding, instance: unknown, visitor: OfObject): 
       visitor.adjacency(name, (a) => a.add((x) => fill(x, adjacency.relation as Schemas.OfRelation.Data, entry)));
     }
   }
+  if (state.undeclared.size > 0) visitor.undeclared((held) => { for (const [k, v] of _copyPlain(state.undeclared)) held.set(k, v); });
 }
 
 function fill(visitor: OfEntry, relation: Schemas.OfRelation.Data, entry: Entry): void {
@@ -100,6 +105,7 @@ function fill(visitor: OfEntry, relation: Schemas.OfRelation.Data, entry: Entry)
       visitor.property(name, (p) => p.value((a) => writeValue(a, schema, value)));
     }
   }
+  if (entry.undeclared.size > 0) visitor.undeclared((held) => { for (const [k, v] of _copyPlain(entry.undeclared)) held.set(k, v); });
 }
 
 function sameNative(a: unknown, b: unknown): boolean {
@@ -124,6 +130,7 @@ class _NativeSlot implements OfProperty, OfAny, OfNative {
   }
 
   has(): boolean {
+    if (this.schema.type === null) return this.values.has(this.slotName); // plain data, of a type this cannot read
     return Schemas.isNativeOf(this.schema.type, this.values.get(this.slotName));
   }
 
@@ -138,7 +145,10 @@ class _NativeSlot implements OfProperty, OfAny, OfNative {
   }
 
   set(value: Native): this {
-    this.check(value);
+    if (this.schema.type === null) this.schema.to_plain(value);
+    else if (!Schemas.isNativeOf(this.schema.type, value)) {
+      throw new TypeError(`expected ${tokenName(this.schema.type)}, got ${typeName(value)}`);
+    }
     for (const other of this.group) this.values.delete(other);
     this.values.set(this.slotName, value);
     return this;
@@ -265,6 +275,11 @@ class _EntrySlot implements OfEntry {
     this.entry.properties.delete(name);
     return this;
   }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): this {
+    callback(this.entry.undeclared);
+    return this;
+  }
 }
 
 /** `Visitors.OfAdjacency` over one adjacency of a builder; an implied one keeps no entries. */
@@ -387,6 +402,11 @@ export class Builder implements OfObject {
 
   /** A bound class's instances are reference objects, so there is nothing to identify. */
   identify(_value: Visitable): this {
+    return this;
+  }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): this {
+    callback(this.state.undeclared);
     return this;
   }
 }

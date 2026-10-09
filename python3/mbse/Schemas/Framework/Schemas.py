@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Generic, TypeVar
 
 from .Errors import DecodeError
-from .Visitors import Native
+from .Visitors import Native, Number
 
 __all__ = [
     "OfAny",
@@ -346,10 +346,16 @@ class _NativeData(_Reflected):
             problems.append("a width is in bits or in bytes, not both")
         return problems
 
-    def to_plain(self, value: Native) -> int | float | str | bool:
+    def to_plain(self, value: Native) -> Any:
         """Converts a native value to plain data that every text encoding can hold: `bytes` become base64 text, and
-        non-finite floats become the strings 'NaN', 'Infinity' and '-Infinity'."""
-        host = self.host()
+        non-finite floats become the strings 'NaN', 'Infinity' and '-Infinity'. A value of a token this implementation
+        cannot read is plain data already, written as it is."""
+        if self.type is None:
+            if not is_plain(value):
+                raise TypeError(f"{self.token} has no type in this implementation, so its value is plain data, "
+                                f"got {type(value).__name__}")
+            return value
+        host = self.type
         if type(value) is not host:
             raise TypeError(f"expected {host.__name__}, got {type(value).__name__}")
         if isinstance(value, bytes):
@@ -384,11 +390,13 @@ class _NativeData(_Reflected):
             raise DecodeError(f"{self.token} has no type in this implementation")
         return self.type
 
-    def from_plain(self, plain: object) -> Native:
-        """Converts plain data back to a native value. Distinct native types are never coerced into each other.
-        Plain data that does not hold such a value, or a token this implementation cannot read, raises
-        `Errors.DecodeError`."""
-        host = self._host_for_decoding()
+    def from_plain(self, plain: object) -> Any:
+        """Converts plain data back to a native value. Distinct native types are never coerced into each other; a
+        float is read from a `Number` too. Plain data that does not hold such a value raises `Errors.DecodeError`. A
+        token this implementation cannot read holds its plain data as it is (see `Visitors.Number`)."""
+        if self.type is None:
+            return plain
+        host = self.type
         if host is bytes:
             if not isinstance(plain, str):
                 raise DecodeError(f"expected base64 text for bytes, got {type(plain).__name__}")
@@ -396,6 +404,8 @@ class _NativeData(_Reflected):
                 return base64.b64decode(plain, validate=True)
             except binascii.Error:
                 raise DecodeError("invalid base64 text") from None
+        if host is float and isinstance(plain, Number):
+            return float(plain)
         if host is float and isinstance(plain, str):
             if plain not in _NON_FINITE:
                 raise DecodeError(f"expected a float or one of {sorted(_NON_FINITE)}, got {plain!r}")
@@ -406,6 +416,16 @@ class _NativeData(_Reflected):
 
 
 _NON_FINITE = {"NaN": math.nan, "Infinity": math.inf, "-Infinity": -math.inf}
+
+
+def is_plain(value: Any) -> bool:
+    """Whether `value` is plain data: None, a bool, an int, a float, a `Number`, a str, or a list or str-keyed dict of
+    plain data."""
+    if type(value) is list:
+        return all(is_plain(item) for item in value)
+    if type(value) is dict:
+        return all(isinstance(key, str) and is_plain(item) for key, item in value.items())
+    return value is None or type(value) in (bool, int, float, str, Number)
 
 
 class _NativeBuilder(_NamedBuilder[_NativeData]):

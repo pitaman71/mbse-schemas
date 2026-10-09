@@ -23,6 +23,7 @@ import type { PlainData, PlainMap } from "./Plain.js";
 import { pyFloat, repr, typeName } from "./Repr.js";
 import type * as Schemas from "./Schemas.js";
 import type * as Stores from "./Stores.js";
+import { PlainNumber } from "./Visitors.js";
 import type { Native, Visitable } from "./Visitors.js";
 
 // --- Dumping ---
@@ -86,6 +87,7 @@ function scalar(value: PlainData): string {
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "number") return scalarFloat(value);
   if (typeof value === "string") return scalarString(value);
+  if (value instanceof PlainNumber) return value.text;
   throw new TypeError(`cannot represent ${typeName(value)} as a YAML scalar`);
 }
 
@@ -145,7 +147,11 @@ const STR = CORE_PREFIX + "str";
 const SEQ = CORE_PREFIX + "seq";
 const MAP = CORE_PREFIX + "map";
 
-const OPTIONS = { version: "1.2", schema: "core", intAsBigInt: true, uniqueKeys: false, merge: false } as const;
+/** A float is read as a `PlainNumber`, its text kept. */
+const asNumber = (tags: Y.Tags): Y.Tags => tags.map((tag) => typeof tag === "object" && tag.tag === CORE_PREFIX + "float"
+  ? { ...(tag as Y.ScalarTag), resolve: (text: string) => new PlainNumber(text) } : tag);
+
+const OPTIONS = { version: "1.2", schema: "core", intAsBigInt: true, uniqueKeys: false, merge: false, customTags: asNumber } as const;
 
 /** The line and column of UTF-16 offset `offset`, counting line breaks as PyYAML's marks do, columns in code points. */
 function position(text: string, offset: number): { line: number; column: number } {
@@ -232,7 +238,8 @@ class Checker {
         if (Y.isSeq(key)) this.problem("keys must be strings, got a sequence", offset);
         else if (Y.isMap(key)) this.problem("keys must be strings, got a mapping", offset);
         else if (Y.isScalar(key) && typeof key.value !== "string") {
-          this.problem(`keys must be strings, got ${typeName(key.value)} ${repr(key.value)}`, offset);
+          const value = key.value instanceof PlainNumber ? Number(key.value) : key.value; // named as it reads
+          this.problem(`keys must be strings, got ${typeName(value)} ${repr(value)}`, offset);
         } else if (Y.isScalar(key) && seen.has(key.value as string)) {
           this.problem(`duplicate key ${repr(key.value)}`, offset);
         } else if (Y.isScalar(key)) {
@@ -300,19 +307,22 @@ export function ToYAML(store: Stores.Store): ToYAMLCall {
 }
 
 export interface FromYAMLCall {
-  (schema: unknown, text: string | Uint8Array): unknown;
+  (schema: unknown, text: string | Uint8Array, options?: Plain.ReadOptions): unknown;
   OfNative(schema: Schemas.OfNative.Data, text: string | Uint8Array): Native;
-  OfObject(schema: Schemas.OfObject.Data, text: string | Uint8Array): unknown;
-  Reachable(schema: Schemas.OfObject.Data, text: string | Uint8Array): unknown;
+  OfObject(schema: Schemas.OfObject.Data, text: string | Uint8Array, options?: Plain.ReadOptions): unknown;
+  Reachable(schema: Schemas.OfObject.Data, text: string | Uint8Array, options?: Plain.ReadOptions): unknown;
 }
 
-/** Decodes YAML, building objects in `store`: `FromYAML(store)(schema, text)`. */
+/** Decodes YAML, building objects in `store`: `FromYAML(store)(schema, text)`; `{ closed: true }` refuses properties
+ * no schema declares. */
 export function FromYAML(store: Stores.Store): FromYAMLCall {
   const plain = Plain.FromPlain(store);
-  const call = (schema: unknown, text: string | Uint8Array): unknown => plain(schema, loads(text));
+  const call = (schema: unknown, text: string | Uint8Array, options: Plain.ReadOptions = {}): unknown => plain(schema, loads(text), options);
   return Object.assign(call, {
     OfNative: (schema: Schemas.OfNative.Data, text: string | Uint8Array) => plain.OfNative(schema, loads(text)),
-    OfObject: (schema: Schemas.OfObject.Data, text: string | Uint8Array) => plain.OfObject(schema, loads(text)),
-    Reachable: (schema: Schemas.OfObject.Data, text: string | Uint8Array) => plain.Reachable(schema, loads(text)),
+    OfObject: (schema: Schemas.OfObject.Data, text: string | Uint8Array, options: Plain.ReadOptions = {}) =>
+      plain.OfObject(schema, loads(text), options),
+    Reachable: (schema: Schemas.OfObject.Data, text: string | Uint8Array, options: Plain.ReadOptions = {}) =>
+      plain.Reachable(schema, loads(text), options),
   });
 }

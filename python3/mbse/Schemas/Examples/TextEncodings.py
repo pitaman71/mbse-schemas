@@ -83,9 +83,10 @@ sample = (
     .create()
 )
 plain = Plain.ToPlain(store)(Reading, sample)
-assert JSON.loads(JSON.ToJSON(store)(Reading, sample)) == plain
-assert YAML.loads(YAML.ToYAML(store)(Reading, sample)) == plain
-assert JSON.loads(JSON.ToJSON(store)(Reading, sample, indent=2)) == plain  # formatting does not change content
+# The text encodings read a float as a Number, which keeps the text written, so they compare by that text.
+assert JSON.loads(JSON.ToJSON(store)(Reading, sample)) == JSON.loads(JSON.dumps(plain))
+assert YAML.loads(YAML.ToYAML(store)(Reading, sample)) == YAML.loads(YAML.dumps(plain))
+assert JSON.loads(JSON.ToJSON(store)(Reading, sample, indent=2)) == JSON.loads(JSON.dumps(plain))  # formatting does not change content
 
 for back in (from_json(Reading, JSON.ToJSON(store)(Reading, sample)), from_yaml(Reading, YAML.ToYAML(store)(Reading, sample))):
     assert (back.observed, back.quality, back.valid, back.raw, back.note) == (

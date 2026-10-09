@@ -26,6 +26,15 @@ export function raises(errors: Function | Function[], block: () => unknown, matc
   throw new Error(`AssertionError: expected one of ${expected.map((e) => e.name).join(", ")}`);
 }
 
+/** Plain data with each `Plain.Number` (a non-integer as JSON or YAML wrote it) as the float it reads as, so that what a
+ * text encoding read compares with what Plain wrote. */
+export function floats(plain: unknown): any {
+  if (plain instanceof Plain.Number) return Number(plain);
+  if (Array.isArray(plain)) return plain.map(floats);
+  if (plain instanceof Map) return new Map([...plain].map(([key, item]) => [key, floats(item)]));
+  return plain;
+}
+
 /** Property Spec for a native-typed property. */
 export function text(name: string, native: unknown = String) {
   return (prop: any) => prop.name(name).of((t: any) => t.as_native(native));
@@ -52,6 +61,9 @@ export function equal(a: unknown, b: unknown): boolean {
   }
   if (typeof a === "boolean" || typeof b === "boolean" || a === null || b === null || typeof a === "string") return a === b;
   if (a instanceof Uint8Array && b instanceof Uint8Array) return Buffer.from(a).equals(Buffer.from(b));
+  if (a instanceof Plain.Number || b instanceof Plain.Number) {
+    return a instanceof Plain.Number && b instanceof Plain.Number && a.text === b.text; // as Python's Number.__eq__
+  }
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => equal(item, b[i]));
   if (a instanceof Map && b instanceof Map) return a.size === b.size && [...a].every(([k, v]) => b.has(k) && equal(v, b.get(k)));
   return a === b;
@@ -60,7 +72,8 @@ export function equal(a: unknown, b: unknown): boolean {
 /** Map literal from an object literal, recursively (keys stay in literal order). */
 export function map(value: unknown): any {
   if (Array.isArray(value)) return value.map(map);
-  if (value !== null && typeof value === "object" && !(value instanceof Map) && !(value instanceof Uint8Array)) {
+  if (value !== null && typeof value === "object" && !(value instanceof Map) && !(value instanceof Uint8Array)
+    && !(value instanceof Plain.Number)) {
     return new Map(Object.entries(value).map(([k, v]) => [k, map(v)]));
   }
   return value;
@@ -193,13 +206,13 @@ export const PROTOCOLS: Record<string, Record<string, number>> = {
   OfAny: { as_native: 1, as_object: 1, as_union: 1, as_intersection: 1, as_indexed: 1 },
   OfNative: { has: 0, get: 0, set: 1, clear: 0 },
   OfProperty: { name: 0, has: 0, value: 1, clear: 0 },
-  OfObject: { properties: 1, has: 1, property: 2, clear: 1, adjacencies: 1, adjacency: 2, identify: 1 },
+  OfObject: { properties: 1, has: 1, property: 2, clear: 1, adjacencies: 1, adjacency: 2, identify: 1, undeclared: 1 },
   OfAdjacency: { name: 0, me: 0, entries: 1, add: 1, remove: 1 },
-  OfEntry: { links: 1, link: 2, properties: 1, has: 1, property: 2, clear: 1 },
+  OfEntry: { links: 1, link: 2, properties: 1, has: 1, property: 2, clear: 1, undeclared: 1 },
   OfLink: { name: 0, target: 1, set: 1 },
   OfRelation: { links: 1, entries: 1 },
-  OfUnion: { properties: 1, has: 1, property: 2, clear: 1 },
-  OfIntersection: { properties: 1, has: 1, property: 2, clear: 1 },
+  OfUnion: { properties: 1, has: 1, property: 2, clear: 1, undeclared: 1 },
+  OfIntersection: { properties: 1, has: 1, property: 2, clear: 1, undeclared: 1 },
   OfIndexed: { items: 1, item: 2, append: 1, remove: 1, clear: 0, pairs: 1, at: 2, put: 2, discard: 1 },
   OfItem: { key: 1, value: 1 },
   Visitable: { identity: 0, schema_name: 0, owner: 0, accept: 1 },

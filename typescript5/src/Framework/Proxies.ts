@@ -30,6 +30,11 @@
  * value, a value object or an item's Spec (`.tags(["a", "b"])`), or with a Spec that receives the list's builder, a
  * `Visitors.OfIndexed` starting from the items set. The value objects in a list belong to the list's owner. A keyed list
  * is read as a read-only mapping (`Proxies.OfIndexed.Map`) and set with a Map or `[key, value]` pairs.
+ *
+ * The properties of an object, a value object or an entry that its schema does not declare, kept when reading open-world
+ * data, are read with `Proxies.undeclared(value)`, a read-only map from name to plain value, and set through a
+ * builder's `undeclared(callback)`. A name its schema declares, or one starting with `$`, is refused when the builder is
+ * finalized.
  */
 
 
@@ -38,6 +43,7 @@ import { AttributeError, item, LookupError, NotImplementedError, ValueError } fr
 import { repr, sortedStrings, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
 import * as Stores from "./Stores.js";
+import { _copyPlain, PlainNumber, wireKey } from "./Visitors.js";
 import type { Callback, Native, OfAdjacency, OfAny, OfEntry as EntryVisitor, OfIndexed as IndexedVisitor, OfIntersection, OfItem, OfLink, OfNative,
   OfObject as ObjectVisitor, OfProperty, OfUnion, Visitable } from "./Visitors.js";
 
@@ -163,12 +169,13 @@ export function nativeKey(value: unknown): string {
   if (isRecord(value)) {
     const state = stateOf(value);
     const values = sortedStrings(state.values.keys()).map((name) => [name, nativeKey(state.values.get(name))]);
-    return `object:${schemaId(state.schema)}:${JSON.stringify(values)}`;
+    return `object:${schemaId(state.schema)}:${JSON.stringify(values)}:${wireKey(state.undeclared)}`;
   }
   if (value instanceof IndexedMap) {
     return `map:${JSON.stringify(sortedStrings([...value.entries()].map(([k, v]) => JSON.stringify([nativeKey(k), nativeKey(v)]))))}`;
   }
   if (Array.isArray(value)) return `list:${JSON.stringify(value.map((item) => nativeKey(item)))}`;
+  if (value === null || value instanceof Map || value instanceof PlainNumber) return `plain:${wireKey(value)}`; // for a type this cannot read
   if (typeof value === "number") {
     if (Number.isNaN(value)) return "float:nan";
     floatView.setFloat64(0, value);
@@ -180,7 +187,7 @@ export function nativeKey(value: unknown): string {
   if (value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype) {
     return `bytes:${toHex(value)}`;
   }
-  throw new TypeError(`an entry property must be a native value, a list or a value object, got ${typeName(value)}`);
+  throw new TypeError(`an entry property must be a native value, a list, a value object or plain data, got ${typeName(value)}`);
 }
 
 /** An entry of a relation, shared by the objects it links: read through `view`, a proxy whose read-only attributes are
@@ -189,10 +196,11 @@ export function nativeKey(value: unknown): string {
 class Entry {
   #view: unknown = null;
 
-  constructor(readonly relation: RelationSchema, readonly links: Map<string, Visitable>, readonly properties: Map<string, Native>) {}
+  constructor(readonly relation: RelationSchema, readonly links: Map<string, Visitable>, readonly properties: Map<string, Native>,
+    readonly undeclared: Map<string, unknown> = new Map()) {}
 
   get view(): unknown {
-    this.#view ??= new Proxy(this, {
+    if (this.#view === null) entryViews.set(this.#view = new Proxy(this, {
       get(t, prop, receiver) {
         if (typeof prop === "symbol") return Reflect.get(t, prop, receiver);
         if (t.links.has(prop)) return t.links.get(prop);
@@ -202,16 +210,19 @@ class Entry {
         throw new AttributeError(prop);
       },
       set: () => { throw new AttributeError("entries are read-only; use a builder"); },
-    });
+    }) as object, this);
     return this.#view;
   }
 
   key(): string {
     const links = [...this.links].map(([name, target]) => [name, target.identity()] as const).sort(byName);
     const props = [...this.properties].map(([name, value]) => [name, nativeKey(value)] as const).sort(byName);
-    return JSON.stringify([links, props]);
+    return JSON.stringify([links, props, wireKey(this.undeclared)]);
   }
 }
+
+/** The entry behind each entry's view. */
+const entryViews = new WeakMap<object, Entry>();
 
 function byName(a: readonly [string, unknown], b: readonly [string, unknown]): number {
   return a[0] < b[0] ? -1 : 1; // names within an entry are unique
@@ -268,6 +279,7 @@ const instanceTargets = new WeakMap<object, ObjectTarget>();
 class ObjectTarget {
   readonly id = ++nextIdentity;
   readonly values = new Map<string, unknown>();
+  undeclared = new Map<string, unknown>();
   /** The entries linking this object, by relation and key. */
   readonly adjacent = new Map<RelationSchema, Map<string, Entry>>();
   proxy!: Instance;
@@ -286,10 +298,12 @@ class ObjectTarget {
     return null;
   }
 
-  /** Writes properties in the schema's declared order, then entries adjacency by adjacency. */
+  /** Writes properties in the schema's declared order, then entries adjacency by adjacency, then the properties the
+   * schema does not declare. */
   accept(visitor: ObjectVisitor): void {
     writeProperties(visitor, this.schema, this.values);
     writeAdjacencies(visitor, this.proxy, this.schema);
+    writeUndeclared(visitor, this.undeclared);
   }
 
   [INSPECT](): string {
@@ -307,6 +321,33 @@ class ObjectTarget {
 
 const INSTANCE_METHODS = new Set(["identity", "schema_name", "owner", "accept"]);
 
+function writeUndeclared(visitor: { undeclared(callback: (held: Map<string, unknown>) => unknown): unknown },
+  held: Map<string, unknown>): void {
+  if (held.size > 0) visitor.undeclared((out) => { for (const [name, value] of held) out.set(name, _copyPlain(value)); });
+}
+
+/** The properties of an instance, a value object or an entry that its schema does not declare: a read-only map from
+ * name to plain value, in the order read. */
+export function undeclared(value: unknown): ReadonlyMap<string, unknown> {
+  const held = (instanceTargets.get(value as object) ?? recordTargets.get(value as object) ?? entryViews.get(value as object))
+    ?.undeclared;
+  if (held === undefined) {
+    throw new TypeError(`expected a proxy instance, a value object or an entry, got ${typeName(value)}`);
+  }
+  return _copyPlain(held);
+}
+
+/** The undeclared properties a builder holds, refusing a name the schema declares or one starting with `$`. */
+function checkedUndeclared(held: Map<string, unknown>, declared: (name: string) => boolean): Map<string, unknown> {
+  for (const [name, value] of held) {
+    const why = typeof name !== "string" ? "it is not a str"
+      : name.startsWith("$") ? "a name starting with '$' is the wire format's"
+        : declared(name) ? "its schema declares it"
+          : Schemas.isPlain(value) ? null : `its value is not plain data, got ${typeName(value)}`;
+    if (why !== null) throw new ValueError(`${repr(name)} cannot be an undeclared property: ${why}`);
+  }
+  return _copyPlain(held);
+}
 /** Writes the entries linking `target`, adjacency by adjacency; a value object not yet placed has none. */
 function writeAdjacencies(visitor: ObjectVisitor, target: Visitable, schema: ObjectSchema): void {
   for (const [adjacencyName, adjacency] of schema.adjacencies) {
@@ -371,11 +412,13 @@ function flattens(type: unknown): boolean {
   return schema instanceof Schemas.OfIndexed.Data && flattens(schema.item);
 }
 
-/** A value as code reads it: a flat union's value as its branch's value, in a list too. */
+/** A value as code reads it: a flat union's value as its branch's value, in a list too; one holding no branch it
+ * declares, only undeclared properties, as itself. */
 function view(value: unknown, type: unknown): unknown {
   if (!flattens(type)) return value;
   const schema = Schemas.structure(type);
   if (schema instanceof Schemas.OfUnion.Data) {
+    if ((recordTargets.get(value as object) as RecordTarget).values.size === 0) return value;
     const [[branch, held]] = [...(recordTargets.get(value as object) as RecordTarget).values] as [[string, unknown]];
     return view(held, (schema.properties.get(branch) as Schemas.OfUnion.Branch).type);
   }
@@ -525,7 +568,7 @@ class RecordTarget {
 
   constructor(readonly schema: RecordSchema, readonly values: Map<string, unknown>,
     public pending: Map<string, _EntryBuilder[]> = new Map(), readonly source: ValueObject | null = null,
-    readonly copyOf: Visitable | null = null) {}
+    readonly copyOf: Visitable | null = null, public undeclared: Map<string, unknown> = new Map()) {}
 
   identity(): number {
     return this.id;
@@ -548,14 +591,15 @@ class RecordTarget {
     if (this.schema instanceof Schemas.OfObject.Data) visitor.identify(this.proxy);
     writeProperties(visitor, this.schema, this.values);
     if (this.schema instanceof Schemas.OfObject.Data) writeAdjacencies(visitor, this.proxy, this.schema);
+    writeUndeclared(visitor, this.undeclared);
   }
 }
 
 const RECORD_METHODS = new Set(["identity", "schema_name", "owner", "accept"]);
 
 function makeRecord(schema: RecordSchema, values: Map<string, unknown>, pending?: Map<string, _EntryBuilder[]>,
-  source: ValueObject | null = null, copyOf: Visitable | null = null): ValueObject {
-  const target = new RecordTarget(schema, new Map(values), pending, source, copyOf);
+  source: ValueObject | null = null, copyOf: Visitable | null = null, undeclared?: Map<string, unknown>): ValueObject {
+  const target = new RecordTarget(schema, new Map(values), pending, source, copyOf, undeclared);
   const readOnly = (): never => {
     throw new AttributeError(`${noun(schema)}s are read-only; use a builder`);
   };
@@ -687,6 +731,7 @@ function merge(old: ValueObject, edit: ValueObject, mapping: Mapping): void {
   drop([...target.values.values()], [...values.values()]);
   target.values.clear();
   for (const [name, value] of values) target.values.set(name, value);
+  target.undeclared = new Map(stateOf(edit).undeclared);
   if (target.schema instanceof Schemas.OfObject.Data) {
     for (const adjacency of target.schema.adjacencies.values()) {
       discardLinking(adjacency.relation as RelationSchema, adjacency.me, old);
@@ -746,6 +791,7 @@ function writeEntry(visitor: EntryVisitor, entry: Entry, adjacency: AdjacencySch
       visitor.property(name, (p) => p.value((a) => writeValue(a, value)));
     }
   }
+  writeUndeclared(visitor, entry.undeclared);
 }
 
 // --- Builders ---
@@ -827,7 +873,7 @@ export class _AnySlot implements OfAny {
     const builder = makeRecordBuilder(this.schema, isRecord(current) ? current : undefined, this.store);
     callback(builder);
     const target = recordBuilderTargets.get(builder) as RecordBuilderTarget;
-    if (this.schema instanceof Schemas.OfUnion.Data && target.values.size === 0) {
+    if (this.schema instanceof Schemas.OfUnion.Data && target.values.size === 0 && target.held.size === 0) {
       this.values.delete(this.slotName); // a union value without a branch is no value
     } else {
       this.values.set(this.slotName, target.build());
@@ -1085,7 +1131,8 @@ function applyItems(visitor: IndexedVisitor, name: string, schema: unknown, spec
   for (const spec of specs) visitor.append((a) => apply(a, name, schema, spec));
 }
 
-const RECORD_BUILDER_METHODS = new Set(["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify"]);
+const RECORD_BUILDER_METHODS = new Set(["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify",
+  "undeclared"]);
 const recordBuilderTargets = new WeakMap<object, RecordBuilderTarget>();
 
 /** `Visitors.OfObject` for building a value object, starting from `source` if given; also `Visitors.OfUnion` and
@@ -1093,6 +1140,7 @@ const recordBuilderTargets = new WeakMap<object, RecordBuilderTarget>();
  * `.<property>(value or Spec)` and `.<adjacency>(entry Spec)`. Writing a union's branch clears any other. */
 export class RecordBuilderTarget implements ObjectVisitor {
   readonly values: Map<string, unknown>;
+  readonly held: Map<string, unknown>;
   readonly entries = new Map<string, _EntryBuilder[]>();
   readonly member: string;
   readonly source: ValueObject | null;
@@ -1102,6 +1150,7 @@ export class RecordBuilderTarget implements ObjectVisitor {
   constructor(readonly schema: RecordSchema, source?: ValueObject, readonly store: OfStore | null = null) {
     this.source = source ?? null;
     this.values = new Map(source === undefined ? [] : stateOf(source).values);
+    this.held = source === undefined ? new Map() : _copyPlain(stateOf(source).undeclared);
     if (source !== undefined && schema instanceof Schemas.OfObject.Data) loadEntries(this.entries, schema, source);
     this.member = schema instanceof Schemas.OfUnion.Data ? "branch of the union"
       : schema instanceof Schemas.OfIntersection.Data ? "part of the intersection" : "property of the value object";
@@ -1157,8 +1206,15 @@ export class RecordBuilderTarget implements ObjectVisitor {
     return this.proxy;
   }
 
+  undeclared(callback: (held: Map<string, unknown>) => unknown): ObjectVisitor {
+    callback(this.held);
+    return this.proxy;
+  }
+
   build(): ValueObject {
-    return makeRecord(this.schema, this.values, this.entries, this.source, this.copyOf);
+    const names = this.adjacencyNames();
+    const undeclared = checkedUndeclared(this.held, (name) => this.schema.properties.has(name) || names.includes(name));
+    return makeRecord(this.schema, this.values, this.entries, this.source, this.copyOf, undeclared);
   }
 }
 
@@ -1179,6 +1235,7 @@ function loadEntries(entries: Map<string, _EntryBuilder[]>, schema: ObjectSchema
       const state = entryOf(builder);
       for (const [link, target] of entry.links) if (link !== adjacency.me) state.linkValues.set(link, target as LinkValue);
       for (const [key, value] of entry.properties) state.values.set(key, value);
+      for (const [key, value] of _copyPlain(entry.undeclared)) state.held.set(key, value);
       entries.set(name, [...(entries.get(name) ?? []), builder]);
     }
   }
@@ -1236,16 +1293,22 @@ export class _LinkSlot implements OfLink {
   }
 }
 
-const ENTRY_METHODS = new Set(["links", "link", "properties", "has", "property", "clear", "build"]);
+const ENTRY_METHODS = new Set(["links", "link", "properties", "has", "property", "clear", "undeclared", "build"]);
 
 /** `Visitors.OfEntry` for one entry being added through an adjacency. The object's own link (`me`) is filled when
  * the object builder is finalized. DSL: `.<link>(object or Spec)` and `.<property>(value or Spec)`. */
 export class _EntryBuilder implements EntryVisitor {
   readonly linkValues = new Map<string, LinkValue>();
   readonly values = new Map<string, Native>();
+  readonly held = new Map<string, unknown>();
   proxy!: _EntryBuilder;
 
   constructor(private readonly relation: RelationSchema, private readonly me: string, readonly store: OfStore | null = null) {}
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): _EntryBuilder {
+    callback(this.held);
+    return this.proxy;
+  }
 
   private checkLink(name: string): void {
     if (name === this.me || !this.relation.links.includes(name)) {
@@ -1313,7 +1376,9 @@ export class _EntryBuilder implements EntryVisitor {
       if (value === undefined) throw new ValueError(`link ${repr(name)} is not set`);
       links.set(name, value instanceof ObjectBuilderTarget ? value.create() : value);
     }
-    return new Entry(this.relation, links, settle(target, new Map(), this.values, new Map()) as Map<string, Native>); // its value objects belong to `target`
+    const relation = this.relation;
+    const undeclared = checkedUndeclared(this.held, (name) => relation.links.includes(name) || relation.properties.has(name));
+    return new Entry(relation, links, settle(target, new Map(), this.values, new Map()) as Map<string, Native>, undeclared); // its value objects: `target`'s
   }
 }
 
@@ -1378,14 +1443,15 @@ export class _AdjacencySlot implements OfAdjacency {
   }
 }
 
-const BUILDER_METHODS = new Set(["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify", "create",
-  "clone", "update"]);
+const BUILDER_METHODS = new Set(["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify", "undeclared",
+  "create", "clone", "update"]);
 const builderTargets = new WeakMap<object, ObjectBuilderTarget>();
 
 /** `Visitors.OfObject` for building a proxy instance. DSL: `.<property>(value or Spec)` and `.<adjacency>(entry
  * Spec)`. Finalized by `create()`, `clone()` or `update()`; none validate. */
 export class ObjectBuilderTarget implements ObjectVisitor {
   readonly values = new Map<string, unknown>();
+  held = new Map<string, unknown>();
   readonly entries = new Map<string, _EntryBuilder[]>();
   proxy!: DynamicBuilder;
 
@@ -1424,6 +1490,11 @@ export class ObjectBuilderTarget implements ObjectVisitor {
   }
 
   identify(_value: Visitable): DynamicBuilder {
+    return this.proxy;
+  }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): DynamicBuilder {
+    callback(this.held);
     return this.proxy;
   }
 
@@ -1468,6 +1539,8 @@ export class ObjectBuilderTarget implements ObjectVisitor {
 
   private write(target: Instance): Instance {
     const state = instanceTargets.get(target) as ObjectTarget;
+    const schema = this.schema;
+    state.undeclared = checkedUndeclared(this.held, (name) => schema.properties.has(name) || schema.adjacencies.has(name));
     const mapping: Mapping = new Map();
     if (this.source !== undefined && target !== this.source) mapping.set(this.source, target); // a clone: its value objects link it
     const values = settle(target, new Map(state.values), this.values, mapping);
@@ -1515,6 +1588,7 @@ function makeObjectBuilder(store: OfStore, schema: ObjectSchema, schemaName: str
     sameStore(store, instance);
     // the value objects themselves, so that an update keeps them
     for (const [name, value] of (instanceTargets.get(instance) as ObjectTarget).values) target.values.set(name, value);
+    target.held = _copyPlain((instanceTargets.get(instance) as ObjectTarget).undeclared);
     loadEntries(target.entries, schema, instance);
   }
   return proxy;

@@ -19,6 +19,9 @@ export function equal(a: unknown, b: unknown): boolean {
   }
   if (typeof a === "boolean" || typeof b === "boolean" || a === null || b === null || typeof a === "string") return a === b;
   if (a instanceof Uint8Array && b instanceof Uint8Array) return Buffer.from(a).equals(Buffer.from(b));
+  if (a instanceof Plain.Number || b instanceof Plain.Number) {
+    return a instanceof Plain.Number && b instanceof Plain.Number && a.text === b.text; // as Python's Number.__eq__
+  }
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => equal(item, b[i]));
   if (a instanceof Map && b instanceof Map) {
     return a.size === b.size && [...a].every(([k, v]) => b.has(k) && equal(v, b.get(k)));

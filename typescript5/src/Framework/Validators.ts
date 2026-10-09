@@ -23,6 +23,10 @@
  * - a union value holds exactly one of the union's branches, with a value of that branch's type;
  * - an intersection value holds every one of the intersection's parts, each with a value of that part's type;
  * - each item of a list is a value of the list's item schema.
+ *
+ * What a check cannot decide is an unknown, not a problem: a property no schema declares, kept from open-world data
+ * ("x.foo: not declared by 'Contact'"), and a value of a native type this implementation cannot read, held as plain
+ * data.
  */
 
 import { item, LookupError, NotImplementedError } from "./Errors.js";
@@ -216,6 +220,12 @@ export class _Link implements OfLink {
 export class _EntryRecord implements OfEntry {
   readonly targets = new Map<string, Visitable>();
   readonly values = new Map<string, unknown>();
+  readonly undeclaredValues = new Map<string, unknown>();
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): _EntryRecord {
+    callback(this.undeclaredValues);
+    return this;
+  }
 
   links(callback: Callback<OfLink>): _EntryRecord {
     for (const name of [...this.targets.keys()]) callback(new _Link(this.targets, name));
@@ -286,12 +296,18 @@ export class _ObjectRecord implements OfObject {
   /** The value object recorded, once it identifies itself. */
   target: Visitable | null = null;
   readonly values = new Map<string, unknown>();
+  readonly undeclaredValues = new Map<string, unknown>();
   readonly adjacencyEntries = new Map<string, _EntryRecord[]>();
 
   constructor(readonly kind: Kind = "object") {}
 
   identify(value: Visitable): _ObjectRecord {
     this.target = value;
+    return this;
+  }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): _ObjectRecord {
+    callback(this.undeclaredValues);
     return this;
   }
 
@@ -329,6 +345,7 @@ export class _ObjectRecord implements OfObject {
   /** Writes the recorded property values back, so a recorded value object can be read like any object. */
   accept(visitor: OfObject): void {
     for (const [name, value] of this.values) visitor.property(name, (p) => p.value((a) => replay(a, value)));
+    if (this.undeclaredValues.size > 0) visitor.undeclared((held) => { for (const [k, v] of this.undeclaredValues) held.set(k, v); });
   }
 }
 
@@ -375,11 +392,15 @@ export function _kind(value: unknown): string {
 }
 
 function nativeProblem(schema: Schemas.OfNative.Data, value: unknown): string | null {
-  if (schema.type === null) { // an unsupported type is the schema's own problem, reported by its validate()
-    return schema.token instanceof Schemas.OfNative.Token ? `${String(schema.token)} has no type in this implementation` : null;
-  }
+  if (schema.type === null) return null; // held as plain data, which is unknown (`nativeUnknown`), or an unsupported token's
   if (!Schemas.isNativeOf(schema.type, value)) return `expected ${tokenName(schema.type)}, got ${_kind(value)}`;
   return null;
+}
+
+/** What is unknown about a value of a token this implementation cannot read, held as plain data. */
+function nativeUnknown(schema: Schemas.OfNative.Data): string | null {
+  return schema.type === null && schema.token instanceof Schemas.OfNative.Token
+    ? `${String(schema.token)} has no type in this implementation` : null;
 }
 
 const ABSENT = "absent";
@@ -479,7 +500,8 @@ class Checker {
     const [schema, scope] = this.enter(type, outer);
     if (schema === null) return [];
     if (schema instanceof Schemas.OfNative.Data) {
-      const problem = nativeProblem(schema, item);
+      const [problem, unknown] = [nativeProblem(schema, item), nativeUnknown(schema)];
+      if (unknown !== null) this.unknowns.push(`${label}: ${unknown}`);
       return problem === null ? [] : [`${label}: ${problem}`];
     }
     if (schema instanceof Schemas.OfIndexed.Data) {
@@ -496,7 +518,8 @@ class Checker {
       if (type === undefined) problems.push(`${label}.${name}: not a ${member} of ${owner}`);
       else problems.push(...this.valueProblems(`${label}.${name}`, type, value, scope));
     }
-    if (expected === "union" && item.values.size !== 1) {
+    this.undeclared(label, owner, item.undeclaredValues);
+    if (expected === "union" && item.values.size !== 1 && (item.values.size > 0 || item.undeclaredValues.size === 0)) {
       problems.push(`${label}: a union value holds exactly one branch, got ${item.values.size}`);
     }
     const missing = expected === "intersection" ? [...record.properties.keys()].filter((name) => !item.values.has(name)) : [];
@@ -565,6 +588,10 @@ class Checker {
     return problems;
   }
 
+  private undeclared(label: string, owner: string, held: Map<string, unknown>): void {
+    for (const name of held.keys()) this.unknowns.push(`${label}.${name}: not declared by ${owner}`);
+  }
+
   object(label: string, schema: Schemas.OfObject.Data, value: Visitable): void {
     this.schema(repr(value.schema_name()), schema);
     const record = new _ObjectRecord();
@@ -577,6 +604,7 @@ class Checker {
       }
       this.problems.push(...this.valueProblems(`${label}.${name}`, propertyType, item, new Map()));
     }
+    this.undeclared(label, repr(value.schema_name()), record.undeclaredValues);
     for (const [name, list] of record.adjacencyEntries) {
       const adjacency = schema.adjacencies.get(name);
       if (adjacency === undefined) {
@@ -615,6 +643,7 @@ class Checker {
       }
       problems.push(...this.valueProblems(`${label}.${name}`, propertyType, item, new Map()));
     }
+    this.undeclared(label, "the relation", entry.undeclaredValues);
     const full = new Entry(new Map([...links].filter(([, t]) => t !== null)) as Map<string, Visitable>, entry.values);
     let seen = this.entries.get(relation);
     if (seen === undefined) this.entries.set(relation, (seen = new Map()));
@@ -712,8 +741,8 @@ export function Check(store: Stores.Store, evaluate: Schemas.Evaluate | null = n
     return new Outcome(check.problems, check.unknowns);
   };
   const OfNative = (schema: Schemas.OfNative.Data, value: unknown): Outcome => {
-    const problem = nativeProblem(schema, value);
-    return new Outcome([...schema.validate(), ...(problem ? [problem] : [])], []);
+    const [problem, unknown] = [nativeProblem(schema, value), nativeUnknown(schema)];
+    return new Outcome([...schema.validate(), ...(problem ? [problem] : [])], unknown ? [unknown] : []);
   };
   /** Checks one object and its entries; uniqueness only over the entries it is part of. */
   const OfObject = (schema: Schemas.OfObject.Data, value: Visitable): Outcome => run(schema, [value]);

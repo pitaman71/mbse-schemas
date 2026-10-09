@@ -164,6 +164,11 @@ export class _Entry implements OfEntry {
   clear(_name: string): _Entry {
     return this;
   }
+  undeclared(callback: (held: Map<string, unknown>) => unknown): _Entry {
+    callback(new Map()); // plain data holds no links
+    return this;
+  }
+
 }
 
 /** `Visitors.OfAdjacency` that reports the targets of the entries added to it. */
@@ -225,6 +230,11 @@ export class _Collector implements OfObject {
   identify(_value: Visitable): _Collector {
     return this;
   }
+  undeclared(callback: (held: Map<string, unknown>) => unknown): _Collector {
+    callback(new Map()); // plain data holds no links
+    return this;
+  }
+
 }
 
 /** The reference object that owns `target`, or `target` itself when it is a reference object. */

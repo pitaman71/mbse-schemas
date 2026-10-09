@@ -366,8 +366,8 @@ A transaction is a flat sequence of symbol bindings and mutations. Mutations may
 - Singletons are referenced by their global name and never need a symbol.
 - A value object is written nested, as a mapping of its properties and its adjacencies, with its symbol as `$id`
   when something links to it. Union and intersection values are written the
-  same way, keyed by branch or part name: a union value `{"phone": {"number": "1"}}` has exactly one key, and decoding
-  rejects any other count; an intersection value `{"stamp": {...}, "audit": {...}}` has a key per part, and a missing
+  same way, keyed by branch or part name: a union value `{"phone": {"number": "1"}}` holds one branch, and decoding
+  rejects two, or none unless the value holds properties the union does not declare; an intersection value `{"stamp": {...}, "audit": {...}}` has a key per part, and a missing
   part is for `Validators` to report.
 - Only a `create` mutation creates an object. A reference never creates one.
 
@@ -386,14 +386,23 @@ A transaction is a flat sequence of symbol bindings and mutations. Mutations may
   included. `Plain.ToPlain(store).OfObject` includes only the root, so its references
   are unresolved; `Plain.ToPlain(store).Reachable` includes every object reachable through adjacencies. An entry appears under
   each object it links; on deserialization the duplicate is elided.
+- Open-world reading (see Resolved, Reading open-world data): a property that no schema declares, of a reference
+  object, a value object, a union or intersection value or an entry, is kept as its plain data and written back after
+  the declared properties and adjacencies, in the order read; `Proxies.undeclared(value)` reads it. Reading with
+  `closed=True` (`{ closed: true }` in TypeScript) refuses it with `DecodeError`, as every read did before. A key
+  starting with `$` is never an undeclared property, and an undeclared property cannot hold a reference ("an undeclared
+  property cannot hold a reference").
 - `JSON` : `JSON.ToJSON(store)(schema, value)` returns JSON text and `JSON.FromJSON(store)(schema, text)` rebuilds values;
   both mirror `Plain` (`.OfNative`, `.OfObject`, `.Reachable`). Output is strict JSON (RFC 8259) with key order kept;
-  input with NaN / Infinity literals or duplicate keys is rejected.
+  input with NaN / Infinity literals or duplicate keys is rejected. A number that is not an integer is read as a
+  `Plain.Number`, which keeps its text as read and is written back as it (a declared float converts it), so that
+  plain data no schema types round-trips exactly; a `Plain.Number` whose text is not a JSON number (YAML's `.inf`)
+  raises `ValueError` when written as JSON.
 - `YAML` : `YAML.ToYAML(store)` / `YAML.FromYAML(store)`, mirroring `JSON`. Requires PyYAML (the `yaml` extra), imported
   only when used. Loading follows the YAML 1.2 core schema rather than PyYAML's YAML 1.1 defaults: only `true` /
   `false` are booleans, `010` is ten, `1:30` and unquoted dates are strings. Duplicate keys, multiple documents,
   non-string keys and non-plain values (e.g. `!!binary`, `!!set`) are rejected. Dumping quotes any string a YAML 1.1
-  or 1.2 reader would misread and never emits aliases.
+  or 1.2 reader would misread and never emits aliases. A float is read as a `Plain.Number`, as JSON reads one.
 - JSON and YAML are thin text encodings of `Plain` data.
 
 ### Decoding errors
@@ -579,18 +588,19 @@ Native types and their widths are implemented, and written over the wire by thei
   dialect). `{format: 'python3', name: 'int'}` and `{format: 'typescript5', name: 'BigInt'}` are the host types of the
   two implementations (a `python3` token names one of the basic types, by Python's name for it: `bool`, `int`,
   `float`, `str`, `bytes`; any other is a problem, "python3 has no type 'decimal.Decimal'"), and other formats name other languages' types (`{format: 'ccpp', name: 'int32_t'}`). An
-  implementation reads `basic` tokens and its own format's; a token in any other format fails to decode
-  (`Errors.DecodeError`). Responsible code keeps Basic on one side or both: it holds `basic` tokens in memory, or
+  implementation reads `basic` tokens and its own format's; a value of a token in any other format is held as plain
+  data (below). Responsible code keeps Basic on one side or both: it holds `basic` tokens in memory, or
   writes them over the wire. Snapshots written that way are byte-identical across implementations, and the conformance
   corpora use only `basic`; a token in a language's format is a deliberate choice to be read by that language only.
 - **`OfNative.Data` holds its token**, in memory as on the wire, so a schema can name a type that no implementation
   here has. A host type given to the builder (`as_native(int)` in Python, `as_native(BigInt)` in TypeScript) is
   shorthand for the `basic` token it corresponds to, `{format: 'basic', name: 'int'}`; a token in another format is
-  given explicitly. Values are converted through the host type the token maps to, so a schema whose token this
-  implementation cannot read describes values it cannot convert. `OfNative.Data.type` is that host type, or none,
-  and `host()` raises `TypeError` for a token this implementation cannot read ("the ccpp type 'int32_t' has no type in
-  this implementation"); converting a value raises the same, and validating one reports it. The token itself is
-  valid: `validate()` reports only a token without a format or a name, or a `basic` name that Basic lacks.
+  given explicitly. Values are converted through the host type the token maps to. `OfNative.Data.type` is that host
+  type, or none, and `host()` raises `TypeError` for a token this implementation cannot read ("the ccpp type
+  'int32_t' has no type in this implementation"). A value of such a token is held as its plain data, read and written
+  as it is and compared by wire value, and `Check` reports it as unknown (see Resolved, Reading open-world data). The
+  token itself is valid: `validate()` reports only a token without a format or a name, or a `basic` name that Basic
+  lacks.
 - **A native may have a width**, in bits (`bits`) or in bytes (`bytes`), at most one of them, a positive int. The width
   is size only: how the bits are interpreted (signedness, encoding, float format, text encoding), and so whether a
   value fits, is not the schema's, and values are not checked against it. mbse-expressions' value domains interpret it.
@@ -872,6 +882,23 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   well-formedness constraint under symbol-based serialization?
 
 ### Resolved
+
+- **Reading open-world data**, as the user agreed (slice 1 of [Schema vocabulary](VOCABULARY.md), Plan):
+  - undeclared properties are kept on reference objects, value objects and relation entries; a union value whose
+    one key is not a branch is kept with no branch selected;
+  - code reads them through `Proxies.undeclared(obj)`, a read-only mapping from name to plain value, which no property
+    name can collide with; visitors pass them through `undeclared(callback)` on objects and entries;
+  - they are written after the declared properties, in the order read;
+  - they take part in equality, compared by wire value;
+  - closed reading is a keyword of each reading call (`FromPlain(store).OfObject(schema, plain, closed=True)`, and
+    `FromJSON` and `FromYAML` alike), raising `DecodeError` as before;
+  - `Check` reports each undeclared property and each value held plain as an unknown ("x.foo: not declared by
+    'Contact'"), and `Validate`, which reports problems, no longer reports them;
+  - the JSON and YAML readers hold every non-integer number as a `Plain.Number`, its text as read; a declared float
+    converts it, and a plain value keeps it; a YAML spelling with no JSON form (`.inf`, `+1.5`) raises `ValueError`
+    when written as JSON;
+  - a native in a format this implementation cannot read (`ccpp` `int32_t`) is held as its plain value, not refused,
+    and `Check` reports it as an unknown.
 
 - **The schema vocabulary is refactored for open-world modeling**, as the user decided, "studying SysMLv2", in these
   words:

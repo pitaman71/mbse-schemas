@@ -22,6 +22,10 @@ The validator is a visitor: each object writes itself into a recorder through `V
 - a union value holds exactly one of the union's branches, with a value of that branch's type;
 - an intersection value holds every one of the intersection's parts, each with a value of that part's type;
 - each item of a list is a value of the list's item schema.
+
+What a check cannot decide is an unknown, not a problem: a property no schema declares, kept from open-world data
+("x.foo: not declared by 'Contact'"), and a value of a native type this implementation cannot read, held as plain
+data.
 """
 
 from __future__ import annotations
@@ -200,6 +204,11 @@ class _EntryRecord:
     def __init__(self) -> None:
         self.targets: dict[str, Visitors.Visitable] = {}
         self.values: dict[str, Any] = {}
+        self.undeclared_values: dict[str, Any] = {}
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _EntryRecord:
+        callback(self.undeclared_values)
+        return self
 
     def links(self, callback: Callable[[Visitors.OfLink], Any]) -> _EntryRecord:
         for name in list(self.targets):
@@ -265,10 +274,15 @@ class _ObjectRecord:
         self.kind = kind
         self.target: Visitors.Visitable | None = None  # the value object recorded, once it identifies itself
         self.values: dict[str, Any] = {}
+        self.undeclared_values: dict[str, Any] = {}
         self.adjacency_entries: dict[str, list[_EntryRecord]] = {}
 
     def identify(self, value: Visitors.Visitable) -> _ObjectRecord:
         self.target = value
+        return self
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _ObjectRecord:
+        callback(self.undeclared_values)
         return self
 
     def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> _ObjectRecord:
@@ -300,6 +314,8 @@ class _ObjectRecord:
         """Writes the recorded property values back, so a recorded value object can be read like any object."""
         for name, value in self.values.items():
             visitor.property(name, lambda p, value=value: p.value(lambda a: _replay(a, value)))
+        if self.undeclared_values:
+            visitor.undeclared(lambda held: held.update(self.undeclared_values))
 
 
 def _replay(visitor: Visitors.OfAny, value: Any) -> None:
@@ -344,12 +360,17 @@ def _kind(value: Any) -> str:
 
 
 def _native_problem(schema: Schemas.OfNative.Data, value: Any) -> str | None:
-    if schema.type is None:  # an unsupported type is the schema's own problem, reported by its validate()
-        token = schema.token
-        return f"{token} has no type in this implementation" if isinstance(token, Schemas.OfNative.Token) else None
+    if schema.type is None:  # held as plain data, which is unknown (`_native_unknown`), or an unsupported token's
+        return None
     if type(value) is not schema.type:
         return f"expected {schema.type.__name__}, got {_kind(value)}"
     return None
+
+
+def _native_unknown(schema: Schemas.OfNative.Data) -> str | None:
+    """What is unknown about a value of a token this implementation cannot read, held as plain data."""
+    token = schema.token
+    return f"{token} has no type in this implementation" if schema.type is None and isinstance(token, Schemas.OfNative.Token) else None
 
 
 def _filling(relation: Schemas.OfRelation.Data, name: str, target: Visitors.Visitable,
@@ -423,6 +444,7 @@ class _Check:
                 self.problems.append(f"{label}.{name}: not a property of {value.schema_name()!r}")
                 continue
             self.problems += self._value_problems(f"{label}.{name}", schema.properties[name].type, item, {})
+        self._undeclared(label, repr(value.schema_name()), record.undeclared_values)
         for name, entries in record.adjacency_entries.items():
             if name not in schema.adjacencies:
                 self.problems.append(f"{label}.{name}: not an adjacency of {value.schema_name()!r}")
@@ -430,6 +452,9 @@ class _Check:
             adjacency = schema.adjacencies[name]
             for i, entry in enumerate(entries):
                 self.problems += self._entry(f"{label}.{name}[{i}]", adjacency, value, entry)
+
+    def _undeclared(self, label: str, owner: str, held: dict[str, Any]) -> None:
+        self.unknowns += [f"{label}.{name}: not declared by {owner}" for name in held]
 
     def _value(self, value: Any, scope: Scope) -> Any:
         """A bound's or an argument's value: an int as it is, a term's as the evaluator gives it with `scope`."""
@@ -466,7 +491,9 @@ class _Check:
         if schema is None:
             return []
         if isinstance(schema, Schemas.OfNative.Data):
-            problem = _native_problem(schema, item)
+            problem, unknown = _native_problem(schema, item), _native_unknown(schema)
+            if unknown:
+                self.unknowns.append(f"{label}: {unknown}")
             return [f"{label}: {problem}"] if problem else []
         if isinstance(schema, Schemas.OfIndexed.Data):
             if not isinstance(item, _ListRecord):
@@ -482,7 +509,8 @@ class _Check:
                 problems.append(f"{label}.{name}: not a {member} of {owner}")
             else:
                 problems += self._value_problems(f"{label}.{name}", schema.properties[name].type, value, scope)
-        if kind == "union" and len(item.values) != 1:
+        self._undeclared(label, owner, item.undeclared_values)
+        if kind == "union" and len(item.values) != 1 and (item.values or not item.undeclared_values):
             problems.append(f"{label}: a union value holds exactly one branch, got {len(item.values)}")
         missing = [name for name in schema.properties if name not in item.values] if kind == "intersection" else []
         if missing:
@@ -571,6 +599,7 @@ class _Check:
                 problems.append(f"{label}.{name}: not a property of the relation")
                 continue
             problems += self._value_problems(f"{label}.{name}", relation.properties[name].type, item, {})
+        self._undeclared(label, "the relation", entry.undeclared_values)
         full = _Entry({n: t for n, t in links.items() if t is not None}, entry.values)
         _, seen = self._entries.setdefault(id(relation), (relation, {}))
         seen.setdefault(full.key(set(relation.links) | set(relation.properties)), full)
@@ -656,8 +685,8 @@ class Check:
         raise NotImplementedError(f"{type(schema).__name__} cannot be validated yet")
 
     def OfNative(self, schema: Schemas.OfNative.Data, value: Native) -> Outcome:
-        problem = _native_problem(schema, value)
-        return Outcome(schema.validate() + ([problem] if problem else []), [])
+        problem, unknown = _native_problem(schema, value), _native_unknown(schema)
+        return Outcome(schema.validate() + ([problem] if problem else []), [unknown] if unknown else [])
 
     def OfObject(self, schema: Schemas.OfObject.Data, value: Visitors.Visitable) -> Outcome:
         """Checks one object and its entries; uniqueness only over the entries it is part of."""

@@ -12,6 +12,8 @@
  * The value builders used in the DSL are handles: in `.street1(v => v.set('foo'))`, `v` is a `Visitors.OfNative`.
  */
 
+import { ValueError } from "./Errors.js";
+
 /** A native value: int is `bigint`, float is `number`, str is `string`, bool is `boolean`, bytes is `Uint8Array`. */
 export type Native = bigint | number | string | boolean | Uint8Array;
 
@@ -37,6 +39,61 @@ export type NativeOf<T> = T extends BigIntConstructor
           : never;
 
 export type Callback<V> = (visitor: V) => unknown;
+
+const JSON_NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?$/;
+const NON_FINITE: ReadonlyMap<string, number> = new Map([[".inf", Infinity], ["+.inf", Infinity], ["-.inf", -Infinity], [".nan", NaN]]);
+
+/** A number that is not an integer, as JSON or YAML wrote it: its `text`, kept as read, so that a value no schema
+ * types (`1.10`, `1E2`, more digits than a float holds) is written back as read and compared by it. A declared float
+ * converts it (`Number(number)`); YAML's spellings of the non-finite numbers (`.inf`, `-.Inf`, `.nan`) convert too.
+ * `Plain.Number`, as Python names it. */
+export class PlainNumber {
+  constructor(readonly text: string) {
+    Object.freeze(this);
+  }
+
+  /** The float its text reads as. */
+  valueOf(): number {
+    const lowered = this.text.toLowerCase();
+    return NON_FINITE.get(lowered) ?? globalThis.Number(this.text);
+  }
+
+  /** The number's JSON text: its text, when that is a JSON number; otherwise `ValueError`. */
+  json(): string {
+    if (!JSON_NUMBER.test(this.text)) throw new ValueError(`the number ${this.text} has no JSON form`);
+    return this.text;
+  }
+}
+Object.defineProperty(PlainNumber, "name", { value: "Number" }); // Python's name for it, in messages
+
+/** A copy of plain data, so that what one holder edits no other sees (a `PlainNumber` is immutable, so shared). */
+export function _copyPlain<T>(value: T): T {
+  if (value instanceof Map) return new Map([...value].map(([k, v]) => [k, _copyPlain(v)])) as T;
+  if (Array.isArray(value)) return value.map(_copyPlain) as T;
+  return value;
+}
+
+const floatView = new DataView(new ArrayBuffer(8));
+
+/** The equality key of plain data, by wire value: `1n` and `1.0` differ, a `PlainNumber` compares by its text, a map by
+ * its keys and values in any order, a list item by item. */
+export function wireKey(value: unknown): string {
+  if (value instanceof Map) {
+    return `mapping:${JSON.stringify([...value].map(([k, v]) => JSON.stringify([k, wireKey(v)])).sort())}`;
+  }
+  if (Array.isArray(value)) return `list:${JSON.stringify(value.map(wireKey))}`;
+  if (value instanceof PlainNumber) return `Number:${value.text}`;
+  if (typeof value === "number") {
+    if (globalThis.Number.isNaN(value)) return "float:nan";
+    floatView.setFloat64(0, value);
+    return `float:${floatView.getBigUint64(0).toString(16)}`;
+  }
+  if (typeof value === "bigint") return `int:${value}`;
+  if (typeof value === "string") return `str:${value}`;
+  if (typeof value === "boolean") return `bool:${value}`;
+  if (value instanceof Uint8Array) return `bytes:${[...value].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  return "NoneType";
+}
 
 /**
  * A value of any kind.
@@ -83,6 +140,9 @@ export interface OfObject {
   /** Called by a value object's `accept`, before anything else, with the value object itself, so that a visitor can
    * tell which object it is given (to write its symbol, or to link to it). */
   identify(value: Visitable): OfObject;
+  /** Calls `callback` with the properties no schema declares, a mutable map from name to plain value: a reader adds
+   * those it holds, and a builder's are those it builds with. */
+  undeclared(callback: (held: Map<string, unknown>) => unknown): OfObject;
 }
 
 /** The entries of one relation seen from one object, which fills its own link (`me`). */
@@ -108,6 +168,9 @@ export interface OfEntry {
   /** Calls `callback` with the named property, present or not. */
   property(name: string, callback: Callback<OfProperty>): OfEntry;
   clear(name: string): OfEntry;
+  /** Calls `callback` with the properties no schema declares, a mutable map from name to plain value: a reader adds
+   * those it holds, and a builder's are those it builds with. */
+  undeclared(callback: (held: Map<string, unknown>) => unknown): OfEntry;
 }
 
 /** One named link of an entry. */
@@ -134,6 +197,9 @@ export interface OfUnion {
   /** Calls `callback` with the named branch, present or not. */
   property(name: string, callback: Callback<OfProperty>): OfUnion;
   clear(name: string): OfUnion;
+  /** Calls `callback` with the properties no schema declares, a mutable map from name to plain value: a reader adds
+   * those it holds, and a builder's are those it builds with. */
+  undeclared(callback: (held: Map<string, unknown>) => unknown): OfUnion;
 }
 
 /** An intersection value: an object whose properties are the intersection's parts, by name, and which holds every one
@@ -145,6 +211,9 @@ export interface OfIntersection {
   /** Calls `callback` with the named part, present or not. */
   property(name: string, callback: Callback<OfProperty>): OfIntersection;
   clear(name: string): OfIntersection;
+  /** Calls `callback` with the properties no schema declares, a mutable map from name to plain value: a reader adds
+   * those it holds, and a builder's are those it builds with. */
+  undeclared(callback: (held: Map<string, unknown>) => unknown): OfIntersection;
 }
 
 /** A list: its items, in order, each a value of the list's item schema. An item written with no value is left out.
@@ -188,7 +257,8 @@ export interface Visitable {
   schema_name(): string;
   /** The object that owns this value object, or null for a reference object. */
   owner(): Visitable | null;
-  /** Writes this object's properties and adjacency entries into `visitor`. */
+  /** Writes this object's properties and adjacency entries into `visitor`, then, if it holds any, the properties no
+   * schema declares (`OfObject.undeclared`). */
   accept(visitor: OfObject): void;
 }
 
@@ -197,13 +267,13 @@ export const PROTOCOL_METHODS = {
   OfAny: ["as_native", "as_object", "as_union", "as_intersection", "as_indexed"],
   OfNative: ["has", "get", "set", "clear"],
   OfProperty: ["name", "has", "value", "clear"],
-  OfObject: ["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify"],
+  OfObject: ["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify", "undeclared"],
   OfAdjacency: ["name", "me", "entries", "add", "remove"],
-  OfEntry: ["links", "link", "properties", "has", "property", "clear"],
+  OfEntry: ["links", "link", "properties", "has", "property", "clear", "undeclared"],
   OfLink: ["name", "target", "set"],
   OfRelation: ["links", "entries"],
-  OfUnion: ["properties", "has", "property", "clear"],
-  OfIntersection: ["properties", "has", "property", "clear"],
+  OfUnion: ["properties", "has", "property", "clear", "undeclared"],
+  OfIntersection: ["properties", "has", "property", "clear", "undeclared"],
   OfIndexed: ["items", "item", "append", "remove", "clear", "pairs", "at", "put", "discard"],
   OfItem: ["key", "value"],
   Visitable: ["identity", "schema_name", "owner", "accept"],

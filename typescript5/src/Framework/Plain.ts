@@ -23,6 +23,12 @@
  * the properties: a union value `{"phone": {"number": "+44"}}` holds exactly one branch, and an intersection value
  * `{"stamp": {...}, "audit": {...}}` each of its parts. A positional list is written as an array of its items; a keyed
  * list as a mapping from its keys' text when its key is a native, otherwise as an array of `{"key": ..., "value": ...}`.
+ *
+ * Properties that no schema declares are kept, by default: read as their plain data and written back after the
+ * declared ones, in the order read (see `Visitors.OfObject.undeclared`). Reading with `{ closed: true }` refuses them,
+ * throwing `DecodeError`. A key that starts with `$` is never an undeclared property, and an undeclared property cannot
+ * hold a reference. JSON and YAML read a number that is not an integer as a `Plain.Number` (`PlainNumber`), which keeps
+ * its text.
  */
 
 import { AttributeError, DecodeError, item, KeyError, LookupError, NotImplementedError, path, ValueError } from "./Errors.js";
@@ -31,10 +37,18 @@ import * as Reachable from "./Reachable.js";
 import { repr, sortedStrings, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
 import type * as Stores from "./Stores.js";
+import { _copyPlain, PlainNumber, wireKey } from "./Visitors.js";
 import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfIndexed, OfIntersection, OfItem, OfLink, OfNative, OfObject,
   OfProperty, OfUnion, Visitable } from "./Visitors.js";
 
-export type PlainData = null | boolean | bigint | number | string | PlainData[] | PlainMap;
+export { PlainNumber as Number };
+
+export type PlainData = null | boolean | bigint | number | PlainNumber | string | PlainData[] | PlainMap;
+
+/** How a reading call reads: `closed` refuses properties no schema declares, which are kept otherwise. */
+export interface ReadOptions {
+  closed?: boolean;
+}
 export type PlainMap = Map<string, PlainData>;
 
 export const REF = "$ref";
@@ -245,14 +259,6 @@ export class _ItemWriter implements OfItem {
   }
 }
 
-/** A stable text for plain data, so that keys compare by their plain forms (ints and floats kept apart). */
-function plainKey(value: PlainData): string {
-  if (value instanceof Map) return `{${[...value].map(([k, v]) => `${JSON.stringify(k)}:${plainKey(v)}`).join(",")}}`;
-  if (Array.isArray(value)) return `[${value.map(plainKey).join(",")}]`;
-  if (typeof value === "number") return `float:${Object.is(value, -0) ? "-0" : String(value)}`;
-  return `${typeof value}:${String(value)}`;
-}
-
 /** `Visitors.OfIndexed` writing a keyed list: a mapping from each key's text to its value when the key is a native,
  * otherwise a list of `{"key": key, "value": value}` mappings. Keys are compared by their plain forms. */
 export class _KeyedWriter implements OfIndexed {
@@ -277,8 +283,8 @@ export class _KeyedWriter implements OfIndexed {
   }
 
   private find(key: PlainData): number | null {
-    const wanted = plainKey(key);
-    const index = this.held.findIndex(([k]) => plainKey(k) === wanted);
+    const wanted = wireKey(key);
+    const index = this.held.findIndex(([k]) => wireKey(k) === wanted);
     return index < 0 ? null : index;
   }
 
@@ -432,6 +438,20 @@ export class _EntryWriter implements OfEntry {
     this.entry.delete(name);
     return this;
   }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): _EntryWriter {
+    const relation = this.relation;
+    writeUndeclared(this.entry, (name) => relation.links.includes(name) || relation.properties.has(name), callback);
+    return this;
+  }
+}
+
+/** Writes the undeclared properties of `out` through `callback`, after its declared ones. */
+function writeUndeclared(out: PlainMap, declared: (name: string) => boolean, callback: (held: Map<string, unknown>) => unknown): void {
+  const held = new Map([...out].filter(([name]) => !declared(name)));
+  callback(held);
+  for (const name of [...out.keys()]) if (!declared(name)) out.delete(name);
+  for (const [name, value] of held) out.set(name, _copyPlain(value as PlainData));
 }
 
 /** `Visitors.OfAdjacency` writing a list of plain entries. */
@@ -491,7 +511,7 @@ export class _RecordWriter implements OfUnion, OfIntersection {
   property(name: string, callback: Callback<OfProperty>): this {
     const schema = propertySchema(this.schema.properties, name);
     if (this.schema instanceof Schemas.OfUnion.Data) {
-      for (const other of [...this.out.keys()]) if (other !== name) this.out.delete(other);
+      for (const other of [...this.out.keys()]) if (other !== name && this.schema.properties.has(other)) this.out.delete(other);
     }
     callback(new _PropertyWriter(this.out, name, schema, this.ref, this.symbol));
     return this;
@@ -499,6 +519,15 @@ export class _RecordWriter implements OfUnion, OfIntersection {
 
   clear(name: string): this {
     this.out.delete(name);
+    return this;
+  }
+
+  protected declared(name: string): boolean {
+    return this.schema.properties.has(name) || name.startsWith("$");
+  }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): this {
+    writeUndeclared(this.out, (name) => this.declared(name), callback);
     return this;
   }
 }
@@ -519,6 +548,10 @@ export class _ObjectWriter extends _RecordWriter implements OfObject {
   adjacencies(callback: Callback<OfAdjacency>): _ObjectWriter {
     for (const name of this.schema.adjacencies.keys()) this.adjacency(name, callback);
     return this;
+  }
+
+  protected override declared(name: string): boolean {
+    return super.declared(name) || this.schema.adjacencies.has(name);
   }
 
   adjacency(name: string, callback: Callback<OfAdjacency>): _ObjectWriter {
@@ -593,18 +626,24 @@ class Link {
 }
 
 /** A decoded value object (an object's, a union value or an intersection value); `accept` writes its properties into a
- * builder. Its entries are added once every object is built. */
+ * builder, and those no schema declares. Its entries are added once every object is built. */
 class DecodedRecord {
-  constructor(readonly schema: RecordSchema, readonly values: Map<string, unknown>) {}
+  constructor(readonly schema: RecordSchema, readonly values: Map<string, unknown>,
+    readonly undeclared: Map<string, PlainData> = new Map()) {}
 
   accept(visitor: OfObject): void {
     for (const [name, value] of this.values) set(visitor, name, value);
+    if (this.undeclared.size > 0) visitor.undeclared((held) => { for (const [k, v] of this.undeclared) held.set(k, v); });
   }
 }
 
 type Where = (string | number)[];
-/** Per adjacency, its decoded entries: each maps links to `Link`s and properties to decoded values. */
-type Rows = Map<string, Map<string, Native | Link>[]>;
+/** Per adjacency, its decoded entries: each maps links to `Link`s and properties to decoded values, and `UNDECLARED` to
+ * the properties its relation does not declare. */
+type Rows = Map<string, Map<string, unknown>[]>;
+
+/** The key under which a decoded entry holds the properties its relation does not declare. */
+const UNDECLARED = "$undeclared";
 /** The way from a reference object to a value object in it: each step a property name, or an index in a list, and the
  * kind of the value found there. */
 type Steps = readonly (readonly [string | number, ValueKind])[];
@@ -627,9 +666,9 @@ function kindOf(schema: Schemas.OfAny.Data): ValueKind {
 }
 
 /** The value `plain` holds under `schema`, located at the path `where`: a native, a `DecodedRecord`, or an array of the
- * items' values. */
+ * items' values. `closed` refuses properties no schema declares, which are kept otherwise. */
 function decode(type: Schemas.OfAny.Data, plain: unknown, where: Where, context: Context | null = null,
-  steps: Steps = []): unknown {
+  steps: Steps = [], closed = false): unknown {
   const schema = Schemas.structure(type) as Schemas.OfAny.Data;
   if (schema instanceof Schemas.OfNative.Data) {
     try {
@@ -638,17 +677,18 @@ function decode(type: Schemas.OfAny.Data, plain: unknown, where: Where, context:
       throw (error as DecodeError).at(path(...where)); // from_plain throws only DecodeError
     }
   }
-  if (schema instanceof Schemas.OfIndexed.Data && !schema.positional) return decodeKeyed(schema, plain, where, context, steps);
+  if (schema instanceof Schemas.OfIndexed.Data && !schema.positional) return decodeKeyed(schema, plain, where, context, steps, closed);
   if (schema instanceof Schemas.OfIndexed.Data) {
     if (!Array.isArray(plain)) throw new DecodeError(`a list must be an array, got ${typeName(plain)}`, { path: path(...where) });
     const itemSchema = schema.item as Schemas.OfAny.Data;
-    return plain.map((value, i) => decode(itemSchema, value, [...where, i], context, [...steps, [i, kindOf(itemSchema)]]));
+    return plain.map((value, i) => decode(itemSchema, value, [...where, i], context, [...steps, [i, kindOf(itemSchema)]], closed));
   }
   const [what, owner, member] = recordNames(schema as RecordSchema);
   if (!(plain instanceof Map)) throw new DecodeError(`${what} must be a mapping, got ${typeName(plain)}`, { path: path(...where) });
   const record = schema as RecordSchema;
   const adjacencies = record instanceof Schemas.OfObject.Data ? record.adjacencies : new Map<string, Schemas.OfAdjacency.Data>();
   const values = new Map<string, unknown>();
+  const undeclared = new Map<string, PlainData>();
   const rows: Rows = new Map();
   for (const [key, item] of plain as PlainMap) {
     const type = record.properties.get(key)?.type as Schemas.OfAny.Data | undefined;
@@ -656,18 +696,28 @@ function decode(type: Schemas.OfAny.Data, plain: unknown, where: Where, context:
     if (key === ID && record instanceof Schemas.OfObject.Data && context !== null) {
       identify(item, context, steps, [...where, key]);
     } else if (adjacency !== undefined && context !== null) {
-      rows.set(key, decodeRows(adjacency, item, where, key));
+      rows.set(key, decodeRows(adjacency, item, where, key, closed));
     } else if (type !== undefined) {
-      values.set(key, decode(type, item, [...where, key], context, [...steps, [key, kindOf(type)]]));
+      values.set(key, decode(type, item, [...where, key], context, [...steps, [key, kindOf(type)]], closed));
     } else {
-      throw new DecodeError(`${owner} has no ${member} ${repr(key)}`, { path: path(...where, key) });
+      undeclared.set(key, undeclaredValue(key, item, closed, `${owner} has no ${member} ${repr(key)}`, where));
     }
   }
-  if (record instanceof Schemas.OfUnion.Data && values.size !== 1) {
+  if (record instanceof Schemas.OfUnion.Data && (values.size > 1 || (values.size === 0 && undeclared.size === 0))) {
     throw new DecodeError(`a union value holds exactly one branch, got ${values.size}`, { path: path(...where) });
   }
   if (rows.size > 0) (context as Context).entries.push([new Found((context as Context).owner, steps), rows]);
-  return new DecodedRecord(record, values);
+  return new DecodedRecord(record, values, undeclared);
+}
+
+/** The plain value of a property no schema declares, kept unless `closed`. A key starting with `$` is refused as the
+ * wire format's own, and so is a reference held in the value. */
+function undeclaredValue(key: string, item: PlainData, closed: boolean, refused: string, where: Where): PlainData {
+  if (closed || key.startsWith("$")) throw new DecodeError(refused, { path: path(...where, key) });
+  references(item, [...where, key], (_ref, at) => {
+    throw new DecodeError("an undeclared property cannot hold a reference", { path: path(...at) });
+  });
+  return item;
 }
 
 /** A decoded keyed list: its keys and values, in order. */
@@ -678,7 +728,7 @@ class DecodedKeyed {
 /** A keyed list: a mapping from its keys' text when its key is a native, else an array of `{key, value}` items, whose
  * keys are decoded without a context (a key holds no symbols) and appear once. */
 function decodeKeyed(schema: Schemas.OfIndexed.Data, plain: unknown, where: Where, context: Context | null,
-  steps: Steps): DecodedKeyed {
+  steps: Steps, closed: boolean): DecodedKeyed {
   const itemSchema = schema.item as Schemas.OfAny.Data;
   if (isTextKeyed(schema)) {
     if (!(plain instanceof Map)) throw new DecodeError(`a keyed list must be a mapping, got ${typeName(plain)}`, { path: path(...where) });
@@ -689,7 +739,7 @@ function decodeKeyed(schema: Schemas.OfIndexed.Data, plain: unknown, where: Wher
       } catch (error) {
         throw (error as DecodeError).at(path(...where, text)); // from_key throws only DecodeError
       }
-      return [key, decode(itemSchema, value, [...where, text], context, [...steps, [i, kindOf(itemSchema)]])];
+      return [key, decode(itemSchema, value, [...where, text], context, [...steps, [i, kindOf(itemSchema)]], closed)];
     }));
   }
   if (!Array.isArray(plain)) throw new DecodeError(`a keyed list must be an array, got ${typeName(plain)}`, { path: path(...where) });
@@ -698,11 +748,12 @@ function decodeKeyed(schema: Schemas.OfIndexed.Data, plain: unknown, where: Wher
     if (!(entry instanceof Map && entry.size === 2 && entry.has("key") && entry.has("value"))) {
       throw new DecodeError("an item of a keyed list is {'key': key, 'value': value}", { path: path(...where, i) });
     }
-    const key = decode(schema.key as Schemas.OfAny.Data, entry.get("key"), [...where, i, "key"]);
+    const key = decode(schema.key as Schemas.OfAny.Data, entry.get("key"), [...where, i, "key"], null, [], closed);
     const equality = decodedKey(key);
     if (seen.has(equality)) throw new DecodeError(`the same key as item ${seen.get(equality)}`, { path: path(...where, i, "key") });
     seen.set(equality, i);
-    return [key, decode(itemSchema, entry.get("value"), [...where, i, "value"], context, [...steps, [i, kindOf(itemSchema)]])];
+    return [key, decode(itemSchema, entry.get("value"), [...where, i, "value"], context, [...steps, [i, kindOf(itemSchema)]],
+      closed)];
   }));
 }
 
@@ -712,10 +763,11 @@ function decodedKey(value: unknown): string {
     return `map:${JSON.stringify(sortedStrings(value.pairs.map(([k, v]) => JSON.stringify([decodedKey(k), decodedKey(v)]))))}`;
   }
   if (value instanceof DecodedRecord) {
-    return `record:${JSON.stringify(sortedStrings(value.values.keys()).map((name) => [name, decodedKey(value.values.get(name))]))}`;
+    return `record:${JSON.stringify(sortedStrings(value.values.keys()).map((name) => [name, decodedKey(value.values.get(name))]))}`
+      + `:${wireKey(value.undeclared)}`;
   }
   if (Array.isArray(value)) return `list:${JSON.stringify(value.map(decodedKey))}`;
-  return Proxies.nativeKey(value);
+  return wireKey(value);
 }
 
 function identify(symbol: unknown, context: Context, steps: Steps, where: Where): void {
@@ -734,19 +786,20 @@ function recordNames(schema: RecordSchema): [string, string, string] {
 }
 
 /** An entry property's value: a native or a value object, which has no symbol or adjacencies of its own. */
-function decodeEntryProperty(schema: Schemas.OfAny.Data, plain: unknown, where: Where): Native {
-  return decode(schema, plain, where) as Native;
+function decodeEntryProperty(schema: Schemas.OfAny.Data, plain: unknown, where: Where, closed: boolean): Native {
+  return decode(schema, plain, where, null, [], closed) as Native;
 }
 
 /** The entries of one adjacency, at `where` + `key`. */
-function decodeRows(adjacency: Schemas.OfAdjacency.Data, value: unknown, where: Where, key: string): Map<string, Native | Link>[] {
+function decodeRows(adjacency: Schemas.OfAdjacency.Data, value: unknown, where: Where, key: string,
+  closed: boolean): Map<string, unknown>[] {
   if (!Array.isArray(value)) throw new DecodeError("an adjacency must be a list of entries", { path: path(...where, key) });
   const relation = adjacency.relation as Schemas.OfRelation.Data;
   return value.map((entry, i) => {
     if (!(entry instanceof Map)) {
       throw new DecodeError(`an entry must be a mapping, got ${typeName(entry)}`, { path: path(...where, key, i) });
     }
-    const row = new Map<string, Native | Link>();
+    const row = new Map<string, unknown>();
     for (const [name, item] of entry as PlainMap) {
       const at = path(...where, key, i, name);
       const entryType = relation.properties.get(name)?.type as Schemas.OfAny.Data | undefined;
@@ -755,9 +808,11 @@ function decodeRows(adjacency: Schemas.OfAdjacency.Data, value: unknown, where: 
         if (!isRef(item)) throw new DecodeError("a link must be a reference", { path: at });
         row.set(name, new Link(item.get(REF) as string));
       } else if (entryType !== undefined) {
-        row.set(name, decodeEntryProperty(entryType, item, [...where, key, i, name]));
+        row.set(name, decodeEntryProperty(entryType, item, [...where, key, i, name], closed));
       } else {
-        throw new DecodeError(`the relation has no link or property ${repr(name)}`, { path: at });
+        if (!row.has(UNDECLARED)) row.set(UNDECLARED, new Map<string, PlainData>());
+        (row.get(UNDECLARED) as PlainMap).set(name, undeclaredValue(name, item, closed,
+          `the relation has no link or property ${repr(name)}`, [...where, key, i]));
       }
     }
     const missing = relation.links.filter((n) => n !== adjacency.me && !(entry as PlainMap).has(n));
@@ -782,13 +837,14 @@ function references(value: unknown, where: Where, found: (ref: PlainMap, where: 
   }
 }
 
-/** Per reference object symbol: its decoded property values and its entries. */
-type Decoded = Map<string, [Map<string, unknown>, Rows]>;
+/** Per reference object symbol: its decoded property values, its entries, and its undeclared properties. */
+type Decoded = Map<string, [Map<string, unknown>, Rows, PlainMap]>;
 
 /** Checks a snapshot against the schemas and decodes its values before anything is built. Returns the root symbol,
  * each reference object's schema name, the decoded reference objects, where each value object with a symbol is, and
  * the entries of value objects. Problems in the snapshot throw `DecodeError`. */
-function check(store: Stores.Store, schema: unknown, plain: unknown): [string, Map<string, string>, Decoded, Map<string, Found>, [Found, Rows][]] {
+function check(store: Stores.Store, schema: unknown, plain: unknown,
+  closed: boolean): [string, Map<string, string>, Decoded, Map<string, Found>, [Found, Rows][]] {
   if (!(schema instanceof Schemas.OfObject.Data)) {
     throw new TypeError(`the root schema must be an object schema, got ${schemaTypeName(schema)}`);
   }
@@ -857,20 +913,21 @@ function check(store: Stores.Store, schema: unknown, plain: unknown): [string, M
     const context = new Context(symbol, ids, entries);
     const properties = new Map<string, unknown>();
     const adjacencies: Rows = new Map();
+    const undeclared: PlainMap = new Map();
     for (const [key, value] of obj) {
       if (key === SCHEMA) continue;
       const where: Where = ["objects", symbol];
       const adjacency = objectSchema.adjacencies.get(key);
       const propertyType = objectSchema.properties.get(key)?.type as Schemas.OfAny.Data | undefined;
       if (adjacency !== undefined) {
-        adjacencies.set(key, decodeRows(adjacency, value, where, key));
+        adjacencies.set(key, decodeRows(adjacency, value, where, key, closed));
       } else if (propertyType !== undefined) {
-        properties.set(key, decode(propertyType, value, [...where, key], context, [[key, kindOf(propertyType)]]));
+        properties.set(key, decode(propertyType, value, [...where, key], context, [[key, kindOf(propertyType)]], closed));
       } else {
-        throw new DecodeError(`${repr(name)} has no property or adjacency ${repr(key)}`, { path: path(...where, key) });
+        undeclared.set(key, undeclaredValue(key, value, closed, `${repr(name)} has no property or adjacency ${repr(key)}`, where));
       }
     }
-    decoded.set(symbol, [properties, adjacencies]);
+    decoded.set(symbol, [properties, adjacencies, undeclared]);
   }
   const unreached = sortedStrings([...objects.keys()].filter((symbol) => !names.has(symbol)));
   if (unreached.length > 0) {
@@ -890,6 +947,7 @@ type BuilderLike = {
   update(): unknown;
   property(name: string, callback: Callback<OfProperty>): unknown;
   adjacency(name: string, callback: Callback<OfAdjacency>): unknown;
+  undeclared(callback: (held: Map<string, unknown>) => unknown): unknown;
 };
 
 function builderFor(store: Stores.Store, name: string, instance?: unknown): BuilderLike {
@@ -898,15 +956,16 @@ function builderFor(store: Stores.Store, name: string, instance?: unknown): Buil
 
 /** Rebuilds objects from an object snapshot in `store`. Every reference must resolve within the snapshot:
  * reference objects are built first, with the value objects they hold, then the entries are added. */
-function restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: unknown): unknown {
-  const [root, names, decoded, ids, entries] = check(store, schema, plain);
+function restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: unknown, closed: boolean): unknown {
+  const [root, names, decoded, ids, entries] = check(store, schema, plain, closed);
 
   const created = new Map<string, unknown>();
-  for (const [symbol, [properties]] of decoded) {
+  for (const [symbol, [properties, , undeclared]] of decoded) {
     const name = names.get(symbol) as string;
     const globalName = store.schema(name).singleton; // a singleton is the store's own instance, updated
     const builder = builderFor(store, name, globalName === null ? undefined : store.singleton(globalName));
     for (const [key, value] of properties) set(builder, key, value);
+    if (undeclared.size > 0) builder.undeclared((held) => { for (const [k, v] of undeclared) held.set(k, v); });
     created.set(symbol, globalName === null ? builder.create() : builder.update());
   }
 
@@ -988,9 +1047,11 @@ function writePairs(visitor: OfIndexed, pairs: readonly [unknown, unknown][]): v
   for (const [key, value] of pairs) visitor.put((a) => write(a, key), (a) => write(a, value));
 }
 
-function fill(visitor: OfEntry, row: Map<string, Native | Link>, resolve: (symbol: string) => unknown): void {
+function fill(visitor: OfEntry, row: Map<string, unknown>, resolve: (symbol: string) => unknown): void {
   for (const [key, value] of row) { // links map to target symbols; properties to decoded values
-    if (value instanceof Link) {
+    if (key === UNDECLARED) {
+      visitor.undeclared((held) => { for (const [k, v] of value as PlainMap) held.set(k, v); });
+    } else if (value instanceof Link) {
       const target = resolve(value.symbol) as Visitable;
       visitor.link(key, (k) => k.set(target));
     } else {
@@ -1031,10 +1092,11 @@ export function ToPlain(store: Stores.Store): ToPlainCall {
 }
 
 export interface FromPlainCall {
-  (schema: unknown, plain: unknown): unknown;
+  (schema: unknown, plain: unknown, options?: ReadOptions): unknown;
   OfNative(schema: Schemas.OfNative.Data, plain: unknown): Native;
-  OfObject(schema: Schemas.OfObject.Data, plain: unknown): unknown;
-  Reachable(schema: Schemas.OfObject.Data, plain: unknown): unknown;
+  /** Rebuilds the object snapshot `plain`; `{ closed: true }` refuses properties no schema declares. */
+  OfObject(schema: Schemas.OfObject.Data, plain: unknown, options?: ReadOptions): unknown;
+  Reachable(schema: Schemas.OfObject.Data, plain: unknown, options?: ReadOptions): unknown;
 }
 
 /** Deserializes plain data, building objects in `store`: `FromPlain(store)(schema, plain)` dispatches on the schema's
@@ -1047,10 +1109,11 @@ export function FromPlain(store: Stores.Store): FromPlainCall {
       throw (error as DecodeError).at("$"); // from_plain throws only DecodeError
     }
   };
-  const OfObject = (schema: Schemas.OfObject.Data, plain: unknown): unknown => restore(store, schema, plain);
-  const call = (schema: unknown, plain: unknown): unknown => {
+  const OfObject = (schema: Schemas.OfObject.Data, plain: unknown, options: ReadOptions = {}): unknown =>
+    restore(store, schema, plain, options.closed ?? false);
+  const call = (schema: unknown, plain: unknown, options: ReadOptions = {}): unknown => {
     if (schema instanceof Schemas.OfNative.Data) return OfNative(schema, plain);
-    if (schema instanceof Schemas.OfObject.Data) return OfObject(schema, plain);
+    if (schema instanceof Schemas.OfObject.Data) return OfObject(schema, plain, options);
     throw new NotImplementedError(`${schemaTypeName(schema)} is not supported by Plain yet`);
   };
   return Object.assign(call, { OfNative, OfObject, Reachable: OfObject });

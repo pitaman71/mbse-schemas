@@ -14,8 +14,9 @@ two functions: `read(instance)` gives an instance's `State`, and `make(state)` b
   of each singleton schema, made by its builder.
 
 A state holds each property's value, natives as natives and other values in their plain form (an absent property has
-no key, and a builder drops the keys whose value is None), and each adjacency's
-entries, each an `Entry` of its links (the linked instances) and its properties. A binding may also declare `fixed`
+no key, and a builder drops the keys whose value is None), each adjacency's
+entries, each an `Entry` of its links (the linked instances) and its properties, and the properties its schema does not
+declare (`undeclared`, plain data), as an entry does too. A binding may also declare `fixed`
 properties, whose value is the class's (a tag), so that writing another raises; `exclusive` groups of properties, of
 which a state holds at most one, so that writing one clears the others; and `implied` adjacencies, whose entries the
 other ends imply, so that the builder ignores entries added to them.
@@ -23,6 +24,7 @@ other ends imply, so that the builder ignores entries added to them.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -39,6 +41,7 @@ class Entry:
 
     links: dict[str, Any] = field(default_factory=dict)
     properties: dict[str, Any] = field(default_factory=dict)
+    undeclared: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -48,6 +51,7 @@ class State:
 
     values: dict[str, Any] = field(default_factory=dict)
     entries: dict[str, list[Entry]] = field(default_factory=dict)
+    undeclared: dict[str, Any] = field(default_factory=dict)
 
 
 class Binding:
@@ -87,6 +91,8 @@ def accept(binding: Binding, instance: Any, visitor: Visitors.OfObject) -> None:
     for name, adjacency in binding.schema.adjacencies.items():
         for entry in state.entries.get(name, []):
             visitor.adjacency(name, lambda a, e=entry, r=adjacency.relation: a.add(lambda x: _fill(x, r, e)))
+    if state.undeclared:
+        visitor.undeclared(lambda held: held.update(copy.deepcopy(state.undeclared)))
 
 
 def _fill(visitor: Visitors.OfEntry, relation: Schemas.OfRelation.Data, entry: Entry) -> None:
@@ -96,6 +102,8 @@ def _fill(visitor: Visitors.OfEntry, relation: Schemas.OfRelation.Data, entry: E
         if value is not None:  # absent
             schema = relation.properties[name].type
             visitor.property(name, lambda p, s=schema, v=value: p.value(lambda a: _write_value(a, s, v)))
+    if entry.undeclared:
+        visitor.undeclared(lambda held: held.update(copy.deepcopy(entry.undeclared)))
 
 
 # --- Builders: Visitors over a state ---
@@ -113,6 +121,8 @@ class _NativeSlot:
         return self._name
 
     def has(self) -> bool:
+        if self._schema.type is None:  # plain data, of a type this implementation cannot read
+            return self._name in self._values
         return type(self._values.get(self._name)) is self._schema.type
 
     def get(self) -> Native:
@@ -121,9 +131,10 @@ class _NativeSlot:
         return self._values[self._name]
 
     def set(self, value: Native) -> _NativeSlot:
-        host = self._schema.host()
-        if type(value) is not host:
-            raise TypeError(f"expected {host.__name__}, got {type(value).__name__}")
+        if self._schema.type is None:
+            self._schema.to_plain(value)
+        elif type(value) is not self._schema.type:
+            raise TypeError(f"expected {self._schema.type.__name__}, got {type(value).__name__}")
         for other in self._group:
             self._values.pop(other, None)
         self._values[self._name] = value
@@ -235,6 +246,10 @@ class _EntrySlot:
         self._entry.properties.pop(name, None)
         return self
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _EntrySlot:
+        callback(self._entry.undeclared)
+        return self
+
 
 class _AdjacencySlot:
     """`Visitors.OfAdjacency` over one adjacency of a builder; an implied one keeps no entries."""
@@ -339,6 +354,10 @@ class Builder:
 
     def identify(self, value: Visitors.Visitable) -> Builder:
         """A bound class's instances are reference objects, so there is nothing to identify."""
+        return self
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> Builder:
+        callback(self.state.undeclared)
         return self
 
 

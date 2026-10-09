@@ -189,9 +189,14 @@ bad_snapshots = [
     mutated(lambda s: s['objects'][root].__setitem__('colour', 'red')),  # not a property or adjacency
     mutated(lambda s: s['objects'][root]['prices'][0].__setitem__('discount', 5)),  # not a link or property
 ]
-for snapshot in bad_snapshots:
+for snapshot in bad_snapshots:  # read closed: what the schemas do not declare is refused too
     with raises(DecodeError):
-        from_plain.Reachable(Product, snapshot)
+        from_plain.Reachable(Product, snapshot, closed=True)
+
+# Read open, by default, what the schemas do not declare is kept, and written back as it was read.
+extended = mutated(lambda s: s['objects'][root].__setitem__('colour', 'red'))
+assert Proxies.undeclared(from_plain.Reachable(Product, extended)) == {'colour': 'red'}
+assert Plain.ToPlain(store).Reachable(Product, from_plain.Reachable(Product, extended)) == extended
 
 # A single-object snapshot leaves references unresolved, so it cannot be deserialized on its own.
 with raises(DecodeError):

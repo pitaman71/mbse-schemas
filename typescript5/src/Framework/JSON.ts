@@ -20,6 +20,7 @@ import type { PlainData, PlainMap } from "./Plain.js";
 import { pyFloat, repr, typeName } from "./Repr.js";
 import type * as Schemas from "./Schemas.js";
 import type * as Stores from "./Stores.js";
+import { PlainNumber } from "./Visitors.js";
 import type { Native, Visitable } from "./Visitors.js";
 
 export interface DumpOptions {
@@ -40,6 +41,7 @@ function encode(value: unknown, indent: number | null, level: number): string {
     return pyFloat(value);
   }
   if (typeof value === "string") return encodeString(value);
+  if (value instanceof PlainNumber) return value.json();
   const [open, close, items] = Array.isArray(value)
     ? ["[", "]", value.map((item) => encode(item, indent, level + 1))]
     : value instanceof Map
@@ -113,7 +115,7 @@ class Parser {
       return BigInt(match[0]);
     }
     this.pos = NUMBER.lastIndex;
-    return Number(match[0]);
+    return new PlainNumber(match[0]);
   }
 
   string(): string {
@@ -290,19 +292,22 @@ export function ToJSON(store: Stores.Store): ToJSONCall {
 }
 
 export interface FromJSONCall {
-  (schema: unknown, text: string | Uint8Array): unknown;
+  (schema: unknown, text: string | Uint8Array, options?: Plain.ReadOptions): unknown;
   OfNative(schema: Schemas.OfNative.Data, text: string | Uint8Array): Native;
-  OfObject(schema: Schemas.OfObject.Data, text: string | Uint8Array): unknown;
-  Reachable(schema: Schemas.OfObject.Data, text: string | Uint8Array): unknown;
+  OfObject(schema: Schemas.OfObject.Data, text: string | Uint8Array, options?: Plain.ReadOptions): unknown;
+  Reachable(schema: Schemas.OfObject.Data, text: string | Uint8Array, options?: Plain.ReadOptions): unknown;
 }
 
-/** Decodes JSON, building objects in `store`: `FromJSON(store)(schema, text)`. */
+/** Decodes JSON, building objects in `store`: `FromJSON(store)(schema, text)`; `{ closed: true }` refuses properties
+ * no schema declares. */
 export function FromJSON(store: Stores.Store): FromJSONCall {
   const plain = Plain.FromPlain(store);
-  const call = (schema: unknown, text: string | Uint8Array): unknown => plain(schema, loads(text));
+  const call = (schema: unknown, text: string | Uint8Array, options: Plain.ReadOptions = {}): unknown => plain(schema, loads(text), options);
   return Object.assign(call, {
     OfNative: (schema: Schemas.OfNative.Data, text: string | Uint8Array) => plain.OfNative(schema, loads(text)),
-    OfObject: (schema: Schemas.OfObject.Data, text: string | Uint8Array) => plain.OfObject(schema, loads(text)),
-    Reachable: (schema: Schemas.OfObject.Data, text: string | Uint8Array) => plain.Reachable(schema, loads(text)),
+    OfObject: (schema: Schemas.OfObject.Data, text: string | Uint8Array, options: Plain.ReadOptions = {}) =>
+      plain.OfObject(schema, loads(text), options),
+    Reachable: (schema: Schemas.OfObject.Data, text: string | Uint8Array, options: Plain.ReadOptions = {}) =>
+      plain.Reachable(schema, loads(text), options),
   });
 }

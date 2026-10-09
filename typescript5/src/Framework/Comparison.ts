@@ -8,7 +8,10 @@
  * `Visitable.accept`.
  *
  * - Absent compares equal to absent; absent and present are incomparable. So do values under different schemas.
- * - `OfNative`: a value must have exactly the schema's native type. `int`, `float`, `str` and `bytes` are ordered:
+ * - Properties no schema declares (`undeclared`) compare by wire value: equal when both hold the same names with equal
+ *   plain values, otherwise incomparable.
+ * - `OfNative`: a value must have exactly the schema's native type; one of a type this implementation cannot read is
+ *   plain data, equal by wire value or incomparable. `int`, `float`, `str` and `bytes` are ordered:
  *   strings by code point, bytes lexicographically, floats by value with `-0.0` before `0.0`. NaNs equal each other
  *   and are incomparable with other floats. Booleans are equal or incomparable.
  * - `OfObject`: equal when every property its schema declares is absent in both or equal in both; otherwise
@@ -33,6 +36,7 @@ import { AttributeError, item, KeyError, LookupError, ValueError } from "./Error
 import { compareStrings, repr, tokenName, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
 import type * as Visitors from "./Visitors.js";
+import { wireKey } from "./Visitors.js";
 import type { Callback, Native } from "./Visitors.js";
 
 /** -1, 0 or 1 when ordered or equal; `null` when incomparable. */
@@ -85,7 +89,12 @@ export class OfNative implements Visitors.OfNative {
   }
 
   set(value: Native): OfNative {
-    const host = this.schema.host();
+    if (this.schema.type === null) { // plain data, of a type this implementation cannot read
+      this.schema.to_plain(value);
+      this.value = [value];
+      return this;
+    }
+    const host = this.schema.type;
     if (!Schemas.isNativeOf(host, value)) throw new TypeError(`expected ${tokenName(host)}, got ${typeName(value)}`);
     this.value = [value];
     return this;
@@ -99,8 +108,14 @@ export class OfNative implements Visitors.OfNative {
   compare(other: OfNative): Result {
     if (!this.has() || !other.has()) return !this.has() && !other.has() ? 0 : null;
     if (this.schema.type !== other.schema.type) return null;
+    if (this.schema.type === null) return undeclaredEqual(this.value[0], other.value[0]);
     return compareNatives(this.value[0] as Native, other.value[0] as Native);
   }
+}
+
+/** Plain data compares by wire value: equal, or incomparable. */
+function undeclaredEqual(a: unknown, b: unknown): Result {
+  return wireKey(a) === wireKey(b) ? 0 : null;
 }
 
 /** The way from a recorded root to a value in it: property names, and indexes in lists. */
@@ -191,8 +206,16 @@ abstract class Members {
     this.recorded = new Properties(schema.properties, paths, path);
   }
 
+  /** @internal */
+  readonly held = new Map<string, unknown>();
+
   properties(callback: Callback<Visitors.OfProperty>): this {
     this.recorded.each(callback);
+    return this;
+  }
+
+  undeclared(callback: (held: Map<string, unknown>) => unknown): this {
+    callback(this.held);
     return this;
   }
 
@@ -212,12 +235,12 @@ abstract class Members {
 
   /** @internal */
   absent(): boolean {
-    return ![...this.schema.properties.keys()].some((name) => this.recorded.has(name));
+    return ![...this.schema.properties.keys()].some((name) => this.recorded.has(name)) && this.held.size === 0;
   }
 
   compare(other: Members): Result {
     if (this.schema !== other.schema) return null;
-    return allEqual(this.recorded.compare(other.recorded));
+    return allEqual([...this.recorded.compare(other.recorded), undeclaredEqual(this.held, other.held)]);
   }
 }
 
@@ -457,6 +480,7 @@ class Properties {
 export class OfObject implements Visitors.OfObject {
   private readonly recorded: Properties;
   private readonly slots = new Map<string, OfAdjacency>();
+  private readonly held = new Map<string, unknown>();
   private readonly paths: Paths;
   private readonly path: Path;
   private readonly isValue: boolean;
@@ -514,9 +538,14 @@ export class OfObject implements Visitors.OfObject {
     return this;
   }
 
+  undeclared(callback: (held: Map<string, unknown>) => unknown): OfObject {
+    callback(this.held);
+    return this;
+  }
+
   compare(other: OfObject): Result {
     if (this.schema !== other.schema) return null;
-    const results = this.recorded.compare(other.recorded);
+    const results = [...this.recorded.compare(other.recorded), undeclaredEqual(this.held, other.held)];
     if (this.isValue) {
       for (const [name, schema] of this.schema.adjacencies) {
         results.push(this.adjacencyOf(name, schema).compare(other.adjacencyOf(name, schema)));
@@ -571,6 +600,7 @@ export class OfAdjacency implements Visitors.OfAdjacency {
 export class OfEntry implements Visitors.OfEntry {
   private readonly slots = new Map<string, OfLink>();
   private readonly recorded: Properties;
+  private readonly held = new Map<string, unknown>();
 
   constructor(private readonly relation: Schemas.OfRelation.Data, private readonly own: string | null = null,
     private readonly paths: Paths | null = null) {
@@ -613,11 +643,16 @@ export class OfEntry implements Visitors.OfEntry {
     return this;
   }
 
+  undeclared(callback: (held: Map<string, unknown>) => unknown): OfEntry {
+    callback(this.held);
+    return this;
+  }
+
   compare(other: OfEntry): Result {
     if (this.relation !== other.relation || this.own !== other.own) return null;
     const slot = (entry: OfEntry, name: string) => entry.slots.get(name) ?? new OfLink(name, this.paths);
     const links = this.names().map((name) => slot(this, name).compare(slot(other, name)));
-    return allEqual([...links, ...this.recorded.compare(other.recorded)]);
+    return allEqual([...links, ...this.recorded.compare(other.recorded), undeclaredEqual(this.held, other.held)]);
   }
 }
 

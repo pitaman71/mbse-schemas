@@ -22,6 +22,7 @@ import { fromBase64, toBase64 } from "./Bytes.js";
 import { DecodeError, ValueError } from "./Errors.js";
 import type { PlainData } from "./Plain.js";
 import { isClassLike, NATIVE_NAMES, pyFloat, repr, sortedStrings, tokenName, Tuple, typeName } from "./Repr.js";
+import { PlainNumber } from "./Visitors.js";
 import type { Native, NativeToken } from "./Visitors.js";
 
 /** Problems with names that start with `$`, which the wire format keeps for its own markers (`$ref`, `$schema`,
@@ -354,6 +355,14 @@ const NON_FINITE: ReadonlyMap<string, number> = new Map([
   ["-Infinity", -Infinity],
 ]);
 
+/** Whether `value` is plain data: null, a boolean, a bigint, a number, a `PlainNumber`, a string, or an array or
+ * string-keyed `Map` of plain data. */
+export function isPlain(value: unknown): value is PlainData {
+  if (Array.isArray(value)) return value.every(isPlain);
+  if (value instanceof Map) return [...value].every(([key, item]) => typeof key === "string" && isPlain(item));
+  return value === null || value instanceof PlainNumber || ["boolean", "bigint", "number", "string"].includes(typeof value);
+}
+
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** True when `value` has exactly the native type `token` (subclasses and boxed primitives are not the same type). */
@@ -463,9 +472,16 @@ class NativeData extends Reflected {
   }
 
   /** Converts a native value to plain data that every text encoding can hold: `bytes` become base64 text, and
-   * non-finite floats become the strings 'NaN', 'Infinity' and '-Infinity'. */
+   * non-finite floats become the strings 'NaN', 'Infinity' and '-Infinity'. A value of a token this implementation
+   * cannot read is plain data already, written as it is. */
   to_plain(value: unknown): PlainData {
-    const host = this.host();
+    const host = this.type;
+    if (host === null) {
+      if (!isPlain(value)) {
+        throw new TypeError(`${String(this.token)} has no type in this implementation, so its value is plain data, got ${typeName(value)}`);
+      }
+      return value;
+    }
     if (!isNativeOf(host, value)) throw new TypeError(`expected ${tokenName(host)}, got ${typeName(value)}`);
     if (value instanceof Uint8Array) return toBase64(value);
     if (typeof value === "number" && !Number.isFinite(value)) {
@@ -474,9 +490,6 @@ class NativeData extends Reflected {
     return value as PlainData;
   }
 
-  /** Converts plain data back to a native value. Distinct native types are never coerced into each other.
-   * Plain data that does not hold such a value, or a token this implementation cannot read, throws
-   * `Errors.DecodeError`. */
   /** A native value as the text of a key over the wire: its plain form when that is text (`str`, `bytes` as base64,
    * non-finite floats), a finite float's Python `repr`, and `true` or `false`. */
   to_key(value: unknown): string {
@@ -507,8 +520,13 @@ class NativeData extends Reflected {
     return this.type;
   }
 
+  /** Converts plain data back to a native value. Distinct native types are never coerced into each other; a float is
+   * read from a `PlainNumber` too. Plain data that does not hold such a value throws `Errors.DecodeError`. A token
+   * this implementation cannot read holds its plain data as it is. */
   from_plain(plain: unknown): Native {
-    const host = this.hostForDecoding();
+    const host = this.type;
+    if (host === null) return plain as Native;
+    if (host === Number && plain instanceof PlainNumber) return Number(plain);
     if (host === Uint8Array) {
       if (typeof plain !== "string") throw new DecodeError(`expected base64 text for bytes, got ${typeName(plain)}`);
       if (!BASE64.test(plain)) throw new DecodeError("invalid base64 text");

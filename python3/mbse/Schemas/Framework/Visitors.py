@@ -13,6 +13,8 @@ The value builders used in the DSL are handles: in `.street1(lambda v: v.set('fo
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Callable, Hashable
 from typing import Any, Protocol
 
@@ -31,9 +33,67 @@ __all__ = [
     "OfIndexed",
     "OfItem",
     "Visitable",
+    "Number",
+    "wire_key",
 ]
 
 Native = int | float | str | bool | bytes
+
+
+_JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+_NON_FINITE = {".inf": math.inf, "+.inf": math.inf, "-.inf": -math.inf, ".nan": math.nan}
+
+
+class Number:
+    """A number that is not an integer, as JSON or YAML wrote it: its `text`, kept as read, so that a value no schema
+    types (`1.10`, `1E2`, more digits than a float holds) is written back as read and compared by it. A declared float
+    converts it (`float(number)`); YAML's spellings of the non-finite numbers (`.inf`, `-.Inf`, `.nan`) convert too."""
+
+    __slots__ = ("text",)
+    text: str
+
+    def __init__(self, text: str):
+        object.__setattr__(self, "text", text)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a Number is immutable")
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Number) and other.text == self.text
+
+    def __hash__(self) -> int:
+        return hash(("Number", self.text))
+
+    def __repr__(self) -> str:
+        return f"Number({self.text!r})"
+
+    def __copy__(self) -> Number:
+        return self  # immutable
+
+    def __deepcopy__(self, memo: dict) -> Number:
+        return self
+
+    def __float__(self) -> float:
+        lowered = self.text.lower()
+        return _NON_FINITE[lowered] if lowered in _NON_FINITE else float(self.text)
+
+    def json(self) -> str:
+        """The number's JSON text: its text, when that is a JSON number; otherwise `ValueError`."""
+        if not _JSON_NUMBER.fullmatch(self.text):
+            raise ValueError(f"the number {self.text} has no JSON form")
+        return self.text
+
+
+def wire_key(value: Any) -> Hashable:
+    """The equality key of plain data, by wire value: `1` and `1.0` differ, a `Number` compares by its text, a mapping
+    by its keys and values in any order, a list item by item."""
+    if isinstance(value, dict):
+        return ("mapping", frozenset((key, wire_key(item)) for key, item in value.items()))
+    if isinstance(value, (list, tuple)):
+        return ("list", tuple(wire_key(item) for item in value))
+    if isinstance(value, float):
+        return ("float", value.hex())
+    return (type(value).__name__, value)
 
 
 class OfAny(Protocol):
@@ -105,6 +165,11 @@ class OfObject(Protocol):
         can tell which object it is given (to write its symbol, or to link to it)."""
         ...
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfObject:
+        """Calls `callback` with the properties no schema declares, a mutable mapping from name to plain value: a reader
+        adds those it holds, and a builder's are those it builds with."""
+        ...
+
 
 class OfAdjacency(Protocol):
     """The entries of one relation seen from one object, which fills its own link (`me`)."""
@@ -146,6 +211,11 @@ class OfEntry(Protocol):
 
     def clear(self, name: str) -> OfEntry: ...
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfEntry:
+        """Calls `callback` with the properties no schema declares, a mutable mapping from name to plain value: a reader
+        adds those it holds, and a builder's are those it builds with."""
+        ...
+
 
 class OfLink(Protocol):
     """One named link of an entry."""
@@ -185,6 +255,11 @@ class OfUnion(Protocol):
 
     def clear(self, name: str) -> OfUnion: ...
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfUnion:
+        """Calls `callback` with the properties no schema declares, a mutable mapping from name to plain value: a reader
+        adds those it holds, and a builder's are those it builds with."""
+        ...
+
 
 class OfIntersection(Protocol):
     """An intersection value: an object whose properties are the intersection's parts, by name, and which holds every
@@ -201,6 +276,11 @@ class OfIntersection(Protocol):
         ...
 
     def clear(self, name: str) -> OfIntersection: ...
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfIntersection:
+        """Calls `callback` with the properties no schema declares, a mutable mapping from name to plain value: a reader
+        adds those it holds, and a builder's are those it builds with."""
+        ...
 
 
 class OfIndexed(Protocol):
@@ -272,5 +352,6 @@ class Visitable(Protocol):
         ...
 
     def accept(self, visitor: OfObject) -> None:
-        """Writes this object's properties and adjacency entries into `visitor`."""
+        """Writes this object's properties and adjacency entries into `visitor`, then, if it holds any, the properties no
+        schema declares (`OfObject.undeclared`)."""
         ...

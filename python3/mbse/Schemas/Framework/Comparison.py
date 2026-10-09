@@ -6,7 +6,10 @@ For each schema element `OfX`, `Comparison.OfX` implements `Visitors.OfX` and re
 record a value when constructed; an instance writes itself in through `Visitable.accept`.
 
 - Absent compares equal to absent; absent and present are incomparable. So do values under different schemas.
-- `OfNative`: a value must have exactly the schema's native type. `int`, `float`, `str` and `bytes` are ordered:
+- Properties no schema declares (`undeclared`) compare by wire value: equal when both hold the same names with equal
+  plain values, otherwise incomparable.
+- `OfNative`: a value must have exactly the schema's native type; one of a type this implementation cannot read is
+  plain data, equal by wire value or incomparable. `int`, `float`, `str` and `bytes` are ordered:
   strings by code point, bytes lexicographically, floats by value with `-0.0` before `0.0`. NaNs equal each other
   and are incomparable with other floats. Booleans are equal or incomparable.
 - `OfObject`: equal when every property its schema declares is absent in both or equal in both; otherwise
@@ -85,7 +88,11 @@ class OfNative:
         return self._value[0]
 
     def set(self, value: Native) -> OfNative:
-        host = self._schema.host()
+        if self._schema.type is None:  # plain data, of a type this implementation cannot read
+            self._schema.to_plain(value)
+            self._value = (value,)
+            return self
+        host = self._schema.type
         if type(value) is not host:
             raise TypeError(f"expected {host.__name__}, got {type(value).__name__}")
         self._value = (value,)
@@ -100,7 +107,14 @@ class OfNative:
             return 0 if not self._value and not other._value else None
         if self._schema.type is not other._schema.type:
             return None
+        if self._schema.type is None:
+            return _undeclared(self._value[0], other._value[0])
         return _natives(self._value[0], other._value[0])
+
+
+def _undeclared(a: Any, b: Any) -> Result:
+    """Plain data compares by wire value: equal, or incomparable."""
+    return 0 if Visitors.wire_key(a) == Visitors.wire_key(b) else None
 
 
 Path = tuple[str | int, ...]
@@ -182,9 +196,14 @@ class _Members:
                  path: Path = ()):
         self._schema = schema
         self._properties = _Properties(schema.properties, paths, path)
+        self._undeclared: dict[str, Any] = {}
 
     def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> Any:
         self._properties.each(callback)
+        return self
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> Any:
+        callback(self._undeclared)
         return self
 
     def has(self, name: str) -> bool:
@@ -199,12 +218,12 @@ class _Members:
         return self
 
     def _absent(self) -> bool:
-        return not any(self._properties.has(name) for name in self._schema.properties)
+        return not any(self._properties.has(name) for name in self._schema.properties) and not self._undeclared
 
     def compare(self, other: _Members) -> Result:
         if self._schema is not other._schema:
             return None
-        return _all_equal(self._properties.compare(other._properties))
+        return _all_equal(self._properties.compare(other._properties) + [_undeclared(self._undeclared, other._undeclared)])
 
 
 class OfUnion(_Members):
@@ -422,6 +441,7 @@ class OfObject:
         self._paths = _Paths() if paths is None else paths
         self._properties = _Properties(schema.properties, self._paths, path)
         self._adjacencies: dict[str, OfAdjacency] = {}
+        self._undeclared: dict[str, Any] = {}
         if instance is not None:
             instance.accept(self)
 
@@ -458,10 +478,14 @@ class OfObject:
         self._paths.paths[value.identity()] = self._path
         return self
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfObject:
+        callback(self._undeclared)
+        return self
+
     def compare(self, other: OfObject) -> Result:
         if self._schema is not other._schema:
             return None
-        results = self._properties.compare(other._properties)
+        results = self._properties.compare(other._properties) + [_undeclared(self._undeclared, other._undeclared)]
         if self._value:
             results += [self._adjacency(name).compare(other._adjacency(name)) for name in self._schema.adjacencies]
         return _all_equal(results)
@@ -513,6 +537,7 @@ class OfEntry:
         self._relation, self._me, self._paths = relation, me, paths
         self._links: dict[str, OfLink] = {}
         self._properties = _Properties(relation.properties)
+        self._undeclared: dict[str, Any] = {}
 
     def _names(self) -> list[str]:
         return [name for name in self._relation.links if name != self._me]
@@ -543,11 +568,16 @@ class OfEntry:
         self._properties.clear(name)
         return self
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfEntry:
+        callback(self._undeclared)
+        return self
+
     def compare(self, other: OfEntry) -> Result:
         if self._relation is not other._relation or self._me != other._me:
             return None
         links = [self._links.get(n, OfLink(n, self._paths)).compare(other._links.get(n, OfLink(n, self._paths))) for n in self._names()]
-        return _all_equal(links + self._properties.compare(other._properties))
+        return _all_equal(links + self._properties.compare(other._properties)
+                          + [_undeclared(self._undeclared, other._undeclared)])
 
 
 class OfLink:

@@ -21,27 +21,50 @@ from typing import Any, NoReturn
 from . import Plain, Schemas, Stores, Visitors
 from .Errors import DecodeError
 from .Plain import PlainData
+from .Visitors import Number
 
 __all__ = ["ToJSON", "FromJSON", "dumps", "loads"]
 
 INT_DIGITS_LIMIT = 4300  # as Python's int() from text; also the limit in the other bindings
 
 
-def _check_keys(value: Any) -> None:
-    """`json` would silently turn int, float, bool and None keys into strings; plain data only has string keys."""
+def _check_keys(value: Any) -> bool:
+    """`json` would silently turn int, float, bool and None keys into strings; plain data only has string keys. Whether
+    `value` holds a `Number`, which `json` cannot write."""
     if type(value) is list:
-        for item in value:
-            _check_keys(item)
-    elif type(value) is dict:
-        for key, item in value.items():
+        return any([_check_keys(item) for item in value])
+    if type(value) is dict:
+        for key in value:
             if type(key) is not str:
                 raise TypeError(f"keys must be str, not {type(key).__name__}")
-            _check_keys(item)
+        return any([_check_keys(item) for item in value.values()])
+    return isinstance(value, Number)
+
+
+def _encode(value: Any, indent: int | None, level: int) -> str:
+    """What `json.dumps(value, ensure_ascii=False, allow_nan=False, indent=indent)` writes, and a `Number` as its text."""
+    if isinstance(value, Number):
+        return value.json()
+    if type(value) is list:
+        open_, close, items = "[", "]", [_encode(item, indent, level + 1) for item in value]
+    elif type(value) is dict:
+        open_, close = "{", "}"
+        items = [f"{json.dumps(key, ensure_ascii=False)}: {_encode(item, indent, level + 1)}" for key, item in value.items()]
+    else:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    if not items:
+        return open_ + close
+    if indent is None:
+        return open_ + ", ".join(items) + close
+    inner = "\n" + " " * (indent * (level + 1))
+    return open_ + inner + ("," + inner).join(items) + "\n" + " " * (indent * level) + close
 
 
 def dumps(plain: PlainData, *, indent: int | None = None) -> str:
-    """Encodes plain data as strict JSON, keeping key order."""
-    _check_keys(plain)
+    """Encodes plain data as strict JSON, keeping key order. A `Number` is written as its text, which must be a JSON
+    number (`ValueError` for YAML's `.inf`, say)."""
+    if _check_keys(plain):
+        return _encode(plain, indent, 0)
     return json.dumps(plain, ensure_ascii=False, allow_nan=False, indent=indent)
 
 
@@ -69,7 +92,7 @@ def loads(text: str | bytes) -> PlainData:
     """Decodes strict JSON into plain data."""
     text = text if isinstance(text, str) else decode_bytes(text)
     try:
-        return json.loads(text, parse_constant=_reject_constant, object_pairs_hook=_unique_keys)
+        return json.loads(text, parse_float=Number, parse_constant=_reject_constant, object_pairs_hook=_unique_keys)
     except ValueError:  # a syntax error, a rejected constant or duplicate key, or an over-long integer
         pass
     return _Parser(text).parse()
@@ -132,7 +155,7 @@ class _Parser:
             self.pos = match.end()
             return int(match[0])
         self.pos = match.end()
-        return float(match[0])
+        return Number(match[0])
 
     def string(self) -> str:
         start = self.pos
@@ -255,15 +278,15 @@ class FromJSON:
     def __init__(self, store: Stores.Store):
         self._plain = Plain.FromPlain(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, text: str | bytes) -> Any:
-        return self._plain(schema, loads(text))
+    def __call__(self, schema: Schemas.OfAny.Data, text: str | bytes, *, closed: bool = False) -> Any:
+        return self._plain(schema, loads(text), closed=closed)
 
     def OfNative(self, schema: Schemas.OfNative.Data, text: str | bytes) -> Any:
         return self._plain.OfNative(schema, loads(text))
 
-    def OfObject(self, schema: Schemas.OfObject.Data, text: str | bytes) -> Any:
-        return self._plain.OfObject(schema, loads(text))
+    def OfObject(self, schema: Schemas.OfObject.Data, text: str | bytes, *, closed: bool = False) -> Any:
+        return self._plain.OfObject(schema, loads(text), closed=closed)
 
-    def Reachable(self, schema: Schemas.OfObject.Data, text: str | bytes) -> Any:
-        return self._plain.Reachable(schema, loads(text))
+    def Reachable(self, schema: Schemas.OfObject.Data, text: str | bytes, *, closed: bool = False) -> Any:
+        return self._plain.Reachable(schema, loads(text), closed=closed)
 

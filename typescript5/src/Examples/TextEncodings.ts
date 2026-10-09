@@ -76,9 +76,10 @@ const sample = store.Reading()
   .note('日本語 🚀 \x00 "quoted" \\ back\nsecond line')
   .create();
 const plain = Plain.ToPlain(store)(Reading, sample);
-assert(equal(JSON.loads(JSON.ToJSON(store)(Reading, sample)), plain));
-assert(equal(YAML.loads(YAML.ToYAML(store)(Reading, sample)), plain));
-assert(equal(JSON.loads(JSON.ToJSON(store)(Reading, sample, { indent: 2 })), plain)); // formatting does not change content
+// The text encodings read a float as a Number, which keeps the text written, so they compare by that text.
+assert(equal(JSON.loads(JSON.ToJSON(store)(Reading, sample)), JSON.loads(JSON.dumps(plain))));
+assert(equal(YAML.loads(YAML.ToYAML(store)(Reading, sample)), YAML.loads(YAML.dumps(plain))));
+assert(equal(JSON.loads(JSON.ToJSON(store)(Reading, sample, { indent: 2 })), JSON.loads(JSON.dumps(plain)))); // formatting does not change content
 
 for (const back of [from_json(Reading, JSON.ToJSON(store)(Reading, sample)), from_yaml(Reading, YAML.ToYAML(store)(Reading, sample))] as Instance[]) {
   assert(back.observed === sample.observed && back.quality === sample.quality && back.valid === sample.valid &&

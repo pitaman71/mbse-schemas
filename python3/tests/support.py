@@ -22,6 +22,18 @@ def raises(*errors: type[BaseException], match: str | None = None) -> Iterator[N
     raise AssertionError(f"expected one of {[e.__name__ for e in errors]}")
 
 
+def floats(plain: Any) -> Any:
+    """Plain data with each `Number` (a non-integer as JSON or YAML wrote it) as the float it reads as, so that what a
+    text encoding read compares with what Plain wrote."""
+    if isinstance(plain, Plain.Number):
+        return float(plain)
+    if isinstance(plain, list):
+        return [floats(item) for item in plain]
+    if isinstance(plain, dict):
+        return {key: floats(item) for key, item in plain.items()}
+    return plain
+
+
 def text(name: str, native: type = str):
     """Property Spec for a native-typed property."""
     return lambda prop: prop.name(name).of(lambda t: t.as_native(native))

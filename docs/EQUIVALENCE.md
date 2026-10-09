@@ -90,10 +90,13 @@ noticed.
 | Schemas by name (`Modules`) | a `dict` | a `Map`, or a record, and `schemas()` returns a `Map` | object literals are records by name, but only a `Map` keeps every key's order | MOD-02, MOD-03 |
 | Neutral forms of terms (`Schemas.Form.Data`) | `Form.Data(kind, attributes, arguments, dialect)`: a `dict` and a `tuple` | `new Form.Data(kind, attributes, arguments, dialect)`: a `Map` or a record, and an array | as for `Modules`, a record is the literal by name | PAR-02 |
 | Evaluators and outcomes (`Schemas.Evaluate`, `Validators.Check`) | `evaluate(term, scope)` with a `dict`, None for unknown; an `Outcome` is a dataclass, compared with `==` | the scope a `ReadonlyMap`, null or undefined for unknown; an `Outcome` is a class, compared by its fields | the language's own mapping and absent value; no operator overloading | PAR-06 |
-| Typed bindings (`Bindings`) | a `Binding`'s `fixed`, `exclusive` and `implied` are keyword arguments; a `State`'s and an `Entry`'s fields are `dict`s; `Bindings.OfStore` takes `dict`s | an options object `{ fixed, exclusive, implied }`, `fixed` a `Map`; `Map`s; `Bindings.OfStore` takes `Map`s | the language's own mappings and members, as for proxies | BND-01..04 |
+| Typed bindings (`Bindings`) | a `Binding`'s `fixed`, `exclusive` and `implied` are keyword arguments; a `State`'s and an `Entry`'s fields (`undeclared` among them) are `dict`s; `Bindings.OfStore` takes `dict`s | an options object `{ fixed, exclusive, implied }`, `fixed` a `Map`; `Map`s; `Bindings.OfStore` takes `Map`s | the language's own mappings and members, as for proxies | BND-01..05 |
 | Errors | built-in exceptions | built-in `TypeError`; `ValueError`, `AttributeError`, `KeyError`, `LookupError`, `NotImplementedError` from `Errors` | JavaScript lacks the others | throughout |
 | Callable entry points | objects with `__call__` | functions with the per-kind forms attached | no callable instances | PLN-01 |
-| Keyword arguments | `indent=2` | `{ indent: 2 }` | no keyword arguments | JSN-04 |
+| Keyword arguments | `indent=2`, `closed=True` | `{ indent: 2 }`, `{ closed: true }` (`Plain.ReadOptions`) | no keyword arguments | JSN-04, PLN-16 |
+| A number kept as its text | `Plain.Number`, `float(number)`, compared with `==` and hashable | `Plain.Number` (the class `PlainNumber`, which messages name `Number`), `Number(number)`, frozen, compared by its `text` | no operator overloading; `Number` is JavaScript's own name | JSN-11, YML-01 |
+| What no schema declares | `Proxies.undeclared(value)` is a read-only `Mapping` (a `MappingProxyType` of a copy); builders' and visitors' `undeclared` pass a `dict` | `Proxies.undeclared(value)` is a copy, typed `ReadonlyMap`; they pass a `Map` | JavaScript has no read-only map at runtime, so a copy is what keeps the instance's own | PRX-19, PLN-16 |
+| Equality key of plain data | `Visitors.wire_key` | `Visitors.wireKey` (and `Visitors._copyPlain`, for what Python's `copy.deepcopy` does) | each language's naming | JSN-11 |
 | Finalizer arguments | extra arguments raise `TypeError` | checked explicitly | JavaScript ignores extra arguments | SCH-09, PRX-04 |
 | Subclasses of natives | rejected | boxed primitives and `Buffer` rejected | the nearest analogues | SCH-03 |
 | Unknown attribute on a proxy | `AttributeError` | `AttributeError`, except JavaScript protocol probes (`then`, `toJSON`, `constructor`, symbols) | awaiting or printing a proxy must not throw | PRX-02 |
@@ -111,9 +114,10 @@ noticed.
 | YAML the parsers disagree on | e.g. a document after `...` without `---` is a syntax error | the same input is two documents | YAML 1.1 and 1.2 parsers; both reject it, differently | YML-06b |
 | Reading JSON | `json` reads valid input; the reference parser (`JSON._Parser`) reads input `json` rejects, to report the problem | the reference parser reads all input | speed in Python; JSN-09 checks the reference parser reads valid input exactly as `json` | JSN-09 |
 | Byte-like subclass named in errors | `bytearray` | `Buffer` | the nearest analogues | PRX-17 |
+| A value that is not plain data, in tests | a `tuple`, and `object()` | a `Set`, and `{}` | the nearest analogues | PRX-17, PRX-19 |
 | `Proxies.OfObject.Builder` | a class, taking the store first | a function returning the builder, taking the store first; `Proxies.OfObject.Data` is the class | builders are `Proxy` objects | PRX-16 |
 | Objects without a class | none | `Object.create(null)` is named `object` | JavaScript-only | TXT-03 |
-| Incomparable (`Comparison`) | `None` | `null` | the respective "no value" | CMP-01..12 |
+| Incomparable (`Comparison`) | `None` | `null` | the respective "no value" | CMP-01..13 |
 | Message text helpers | none: `repr()` and `type(v).__name__` are built in | `Repr` (`repr`, `typeName`, `tokenName`, ...) exported, for packages that must word messages as Python does | JavaScript has no `repr` | TXT-01..04 |
 | Typing of the proxy DSL | untyped, like all Python | proxy builders and instances are typed loosely (`any` by name), so callbacks given to them are annotated `(x: any)`; schema builders and visitor handles are fully typed | the names come from schemas at runtime; per-schema types are the job of generated bindings | all proxy cases |
 | Test runner | pytest + nbmake | `tests/run-notebooks.ts` | no maintained TypeScript kernel is required to run headless | all |

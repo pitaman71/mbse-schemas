@@ -150,6 +150,10 @@ class _Entry:
     def clear(self, name: str) -> _Entry:
         return self
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _Entry:
+        callback({})  # plain data holds no links
+        return self
+
 
 class _Adjacency:
     """`Visitors.OfAdjacency` that reports the targets of the entries added to it."""
@@ -201,6 +205,10 @@ class _Collector:
         return self
 
     def identify(self, value: Visitors.Visitable) -> _Collector:
+        return self
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _Collector:
+        callback({})  # plain data holds no links
         return self
 
 

@@ -13,8 +13,9 @@ point here.
 Under the open-world assumption, what a model does not state is not thereby false, and a type may gain subtypes and
 properties that its author never saw. mbse-schemas is open in some ways and closed in others.
 
-- **Closed in shape.** An object holds only the properties and adjacencies its schema declares: decoding refuses any
-  other key (`DecodeError`: "'x' has no property or adjacency 'foo'") and validation reports one ("x.foo: not a
+- **Closed in shape** (until the refactored vocabulary's first slice: undeclared properties are now kept, and read
+  closed only on request; see part 2). An object holds only the properties and adjacencies its schema declares:
+  decoding refuses any other key (`DecodeError`: "'x' has no property or adjacency 'foo'") and validation reports one ("x.foo: not a
   property of 'Contact'"). A union value holds exactly one of its named branches. Every name must resolve.
 - **Open in content.** Nothing is mandatory except as specified by a constraint, no cardinality is assumed, and
   checking is three-valued: a constraint over a value that is absent, or a parameter that is unbound, is unknown, not

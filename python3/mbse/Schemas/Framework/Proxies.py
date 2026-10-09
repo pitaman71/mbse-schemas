@@ -25,18 +25,25 @@ A property whose schema is an `OfIndexed` holds a list, read as a tuple and set 
 value object or an item's Spec (`.tags(['a', 'b'])`), or with a Spec that receives the list's builder, a
 `Visitors.OfIndexed` starting from the items set. The value objects in a list belong to the list's owner. A keyed list
 is read as a read-only mapping (`Proxies.OfIndexed.Map`) and set with a mapping or `(key, value)` pairs.
+
+The properties of an object, a value object or an entry that its schema does not declare, kept when reading open-world
+data, are read with `Proxies.undeclared(value)`, a read-only mapping from name to plain value, and set through a
+builder's `undeclared(callback)`. A name its schema declares, or one starting with `$`, is refused when the builder is
+finalized.
 """
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 from collections.abc import Callable, Hashable, Iterator, Mapping
+from types import MappingProxyType
 from typing import Any, Generic, TypeVar
 
 from . import Errors, Schemas, Stores, Visitors
 from .Visitors import Native
 
-__all__ = ["OfStore", "store_of", "OfObject", "OfEntry", "OfIndexed"]
+__all__ = ["OfStore", "store_of", "undeclared", "OfObject", "OfEntry", "OfIndexed"]
 
 ObjectSchema = Schemas.OfObject.Data
 RelationSchema = Schemas.OfRelation.Data
@@ -114,7 +121,8 @@ def _native_key(value: Any) -> Hashable:
     mbse-codegen-python's) by its class and the fields it has set."""
     if isinstance(value, _RecordData):
         values = object.__getattribute__(value, "_values")
-        return ("object", id(value._schema), tuple(sorted((n, _native_key(v)) for n, v in values.items())))
+        return ("object", id(value._schema), tuple(sorted((n, _native_key(v)) for n, v in values.items())),
+                Visitors.wire_key(value._undeclared))
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         held = ((f.name, getattr(value, f.name)) for f in dataclasses.fields(value))
         return ("object", id(type(value)), tuple(sorted((n, _native_key(v)) for n, v in held if v is not None)))
@@ -122,8 +130,10 @@ def _native_key(value: Any) -> Hashable:
         return ("map", frozenset((_native_key(k), _native_key(v)) for k, v in value.items()))
     if isinstance(value, (tuple, list)):
         return ("list", tuple(_native_key(item) for item in value))
+    if value is None or isinstance(value, (dict, Visitors.Number)):  # plain data, held for a type this cannot read
+        return ("plain", Visitors.wire_key(value))
     if type(value) not in (int, float, str, bool, bytes):
-        raise TypeError(f"an entry property must be a native value, a list or a value object, got {type(value).__name__}")
+        raise TypeError(f"an entry property must be a native value, a list, a value object or plain data, got {type(value).__name__}")
     if isinstance(value, float):
         return ("float", value.hex())
     return (type(value).__name__, value)
@@ -133,12 +143,14 @@ class _Entry:
     """An entry of a relation, shared by the objects it links: its links and its properties are read-only attributes
     (`entry.phone`, `entry.label`), and a property that is not set reads as None, as an object's does."""
 
-    __slots__ = ("_relation", "_links", "_properties")
+    __slots__ = ("_relation", "_links", "_properties", "_undeclared")
 
-    def __init__(self, relation: RelationSchema, links: Mapping[str, _ObjectData], properties: Mapping[str, Native]):
+    def __init__(self, relation: RelationSchema, links: Mapping[str, _ObjectData], properties: Mapping[str, Native],
+                 undeclared: Mapping[str, Any] | None = None):
         object.__setattr__(self, "_relation", relation)
         object.__setattr__(self, "_links", dict(links))
         object.__setattr__(self, "_properties", dict(properties))
+        object.__setattr__(self, "_undeclared", dict(undeclared or {}))
 
     def __getattr__(self, name: str) -> Any:
         if name in self._links:
@@ -156,6 +168,7 @@ class _Entry:
         return (
             tuple(sorted((name, id(target)) for name, target in self._links.items())),
             tuple(sorted((name, _native_key(value)) for name, value in self._properties.items())),
+            Visitors.wire_key(self._undeclared),
         )
 
 
@@ -201,7 +214,7 @@ def _discard_target(target: Any) -> None:
 class _ObjectData:
     """A proxy instance. Properties are read-only attributes; one that is not set reads as None."""
 
-    __slots__ = ("_store", "_schema", "_schema_name", "_values", "_adjacent", "__weakref__")
+    __slots__ = ("_store", "_schema", "_schema_name", "_values", "_undeclared", "_adjacent", "__weakref__")
 
     def __init__(self, store: OfStore, schema: ObjectSchema, schema_name: str):
         object.__setattr__(self, "_adjacent", {})
@@ -209,6 +222,7 @@ class _ObjectData:
         object.__setattr__(self, "_schema", schema)
         object.__setattr__(self, "_schema_name", schema_name)
         object.__setattr__(self, "_values", {})
+        object.__setattr__(self, "_undeclared", {})
 
     def __getattr__(self, name: str) -> Any:
         return _read(self, name)
@@ -226,9 +240,36 @@ class _ObjectData:
         return None
 
     def accept(self, visitor: Visitors.OfObject) -> None:
-        """Writes properties in the schema's declared order, then entries adjacency by adjacency."""
+        """Writes properties in the schema's declared order, then entries adjacency by adjacency, then the properties
+        the schema does not declare."""
         _write_properties(visitor, self._schema, self._values)
         _write_adjacencies(visitor, self, self._schema)
+        _write_undeclared(visitor, self._undeclared)
+
+
+def _write_undeclared(visitor: Any, held: dict[str, Any]) -> None:
+    if held:
+        visitor.undeclared(lambda out: out.update(copy.deepcopy(held)))
+
+
+def undeclared(value: Any) -> Mapping[str, Any]:
+    """The properties of an instance, a value object or an entry that its schema does not declare: a read-only mapping
+    from name to plain value, in the order read."""
+    if not isinstance(value, (_ObjectData, _RecordData, _Entry)):
+        raise TypeError(f"expected a proxy instance, a value object or an entry, got {type(value).__name__}")
+    return MappingProxyType(copy.deepcopy(object.__getattribute__(value, "_undeclared")))
+
+
+def _checked_undeclared(held: dict[str, Any], declared: Callable[[str], bool]) -> dict[str, Any]:
+    """The undeclared properties a builder holds, refusing a name the schema declares or one starting with `$`."""
+    for name, value in held.items():
+        why = ("it is not a str" if not isinstance(name, str) else
+               "a name starting with '$' is the wire format's" if name.startswith("$") else
+               "its schema declares it" if declared(name) else
+               None if Schemas.is_plain(value) else f"its value is not plain data, got {type(value).__name__}")
+        if why is not None:
+            raise ValueError(f"{name!r} cannot be an undeclared property: {why}")
+    return copy.deepcopy(held)
 
 
 def _write_adjacencies(visitor: Any, target: Any, schema: ObjectSchema) -> None:
@@ -275,11 +316,14 @@ def _flattens(schema: Any) -> bool:
 
 
 def _view(value: Any, schema: Any) -> Any:
-    """A value as code reads it: a flat union's value as its branch's value, in a list too."""
+    """A value as code reads it: a flat union's value as its branch's value, in a list too; one holding no branch it
+    declares, only undeclared properties, as itself."""
     if not _flattens(schema):
         return value
     schema = Schemas.structure(schema)
     if isinstance(schema, Schemas.OfUnion.Data):
+        if not object.__getattribute__(value, "_values"):
+            return value
         ((branch, held),) = object.__getattribute__(value, "_values").items()
         return _view(held, schema.properties[branch].type)
     if isinstance(value, _Map):
@@ -391,12 +435,13 @@ class _RecordData:
     own; its properties are read-only attributes, and one that is not set reads as None. Built but not
     yet placed in an owner, it holds its entries in `_pending` until its owner is created or updated."""
 
-    __slots__ = ("_schema", "_values", "_owner", "_pending", "_source", "_copy_of", "_adjacent")
+    __slots__ = ("_schema", "_values", "_undeclared", "_owner", "_pending", "_source", "_copy_of", "_adjacent")
 
     def __init__(self, schema: Any, values: dict[str, Any], pending: dict[str, list[_EntryBuilder]] | None = None,
-                 source: _RecordData | None = None, copy_of: Any = None):
-        for name, value in (("_schema", schema), ("_values", dict(values)), ("_owner", None),
-                            ("_pending", pending or {}), ("_source", source), ("_copy_of", copy_of), ("_adjacent", {})):
+                 source: _RecordData | None = None, copy_of: Any = None, undeclared: dict[str, Any] | None = None):
+        for name, value in (("_schema", schema), ("_values", dict(values)), ("_undeclared", dict(undeclared or {})),
+                            ("_owner", None), ("_pending", pending or {}), ("_source", source), ("_copy_of", copy_of),
+                            ("_adjacent", {})):
             object.__setattr__(self, name, value)
 
     def __getattr__(self, name: str) -> Any:
@@ -424,6 +469,7 @@ class _RecordData:
         _write_properties(visitor, self._schema, self._values)
         if isinstance(self._schema, ObjectSchema):
             _write_adjacencies(visitor, self, self._schema)
+        _write_undeclared(visitor, self._undeclared)
 
 
 def _set(target: Any, name: str, value: Any) -> None:
@@ -515,6 +561,7 @@ def _merge(old: _RecordData, new: _RecordData, mapping: dict[int, Any]) -> None:
     _drop(old._values.values(), values.values())
     object.__getattribute__(old, "_values").clear()
     object.__getattribute__(old, "_values").update(values)
+    object.__setattr__(old, "_undeclared", dict(new._undeclared))
     if isinstance(old._schema, ObjectSchema):
         for adjacency in old._schema.adjacencies.values():
             _discard_linking(adjacency.relation, adjacency.me, old)
@@ -569,6 +616,7 @@ def _write_entry(visitor: Visitors.OfEntry, entry: _Entry, adjacency: Schemas.Of
         if name in entry._properties:
             value = entry._properties[name]
             visitor.property(name, lambda p, value=value: p.value(lambda a: _write_value(a, value)))
+    _write_undeclared(visitor, entry._undeclared)
 
 
 # --- Builders ---
@@ -642,7 +690,7 @@ class _AnySlot:
         current = self._values.get(self._name)
         builder = _RecordBuilder(self._schema, current if isinstance(current, _RecordData) else None, self._store)
         callback(builder)
-        if isinstance(self._schema, Schemas.OfUnion.Data) and not builder._values:
+        if isinstance(self._schema, Schemas.OfUnion.Data) and not builder._values and not builder._undeclared:
             self._values.pop(self._name, None)  # a union value without a branch is no value
         else:
             self._values[self._name] = builder.build()
@@ -898,6 +946,7 @@ class _RecordBuilder:
     def __init__(self, schema: Any, source: _RecordData | None = None, store: OfStore | None = None):
         self._schema, self._source, self._copy_of, self._store = schema, source, None, store
         self._values: dict[str, Any] = {} if source is None else dict(object.__getattribute__(source, "_values"))
+        self._undeclared: dict[str, Any] = {} if source is None else copy.deepcopy(source._undeclared)
         self._entries: dict[str, list[_EntryBuilder]] = {}
         if source is not None and isinstance(schema, ObjectSchema):
             _load_entries(self._entries, schema, source)
@@ -947,6 +996,10 @@ class _RecordBuilder:
         self._copy_of = value
         return self
 
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _RecordBuilder:
+        callback(self._undeclared)
+        return self
+
     def __getattr__(self, name: str) -> Callable[[Any], _RecordBuilder]:
         if name.startswith("_"):
             raise AttributeError(name)
@@ -961,7 +1014,8 @@ class _RecordBuilder:
         raise AttributeError(f"{name!r} is not a {self._member}")
 
     def build(self) -> _RecordData:
-        return _RecordData(self._schema, self._values, self._entries, self._source, self._copy_of)
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in self._schema.properties or n in self._adjacencies())
+        return _RecordData(self._schema, self._values, self._entries, self._source, self._copy_of, undeclared)
 
 
 def _adder(builder: Any, name: str) -> Callable[[Any], Any]:
@@ -983,6 +1037,7 @@ def _load_entries(entries: dict[str, list[_EntryBuilder]], schema: ObjectSchema,
             builder = _EntryBuilder(adjacency.relation, adjacency.me, store)
             builder._links = {link: target for link, target in entry._links.items() if link != adjacency.me}
             builder._values = dict(entry._properties)
+            builder._undeclared = copy.deepcopy(entry._undeclared)
             entries.setdefault(name, []).append(builder)
     for name, pending in object.__getattribute__(source, "_pending").items() if isinstance(source, _RecordData) else ():
         entries.setdefault(name, []).extend(pending)
@@ -1018,6 +1073,11 @@ class _EntryBuilder:
         self._relation, self._me, self._store = relation, me, store
         self._links: dict[str, _ObjectData | _ObjectBuilder] = {}
         self._values: dict[str, Native] = {}
+        self._undeclared: dict[str, Any] = {}
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _EntryBuilder:
+        callback(self._undeclared)
+        return self
 
     def _check_link(self, name: str) -> None:
         if name == self._me or name not in self._relation.links:
@@ -1084,7 +1144,9 @@ class _EntryBuilder:
                 raise ValueError(f"link {name!r} is not set")
             value = self._links[name]
             links[name] = value.create() if isinstance(value, _ObjectBuilder) else value
-        return _Entry(self._relation, links, _settle(target, {}, self._values, {}))  # its value objects belong to `target`
+        relation = self._relation
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in relation.links or n in relation.properties)
+        return _Entry(relation, links, _settle(target, {}, self._values, {}), undeclared)  # its value objects: `target`'s
 
 
 class _AdjacencySlot:
@@ -1126,6 +1188,7 @@ class _ObjectBuilder:
             raise TypeError(f"{schema_name!r} is a value object schema; a value object is built through its owner")
         self._store, self._schema, self._schema_name, self._source = store, schema, schema_name, instance
         self._values: dict[str, Native] = {}
+        self._undeclared: dict[str, Any] = {}
         self._entries: dict[str, list[_EntryBuilder]] = {}
         if instance is not None:
             if not isinstance(instance, _ObjectData):
@@ -1134,6 +1197,7 @@ class _ObjectBuilder:
                 raise TypeError(f"instance is a {instance.schema_name()!r}, not a {schema_name!r}")
             _same_store(store, instance)
             self._values = dict(instance._values)  # the value objects themselves, so that an update keeps them
+            self._undeclared = copy.deepcopy(instance._undeclared)
             _load_entries(self._entries, schema, instance)
 
     def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> _ObjectBuilder:
@@ -1166,6 +1230,10 @@ class _ObjectBuilder:
         return self
 
     def identify(self, value: Visitors.Visitable) -> _ObjectBuilder:
+        return self
+
+    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _ObjectBuilder:
+        callback(self._undeclared)
         return self
 
     def __getattr__(self, name: str) -> Callable[[Any], _ObjectBuilder]:
@@ -1202,6 +1270,9 @@ class _ObjectBuilder:
                              f"store.singleton({self._schema.singleton!r})")
 
     def _write(self, target: _ObjectData) -> _ObjectData:
+        schema = self._schema
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in schema.properties or n in schema.adjacencies)
+        object.__setattr__(target, "_undeclared", undeclared)
         mapping: dict[int, Any] = {}
         if self._source is not None and target is not self._source:  # a clone: its value objects link it, not the source
             mapping[id(self._source)] = target

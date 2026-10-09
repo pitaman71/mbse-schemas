@@ -6,6 +6,8 @@
  * `sortedStrings` follows Python's code point ordering of `str`.
  */
 
+import { PlainNumber } from "./Visitors.js";
+
 /** Native tokens and their framework names. */
 export const NATIVE_NAMES: ReadonlyMap<unknown, string> = new Map<unknown, string>([
   [BigInt, "int"],
@@ -162,6 +164,7 @@ export function repr(value: unknown): string {
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "number") return pyFloat(value);
   if (value instanceof Uint8Array) return reprBytes(value);
+  if (value instanceof PlainNumber) return `Number(${reprString(value.text)})`;
   if (value instanceof Tuple) {
     const items = value.items.map(repr);
     return items.length === 1 ? `(${items[0]},)` : `(${items.join(", ")})`;

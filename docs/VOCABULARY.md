@@ -53,6 +53,27 @@ are JSON's strings, numbers and booleans, so mbse-schemas needs no dialect to de
 - **Imported types** add names, refinements and compound schemas, in modules of their own namespace, and importing
   may use code generation's round trips (reading source back into schemas).
 
+## Plan
+
+mbse-schemas first, on a branch in a workspace, in slices that each keep both implementations equivalent and at 100%
+coverage, the corpora, tutorials and skill regenerated; then mbse-expressions (the ISO/IEC 11404 dialect, Basic
+removed), mbse-patterns, mbse-programs and the code generators, each pinning the new release. Nothing lands until its
+dependents can follow. The slices, the first ones additive to today's vocabulary:
+
+1. **Plain values and preserved properties** (done; FRAMEWORK.md, Resolved, Reading open-world data): integers exact, other numbers held as their text, compared by wire
+   value; undeclared properties preserved by default, closed an option set per call; validation reporting both as
+   unknown.
+2. **Adjacencies that project**: an adjacency member iterates its entries, projects them by its relation's links and
+   properties, and indexes by its `unique` clause's key; entries written sorted by that key.
+3. **Lists as adjacencies**: `OfIndexed` removed; positional and keyed lists, extents and shapes as relations, and the
+   meta-schemas' own lists as adjacencies, which changes the module format.
+4. **`OfName`, `Intersects` and `Unions`**: `OfUnion` and `OfIntersection` removed; flat in memory, tagged by
+   `variant_name` on the wire; subsumption; refinement by adding entries from another module.
+5. **`OfNative` removed**: a scalar type is an `OfName`; values held plain unless a loaded dialect declares how they
+   are held, encoded and compared, through an interface mbse-schemas defines and knows nothing behind.
+6. **`OfParameter` and `uses`**, with `OfApply` kept.
+7. **The release**, a minor version.
+
 ## Open questions
 
 - **The 11404 dialect**: checked against the standard's text (the list as recalled: primitives boolean, state,

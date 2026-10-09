@@ -20,6 +20,7 @@ from typing import Any
 from . import JSON, Plain, Schemas, Stores, Visitors
 from .Errors import DecodeError
 from .Plain import PlainData
+from .Visitors import Number
 
 __all__ = ["ToYAML", "FromYAML", "dumps", "loads"]
 
@@ -93,6 +94,7 @@ def _yaml() -> tuple[Any, type, type]:
                     self.problem("keys must be strings, got a mapping", mark)
                 elif key.tag != _STR:
                     value = self.construct_object(key)
+                    value = float(value) if isinstance(value, Number) else value  # named as it reads
                     self.problem(f"keys must be strings, got {type(value).__name__} {value!r}", mark)
                 elif key.value in seen:
                     self.problem(f"duplicate key {key.value!r}", mark)
@@ -125,8 +127,12 @@ def _yaml() -> tuple[Any, type, type]:
     def construct_bool(loader: Any, node: Any) -> bool:
         return loader.construct_scalar(node).lower() == "true"
 
+    def construct_float(loader: Any, node: Any) -> Number:
+        return Number(loader.construct_scalar(node))
+
     Loader.add_constructor("tag:yaml.org,2002:int", construct_int)
     Loader.add_constructor("tag:yaml.org,2002:bool", construct_bool)
+    Loader.add_constructor("tag:yaml.org,2002:float", construct_float)
 
     class Dumper(yaml.SafeDumper):
         def ignore_aliases(self, data: Any) -> bool:
@@ -138,7 +144,11 @@ def _yaml() -> tuple[Any, type, type]:
         style = '"' if any(c in data for c in "\x85\u2028\u2029") else None
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style=style)
 
+    def represent_number(dumper: Any, data: Number) -> Any:
+        return dumper.represent_scalar("tag:yaml.org,2002:float", data.text)
+
     Dumper.add_representer(str, represent_str)
+    Dumper.add_representer(Number, represent_number)
 
     for tag, pattern, first in _CORE_RESOLVERS:
         Loader.add_implicit_resolver(tag, re.compile(pattern), first)
@@ -160,7 +170,7 @@ def _check_dump(value: Any) -> None:
             if type(key) is not str:
                 raise TypeError(f"keys must be str, not {type(key).__name__}")
             _check_dump(item)
-    elif value is not None and type(value) not in (bool, int, float, str):
+    elif value is not None and type(value) not in (bool, int, float, str, Number):
         raise TypeError(f"cannot represent {type(value).__name__} as a YAML scalar")
 
 
@@ -236,15 +246,15 @@ class FromYAML:
     def __init__(self, store: Stores.Store):
         self._plain = Plain.FromPlain(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, text: str | bytes) -> Any:
-        return self._plain(schema, loads(text))
+    def __call__(self, schema: Schemas.OfAny.Data, text: str | bytes, *, closed: bool = False) -> Any:
+        return self._plain(schema, loads(text), closed=closed)
 
     def OfNative(self, schema: Schemas.OfNative.Data, text: str | bytes) -> Any:
         return self._plain.OfNative(schema, loads(text))
 
-    def OfObject(self, schema: Schemas.OfObject.Data, text: str | bytes) -> Any:
-        return self._plain.OfObject(schema, loads(text))
+    def OfObject(self, schema: Schemas.OfObject.Data, text: str | bytes, *, closed: bool = False) -> Any:
+        return self._plain.OfObject(schema, loads(text), closed=closed)
 
-    def Reachable(self, schema: Schemas.OfObject.Data, text: str | bytes) -> Any:
-        return self._plain.Reachable(schema, loads(text))
+    def Reachable(self, schema: Schemas.OfObject.Data, text: str | bytes, *, closed: bool = False) -> Any:
+        return self._plain.Reachable(schema, loads(text), closed=closed)
 

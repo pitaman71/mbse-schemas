@@ -1,5 +1,5 @@
 <!-- nav -->
-[← Equivalence of the implementations](EQUIVALENCE.md) · [Home](../README.md) · [Conformance corpus →](../conformance/README.md)
+[← Equivalence of the implementations](EQUIVALENCE.md) · [Home](../README.md) · [Schema vocabulary →](VOCABULARY.md)
 
 # Open-world modeling
 
@@ -35,6 +35,9 @@ recognized as one. The three parts below provide it.
 
 - **Name resolution stays closed.** A name resolves within its module, then in its store, or is refused. Openness
   comes from where declarations may be made, never from accepting names that resolve nowhere.
+- **Superseded in part** by the refactored schema vocabulary ([framework design](FRAMEWORK.md), Resolved): inheritance
+  is an `Intersects` relation, by subsumption only, so the two entries below, and part 1's composition with
+  projection, no longer hold.
 - **Intersections are the mechanism of inheritance.** A schema that inherits the properties and adjacencies of
   another is an intersection with a part for each schema it inherits and a part for its own properties.
 - **Each part is a member.** Proxies and generated classes have a member for each union branch and each intersection
@@ -173,4 +176,4 @@ Each item is built in both implementations, with the same names and messages, an
 ---
 
 <!-- nav -->
-[← Equivalence of the implementations](EQUIVALENCE.md) · [Home](../README.md) · [Conformance corpus →](../conformance/README.md)
+[← Equivalence of the implementations](EQUIVALENCE.md) · [Home](../README.md) · [Schema vocabulary →](VOCABULARY.md)

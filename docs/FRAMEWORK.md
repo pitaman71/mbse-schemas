@@ -826,6 +826,8 @@ it is fixed here:
   (reference intersections, extents over parts), policies for undeclared properties (preserved, or extension
   properties declared elsewhere), and evolution that keeps data valid. A proposal, with its decisions and the work
   it entails, in [Open-world modeling](OPEN_WORLD.md).
+- **The schema vocabulary, refactored for open-world modeling** (Resolved): its open questions, and the work it
+  entails, in [Schema vocabulary](VOCABULARY.md).
 - **Parametrics**, beyond the proposal (see Parametrics): type parameters now or later; equality of differently
   written applications that substitute alike (`Matrix(n, n)` and `Square(n)`); and what proxies accept for data
   whose shape depends on an unbound parameter.
@@ -870,6 +872,83 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   well-formedness constraint under symbol-based serialization?
 
 ### Resolved
+
+- **The schema vocabulary is refactored for open-world modeling**, as the user decided, "studying SysMLv2", in these
+  words:
+  - "OBJECT Schemas.OfName - a name for a type, by itself nothing more";
+  - "RELATION Schemas.Must(ta, tb) - type ta must be of type tb";
+  - "RELATION Schemas.May(ta, tb) - type ta may be of type tb";
+  - "OBJECT Schemas.OfParameter - a type parameter, also a subject of May/Must", and "RELATION Schemas.uses(type,
+    param)";
+  - "Schemas.OfAny - goes away"; "Schemas.OfIntersection - goes away (replaced by Schemas.Must)";
+    "Schemas.OfUnion - goes away (replaced by Schemas.May)";
+  - "Basic domains": OBJECTs `Schemas.OfText`, `Schemas.OfBinary`, `Schemas.OfInteger`, `Schemas.OfFloat`,
+    `Schemas.OfDecimal` and `Schemas.OfEnum`, "the base palette on which concrete datatypes - even uint32_t and
+    ieee754 etc. are based. Size restriction now becomes an intersection between OfInteger and OfBinary";
+  - "OBJECT Schemas.OfRelation + OBJECT Schemas.OfAdjacency completely replaces OBJECT OfIndexed": "get rid of indexed
+    entirely. Adjacencies emulate indexed things like dicts, maps, and lists. The index(es) are now relation value
+    props and a shape constraint is expressed as prop parameters";
+  - "OBJECT Schemas.OfObject, OBJECT Schemas.OfProperty, etc. remain untouched";
+  - "a value object no longer holds a list of text": with `OfIndexed` gone, no property holds a list; a list, a dict
+    or a map is only an adjacency's entries;
+  - "subsumption vs. composition is a translation-time policy choice" (superseded below: subsumption only);
+  - "flat unions and intersections are now the default".
+  - `OfApply` stays ("keep OfApply for sure"): it binds a parametric schema's parameters;
+  - "OfBinary has a width and OfEnum has members. OfInteger, OfFloat, OfDecimal default to infinite range, precision,
+    and signed unless/until they are constrained by derived types";
+  - `Must` and `May` are meta-relations of the schema, named, as the user chose: "RELATION Schemas.Intersects(ta, tb) -
+    type ta must be of type tb" and "RELATION Schemas.Unions(ta, tb) - type ta may be of type tb" (KerML's Intersecting
+    and Unioning; `Conjoins` and `Disjoins` were considered, and KerML's Disjoining means two types share no instances).
+    Each names its variant: "RELATION Schemas.Intersects(ta, variant_name, tb)" and "RELATION Schemas.Unions(ta,
+    variant_name, tb)";
+  - "any relation, even a meta-relation, is stored as adjacencies which can be added later", so a module refines a
+    type it does not own by adding an entry;
+  - "unions are open - we don't presently have a way to close them";
+  - with flat unions and intersections the default, subsumption only ("subsumption only - I think", then agreed): a
+    `Car` is a `Vehicle` wherever one is expected, and reads `car.mass`; composition (`car.Vehicle.mass`) is not a
+    policy;
+  - a derived type constrains the palette by "constraints *on* the derived type typically";
+  - flat in memory, tagged by `variant_name` on the wire, so that alike variants (two datatypes on `OfText`, an integer
+    and a float in JSON) are told apart without inference;
+  - equality by value belongs to the palette and the datatypes built on it; ownership is a property of an adjacency
+    or a property;
+  - "a reference object schema cannot be a property's type" remains: "the right way to do this is a relation not a
+    property", so a property always owns its value, and referring to an object is a relation's;
+  - `.ref()` stays ("ref stays"): it marks a schema whose objects stand alone, reached through relations only;
+  - "a value object held by an entry cannot have adjacencies" "should go": an entry is written once, with its owner, so
+    a value object it holds is written once too, and an inline type held in an entry may have properties of its own;
+  - what a schema holds as lists today (an object schema's properties and adjacencies, a union's branches, a
+    relation's links) become adjacencies;
+
+  It supersedes, where they differ: OPEN_WORLD.md's "Intersections are the mechanism of inheritance" and "Each part is
+  a member" (inheritance is `Intersects`, by subsumption); the placeholder as an `OfAny` (below, it is an `OfName`); and
+  `OfNative`, already gone. Nothing of it is built.
+
+- **Scalars are placeholders; `OfNative` goes away entirely**, as the user decided: "schemas model scalars as type
+  placeholders. There is no OfNative", "Only Schemas.OfAny", which "makes it open world and refineable later". And:
+  "Schemas.OfAny should already be linked to its refining type by a relation. If so, then one can already just create
+  an OfAny as the placeholder, hold a ref to it, and then refine it later by adding the adjacency." So:
+  - a scalar type is an `OfAny` placeholder, with no format, token, width or semantics of its own;
+  - a schema that needs it holds a reference to the placeholder;
+  - the placeholder is linked to the type that refines it by a relation, and is refined later by adding that
+    adjacency's entry, without editing the placeholder or what refers to it.
+
+  As built, this did not hold: `OfAny.Data` is only the union of the kinds' data, with no value to hold or refine,
+  and there is no refinement relation. Superseded by the refactored vocabulary (above): the placeholder is an
+  `OfName`, and refining it is adding an `Intersects` or a `Unions`.
+
+- **Semantics of datatypes and operations belong to dialects, not to schemas**, as the user decided: "I generally
+  dislike semantics of datatypes and operations leaking into the modeling language as currently built." So:
+  - mbse-schemas gives the ability to model datatypes that later code can open-world refine;
+  - mbse-expressions gives the ability to define dialects, each comprising a vocabulary of datatypes, scalars
+    included, and the syntax of operations over those datatypes;
+  - expression dialects exist for each programming language's built-ins, and for interoperation types such as
+    IEEE 754;
+  - a neutral Basic dialect "seems like it may have been a mistake and should be removed";
+  - translating expressions and statements across language boundaries is part of the same gamified-transforms process
+    being prototyped in mbse-codegen-python (mbse-patterns' `Transforms`).
+
+  In mbse-schemas, scalars become placeholders (above, Scalars are placeholders).
 
 - **A `python3` token names a basic type** (0.10), as the user decided: a `python3` token that is not a basic type's
   name should not be configurable in `OfNative`. Validation reports one ("python3 has no type 'decimal.Decimal'"), as

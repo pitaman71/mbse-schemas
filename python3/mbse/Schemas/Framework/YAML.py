@@ -227,7 +227,7 @@ class ToYAML:
     def __init__(self, store: Stores.Store):
         self._plain = Plain.ToPlain(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, value: Any) -> str:
+    def __call__(self, schema: Schemas.Type, value: Any) -> str:
         return dumps(self._plain(schema, value))
 
     def OfNative(self, schema: Schemas.OfNative.Data, value: Any) -> str:
@@ -246,7 +246,7 @@ class FromYAML:
     def __init__(self, store: Stores.Store):
         self._plain = Plain.FromPlain(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, text: str | bytes, *, closed: bool = False) -> Any:
+    def __call__(self, schema: Schemas.Type, text: str | bytes, *, closed: bool = False) -> Any:
         return self._plain(schema, loads(text), closed=closed)
 
     def OfNative(self, schema: Schemas.OfNative.Data, text: str | bytes) -> Any:

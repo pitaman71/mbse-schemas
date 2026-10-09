@@ -82,7 +82,7 @@ class _AnyWriter:
     intersection value), nested. `ref` writes references to linked objects, and `symbol` gives a value object's symbol
     when something links to it."""
 
-    def __init__(self, out: dict[str, PlainData], name: str, schema: Schemas.OfAny.Data, ref: Ref, symbol: Symbol):
+    def __init__(self, out: dict[str, PlainData], name: str, schema: Schemas.Type, ref: Ref, symbol: Symbol):
         self._out, self._name, self._ref, self._symbol = out, name, ref, symbol
         self._schema = Schemas.structure(schema)
 
@@ -118,7 +118,7 @@ class _AnyWriter:
 class _PropertyWriter:
     """`Visitors.OfProperty` writing one key of a plain dict."""
 
-    def __init__(self, out: dict[str, PlainData], name: str, schema: Schemas.OfAny.Data, ref: Ref, symbol: Symbol):
+    def __init__(self, out: dict[str, PlainData], name: str, schema: Schemas.Type, ref: Ref, symbol: Symbol):
         self._out, self._name, self._schema, self._ref, self._symbol = out, name, schema, ref, symbol
 
     def name(self) -> str:
@@ -136,7 +136,7 @@ class _PropertyWriter:
         return self
 
 
-def _property_schema(properties: dict[str, Any], name: str) -> Schemas.OfAny.Data:
+def _property_schema(properties: dict[str, Any], name: str) -> Schemas.Type:
     """The type of the property `name` (an `OfProperty`, or a union's or intersection's member)."""
     if name not in properties:
         raise KeyError(f"unknown property {name!r}")
@@ -447,7 +447,7 @@ class _Context:
         self.owner, self.ids, self.entries = owner, ids, entries
 
 
-def _decode(schema: Schemas.OfAny.Data, plain: PlainData, where: tuple, context: _Context | None = None,
+def _decode(schema: Schemas.Type, plain: PlainData, where: tuple, context: _Context | None = None,
             steps: Steps = (), closed: bool = False) -> Any:
     """The value `plain` holds under `schema`, located at the path `where`: a native or a `_Record`. `closed` refuses properties no schema declares, which are kept otherwise."""
     schema = Schemas.structure(schema)
@@ -496,7 +496,7 @@ def _refuse_reference(where: tuple) -> None:
     raise DecodeError("an undeclared property cannot hold a reference", path=path(*where))
 
 
-def _kind(schema: Schemas.OfAny.Data) -> type:
+def _kind(schema: Schemas.Type) -> type:
     """The kind of a type's values: its structure's (see `Schemas.structure`)."""
     return type(Schemas.structure(schema))
 
@@ -527,7 +527,7 @@ _RECORDS = {
 }
 
 
-def _decode_entry_property(schema: Schemas.OfAny.Data, plain: PlainData, where: tuple, closed: bool) -> Any:
+def _decode_entry_property(schema: Schemas.Type, plain: PlainData, where: tuple, closed: bool) -> Any:
     """An entry property's value: a native or a value object, which has no symbol or adjacencies of its own."""
     return _decode(schema, plain, where, closed=closed)
 
@@ -834,7 +834,7 @@ class ToPlain:
     def __init__(self, store: Stores.Store):
         self._store = store
 
-    def __call__(self, schema: Schemas.OfAny.Data, value: Any) -> PlainData:
+    def __call__(self, schema: Schemas.Type, value: Any) -> PlainData:
         if isinstance(schema, Schemas.OfNative.Data):
             return self.OfNative(schema, value)
         if isinstance(schema, Schemas.OfObject.Data):
@@ -861,7 +861,7 @@ class FromPlain:
     def __init__(self, store: Stores.Store):
         self._store = store
 
-    def __call__(self, schema: Schemas.OfAny.Data, plain: PlainData, *, closed: bool = False) -> Any:
+    def __call__(self, schema: Schemas.Type, plain: PlainData, *, closed: bool = False) -> Any:
         if isinstance(schema, Schemas.OfNative.Data):
             return self.OfNative(schema, plain)
         if isinstance(schema, Schemas.OfObject.Data):

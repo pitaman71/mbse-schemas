@@ -6,7 +6,7 @@
 # Schema vocabulary
 
 How mbse-schemas' vocabulary is refactored for open-world modeling, as in SysML v2: a type is a name, refined later by
-relations that any module may add to, with datatypes that model standards (ISO/IEC 11404, IEEE 754) in dialects. This is a
+relations, with datatypes that model standards (ISO/IEC 11404, IEEE 754) in dialects. This is a
 proposal of the work: what is decided is in the [framework design](FRAMEWORK.md), Resolved, "The schema vocabulary is
 refactored for open-world modeling", which this does not restate. Nothing in it is built, and it changes the module
 format, so every repository that reads schemas adapts.
@@ -20,26 +20,26 @@ format, so every repository that reads schemas adapts.
   and each language's own types (`ccpp` `int32_t`). Modeled on ISO/IEC 11404 in one dialect, `uint32_t` and IEEE
   754's formats refine the same few datatypes.
 - **Imported types.** MBSE must interoperate with imported datatypes (NumPy, Safetensors, Pandas DataFrames,
-  Protobufs; TODO.md), which add names and `Intersects` and `Unions` entries of their own.
+  Protobufs; TODO.md), which add names and `Specializes` entries of their own.
 
 ## The vocabulary
 
 | Element | Is | Replaces |
 |---|---|---|
 | `OfName` | a name for a type, by itself nothing more | `OfAny`, and `OfNative`'s placeholder role |
-| `Intersects(ta, variant_name, tb)` | type `ta` must be of type `tb`, as its variant `variant_name` | `OfIntersection`'s parts; inheritance, by subsumption only |
-| `Unions(ta, variant_name, tb)` | type `ta` may be of type `tb`, as its variant `variant_name`; open, with no way yet to close it | `OfUnion`'s branches |
-| `OfParameter` | a type parameter, a subject of `Intersects` and `Unions` too | parameters held in a list |
+| `Specializes(specific, general)` | every `specific` is a `general`: a statement about `specific`, held by it (`specializes`), and seen from `general` (`specialized_by`) | `OfIntersection`'s parts (inheritance, by subsumption only) and `OfUnion`'s branches (open unions) |
+| `Intersects`, `Unions` | later, with KerML's exact meaning (`T = A ∩ B`, `T = A ∪ B`), owned by the type they define | |
+| `OfParameter` | a type parameter, a subject of `Specializes` too | parameters held in a list |
 | `uses(type, param)` | a type uses a parameter | |
 | (no datatypes) | mbse-schemas names a datatype by an `OfName`; ISO/IEC 11404's datatypes are defined, with their operations, in mbse-expressions' 11404 dialect | `OfNative` |
 | `OfApply` | a parametric schema applied to arguments, as today | |
 | `OfRelation` and `OfAdjacency` | lists, dicts and maps too, their indexes the entries' properties | `OfIndexed` |
 | `OfObject`, `OfProperty`, ... | unchanged | |
 
-`Intersects` and `Unions` are meta-relations of the schema, KerML's Intersecting and Unioning, and like every relation are
-stored as adjacencies, to which a module adds entries later. For example,
-`uint32_t` is an `OfName` that intersects the 11404 dialect's integer and its bit string of 32 bits: its size
-restriction is the intersection of the two, and its range a constraint on `uint32_t`.
+`Specializes` is a meta-relation of the schema, KerML's Specialization, and like every relation is stored as
+adjacencies at both ends: `specializes` on the specific type, which KerML has own it, and `specialized_by` on the
+general one. For example, `uint32_t` is an `OfName` that specializes the 11404 dialect's integer
+and its bit string of 32 bits: it lies within both, and its range is a constraint on `uint32_t`.
 
 A value whose type is unrefined, or refined only by a dialect this program has not loaded, is held as its plain wire
 value and written back as read, as is a property no schema declares. The meta-schemas' own names, widths and flags
@@ -70,9 +70,10 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
    a module's schemas keyed by name, and `OfApply` binding by name only; 3d: `OfIndexed` removed, extents with it, and
    validation evaluating no term): positional and keyed lists as relations, and the meta-schemas' own lists as
    adjacencies, which changes the module format.
-4. **`OfName`, `Intersects` and `Unions`**: `OfUnion` and `OfIntersection` removed; flat in memory, tagged by
-   `variant_name` on the wire; subsumption; refinement by adding entries from another module. In two parts (FRAMEWORK.md,
-   Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`): 4a for values, links built with a schema given as itself (`.of`) first;
+4. **`OfName` and `Specializes`**: `OfUnion`, `OfIntersection` and `OfAny` removed; classification, flat in memory
+   and on the wire, a value naming its type only where the data would not show it; properties of a type through its
+   supertypes, their stated types intersected; subsumption. In two parts (FRAMEWORK.md,
+   Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`, as amended there by `Specializes`): 4a for values, links built with a schema given as itself (`.of`) first;
    4b subsumption between reference objects.
 5. **`OfNative` removed**: a scalar type is an `OfName`; values held plain unless a loaded dialect declares how they
    are held, encoded and compared, through an interface mbse-schemas defines and knows nothing behind.

@@ -32,7 +32,7 @@ from .Errors import DecodeError
 from .Visitors import Native, Number
 
 __all__ = [
-    "OfAny",
+    "Type",
     "OfNative",
     "OfProperty",
     "OfObject",
@@ -166,7 +166,7 @@ def _resolve(spec: Any, data: type, builder: Callable[[], Any]) -> Any:
     if isinstance(spec, data):
         return spec
     if isinstance(spec, type):
-        raise TypeError(f"a class is not a Spec here; for a native type use lambda t: t.as_native({spec.__name__})")
+        raise TypeError(f"a class is not a Spec here; for a native type use OfNative.Data({spec.__name__})")
     if callable(spec):
         built = spec(builder())
         if built is None or not callable(getattr(built, "create", None)):
@@ -245,7 +245,7 @@ class _ParameterData:
     schema is referred to (`OfApply`) and referred to within it by name, as a variable is."""
 
     name: str = ""
-    type: Any = None  # OfAny.Data
+    type: Any = None  # Type
     description: str | None = None
 
 
@@ -256,8 +256,9 @@ class _ParameterBuilder(_Builder[_ParameterData]):
         self._fields["name"] = name
         return self
 
-    def of(self, spec: OfAny.Spec) -> _ParameterBuilder:
-        self._fields["type"] = OfAny.resolve(spec)
+    def of(self, type: Type) -> _ParameterBuilder:
+        """The type, given as itself: a named schema, or an inline one built by its kind's builder."""
+        self._fields["type"] = _type(type)
         return self
 
 
@@ -445,7 +446,7 @@ class OfNative:
 @dataclass(eq=False)
 class _PropertyData:
     name: str = ""
-    type: Any = None  # OfAny.Data
+    type: Any = None  # Type
     description: str | None = None
 
 
@@ -456,8 +457,9 @@ class _PropertyBuilder(_Builder[_PropertyData]):
         self._fields["name"] = name
         return self
 
-    def of(self, spec: OfAny.Spec) -> _PropertyBuilder:
-        self._fields["type"] = OfAny.resolve(spec)
+    def of(self, type: Type) -> _PropertyBuilder:
+        """The type, given as itself: a named schema, or an inline one built by its kind's builder."""
+        self._fields["type"] = _type(type)
         return self
 
 
@@ -705,7 +707,7 @@ class _MemberData:
     """A named member of a union (a branch) or of an intersection (a part)."""
 
     name: str = ""
-    type: Any = None  # OfAny.Data
+    type: Any = None  # Type
     description: str | None = None
 
 
@@ -716,8 +718,9 @@ class _MemberBuilder(_Builder[_MemberData]):
         self._fields["name"] = name
         return self
 
-    def of(self, spec: OfAny.Spec) -> _MemberBuilder:
-        self._fields["type"] = OfAny.resolve(spec)
+    def of(self, type: Type) -> _MemberBuilder:
+        """The type, given as itself: a named schema, or an inline one built by its kind's builder."""
+        self._fields["type"] = _type(type)
         return self
 
 
@@ -878,7 +881,7 @@ class _ApplyData(_Reflected):
     """A parametric schema applied to arguments: a type whose values are the applied schema's (`of`), with arguments
     for its parameters by name, each a native value or a term. Parameters given no argument stay unbound."""
 
-    of: Any = None  # OfAny.Data
+    of: Any = None  # Type
     arguments: dict[str, Any] = field(default_factory=dict)
     name: str | None = None
     description: str | None = None
@@ -973,9 +976,9 @@ def equivalent(a: Any, b: Any, evaluate: Evaluate | None = None) -> bool | None:
 class _ApplyBuilder(_NamedBuilder[_ApplyData]):
     _data = _ApplyData
 
-    def of(self, spec: OfAny.Spec) -> _ApplyBuilder:
-        """The parametric schema applied."""
-        self._fields["of"] = OfAny.resolve(spec)
+    def of(self, type: Type) -> _ApplyBuilder:
+        """The parametric schema applied, given as itself."""
+        self._fields["of"] = _type(type)
         return self
 
     def argument(self, name: str, value: Any) -> _ApplyBuilder:
@@ -1002,7 +1005,7 @@ class OfApply:
         return _resolve(spec, _ApplyData, _ApplyBuilder)
 
 
-# --- OfAny ---
+# --- Types ---
 
 _KINDS = (_NativeData, _ObjectData, _UnionData, _IntersectionData, _ApplyData)
 
@@ -1033,78 +1036,31 @@ def _embedded_problems(schema: Any, seen: frozenset[int] = frozenset()) -> list[
     return sorted({problem for member in _members_of(schema) for problem in _embedded_problems(member, inner)})
 
 
-class _AnyBuilder:
-    """Selects a kind through `as_<kind>(spec)`. Finalizing yields that kind's data, not a wrapper."""
-
-    def __init__(self, instance: OfAny.Data | None = None):
-        self._source = instance
-        self._selected: OfAny.Data | None = None
-
-    def as_native(self, spec: OfNative.Spec) -> _AnyBuilder:
-        self._selected = OfNative.resolve(spec)
-        return self
-
-    def as_object(self, spec: OfObject.Spec) -> _AnyBuilder:
-        self._selected = OfObject.resolve(spec)
-        return self
-
-    def as_union(self, spec: OfUnion.Spec) -> _AnyBuilder:
-        self._selected = OfUnion.resolve(spec)
-        return self
-
-    def as_intersection(self, spec: OfIntersection.Spec) -> _AnyBuilder:
-        self._selected = OfIntersection.resolve(spec)
-        return self
-
-    def as_apply(self, spec: OfApply.Spec) -> _AnyBuilder:
-        self._selected = OfApply.resolve(spec)
-        return self
-
-    def _require_selected(self) -> OfAny.Data:
-        if self._selected is None:
-            raise ValueError("no kind selected; call an as_<kind> method")
-        return self._selected
-
-    def create(self) -> OfAny.Data:
-        if self._source is not None:
-            raise ValueError("create() is only valid without a source instance; use clone() or update()")
-        return self._require_selected()
-
-    def clone(self) -> OfAny.Data:
-        if self._source is None:
-            raise ValueError("clone() is only valid with a source instance")
-        return self._selected if self._selected is not None else copy.copy(self._source)
-
-    def update(self) -> OfAny.Data:
-        if self._source is None:
-            raise ValueError("update() is only valid with a source instance")
-        selected = self._require_selected()
-        if type(selected) is not type(self._source):
-            raise TypeError("update() cannot change the kind of the source schema")
-        for f in dataclasses.fields(selected):
-            setattr(self._source, f.name, _copy(getattr(selected, f.name)))
-        return self._source
+Type = _NativeData | _ObjectData | _UnionData | _IntersectionData | _ApplyData
+"""A type: the data of a schema of any kind but a relation."""
 
 
-class OfAny:
-    """Where a schema of any kind is expected. `OfAny.Data` is any schema kind's data."""
-
-    Data = _NativeData | _ObjectData | _UnionData | _IntersectionData | _ApplyData
-    Builder = _AnyBuilder
-    Spec = Data | Callable[[_AnyBuilder], _AnyBuilder]
-
-    @staticmethod
-    def resolve(spec: OfAny.Spec) -> OfAny.Data:
-        if isinstance(spec, _KINDS):
-            return spec
-        return _resolve(spec, _KINDS, _AnyBuilder)
+def _type(value: Any) -> Type:
+    """A type given as itself; a builder's callable is refused, since what kind it builds is never inferred."""
+    if isinstance(value, _KINDS):
+        return value
+    if isinstance(value, type):
+        raise TypeError(f"a class is not a type; for a native type use OfNative.Data({value.__name__})")
+    if callable(value):
+        raise TypeError("a type is given as itself: a schema, or one built by its kind's builder")
+    raise TypeError(f"not a schema: {value!r}")
 
 
 # --- Meta-schemas: the schemas of schema data, so that schemas are written, read, validated and compared as objects ---
 
 
+_Text = _NativeData(str)
+_int = _NativeData(int)
+_bool = _NativeData(bool)
+
+
 def _named_text(name: str) -> OfProperty.Spec:
-    return lambda p: p.name(name).of(lambda t: t.as_native(str))
+    return lambda p: p.name(name).of(_Text)
 
 
 def _listing(adjacency: str, fields: dict[str, Any], keyed: bool = False) -> Callable[[Any], Any]:
@@ -1119,12 +1075,6 @@ def _listing(adjacency: str, fields: dict[str, Any], keyed: bool = False) -> Cal
     return lambda r: r.name(adjacency).me("owner").of(relation)
 
 
-def _Text(t: _AnyBuilder) -> _AnyBuilder:
-    return t.as_native(str)
-
-
-def _int(t: _AnyBuilder) -> _AnyBuilder:
-    return t.as_native(int)
 
 
 _Named = OfObject.Builder().properties(_named_text("name")).create()
@@ -1132,7 +1082,7 @@ _AnySchema = OfUnion.Builder().create()  # a type; its branches, which refer bac
 _MEMBER = {"name": _Text, "type": _AnySchema, "description": _Text}
 _Parameters = _listing("parameters", _MEMBER)
 _NativeValue = OfUnion.Builder().branches(
-    *[lambda b, n=n, t=t: b.name(n).of(lambda x: x.as_native(t)) for t, n in _BASIC_NAMES.items()]).create()
+    *[lambda b, n=n, t=t: b.name(n).of(_NativeData(t)) for t, n in _BASIC_NAMES.items()]).create()
 _FormSchema = OfObject.Builder().properties(_named_text("dialect"), _named_text("kind")).relations(
     _listing("attributes", {"name": _Text, "value": _NativeValue})).create()
 OfObject.Builder(_FormSchema).relations(_listing("arguments", {"term": _FormSchema})).update()
@@ -1150,11 +1100,11 @@ _RelationSchema = OfObject.Builder().name("Schemas.Relation").properties(
 _RelationRef = OfUnion.Builder().branches(lambda b: b.name("relation").of(_RelationSchema),
                                           lambda b: b.name("named").of(_Named)).create()
 _ObjectSchema = OfObject.Builder().name("Schemas.Object").properties(
-    _named_text("name"), _named_text("singleton"), lambda p: p.name("ref").of(lambda t: t.as_native(bool)),
+    _named_text("name"), _named_text("singleton"), lambda p: p.name("ref").of(_bool),
     _named_text("description")).relations(
     _Parameters, _listing("properties", _MEMBER),
     _listing("adjacencies", {"name": _Text, "relation": _RelationRef, "me": _Text, "description": _Text})).create()
-_Flat: OfProperty.Spec = lambda p: p.name("flat").of(lambda t: t.as_native(bool))  # noqa: E731
+_Flat: OfProperty.Spec = lambda p: p.name("flat").of(_bool)  # noqa: E731
 _UnionSchema = OfObject.Builder().name("Schemas.Union").properties(
     _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _listing("branches", _MEMBER)).create()
 _IntersectionSchema = OfObject.Builder().name("Schemas.Intersection").properties(
@@ -1178,8 +1128,6 @@ OfIntersection.Schema = _IntersectionSchema  # type: ignore[attr-defined]
 OfApply.Schema = _ApplySchema  # type: ignore[attr-defined]
 Form.Schema = _FormSchema  # type: ignore[attr-defined]
 Form.Value = _NativeValue  # type: ignore[attr-defined]
-OfAny.Schema = _AnySchema  # type: ignore[attr-defined]
-OfAny.Named = _Named  # type: ignore[attr-defined]
 _KIND_NAMES: dict[type, str] = {
     _NativeData: _NativeSchema.name, _ObjectData: _ObjectSchema.name, _UnionData: _UnionSchema.name,
     _IntersectionData: _IntersectionSchema.name, _ApplyData: _ApplySchema.name,
@@ -1194,3 +1142,7 @@ class Module:
     Schema = OfObject.Builder().name("Schemas.Module").ref().relations(
         _listing("schemas", {"name": _Text, "schema": _Definition}, keyed=True)).create()
     Definition = _Definition
+    Type = _AnySchema
+    """A type as a module holds it: a schema of any kind, inline, or a name."""
+    Named = _Named
+    """A name, as a type refers to a schema by it."""

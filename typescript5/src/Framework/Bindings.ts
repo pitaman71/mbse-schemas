@@ -75,7 +75,7 @@ function isNative(schema: unknown): boolean {
 }
 
 /** Writes a state's value: a native as is, any other value from its plain form. */
-function writeValue(visitor: OfAny, schema: Schemas.OfAny.Data, value: unknown): void {
+function writeValue(visitor: OfAny, schema: Schemas.Type, value: unknown): void {
   if (isNative(schema)) visitor.as_native((n) => n.set(value as Native));
   else Plain._write(visitor, Plain._decode(schema, value, []));
 }
@@ -85,7 +85,7 @@ function writeValue(visitor: OfAny, schema: Schemas.OfAny.Data, value: unknown):
 export function accept(binding: Binding, instance: unknown, visitor: OfObject): void {
   const state = binding.read(instance);
   for (const [name, prop] of binding.schema.properties) {
-    const schema = prop.type as Schemas.OfAny.Data;
+    const schema = prop.type as Schemas.Type;
     const value = binding.fixed.has(name) ? binding.fixed.get(name) : state.values.get(name);
     if (value !== null && value !== undefined) visitor.property(name, (p) => p.value((a) => writeValue(a, schema, value)));
   }
@@ -101,7 +101,7 @@ function fill(visitor: OfEntry, relation: Schemas.OfRelation.Data, entry: Entry)
   for (const [link, target] of entry.links) visitor.link(link, (k) => k.set(target as Visitable));
   for (const [name, value] of entry.properties) {
     if (value !== null && value !== undefined) { // absent
-      const schema = (relation.properties.get(name) as Schemas.OfProperty.Data).type as Schemas.OfAny.Data;
+      const schema = (relation.properties.get(name) as Schemas.OfProperty.Data).type as Schemas.Type;
       visitor.property(name, (p) => p.value((a) => writeValue(a, schema, value)));
     }
   }
@@ -202,7 +202,7 @@ class _FixedSlot extends _NativeSlot {
 }
 
 /** The handle of the property `name`: a native's, or a plain writer for any other value. */
-function slot(values: Map<string, unknown>, name: string, schema: Schemas.OfAny.Data,
+function slot(values: Map<string, unknown>, name: string, schema: Schemas.Type,
   group: readonly string[] = []): OfProperty {
   if (isNative(schema)) return new _NativeSlot(values, name, schema, group);
   return new Plain._PropertyWriter(values as Plain.PlainMap, name, schema, () => new Map(), Plain._unlinked);
@@ -258,7 +258,7 @@ class _EntrySlot implements OfEntry {
   }
 
   private slot(name: string): OfProperty {
-    return slot(this.entry.properties, name, (this.relation.properties.get(name) as Schemas.OfProperty.Data).type as Schemas.OfAny.Data);
+    return slot(this.entry.properties, name, (this.relation.properties.get(name) as Schemas.OfProperty.Data).type as Schemas.Type);
   }
 
   property(name: string, callback: Callback<OfProperty>): this {
@@ -351,7 +351,7 @@ export class Builder implements OfObject {
   // Visitors.OfObject
 
   private field(name: string): OfProperty {
-    const schema = (this.binding.schema.properties.get(name) as Schemas.OfProperty.Data).type as Schemas.OfAny.Data;
+    const schema = (this.binding.schema.properties.get(name) as Schemas.OfProperty.Data).type as Schemas.Type;
     if (this.binding.fixed.has(name)) {
       return new _FixedSlot(name, schema as Schemas.OfNative.Data, this.binding.fixed.get(name) as Native);
     }

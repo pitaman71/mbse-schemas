@@ -33,7 +33,7 @@ import type { Native } from "./Visitors.js";
 
 export const MODULE = "Schemas.Module";
 
-type Schema = Schemas.OfAny.Data | Schemas.OfRelation.Data;
+type Schema = Schemas.Type | Schemas.OfRelation.Data;
 
 /** A module holding `schemas`, each under its name, built in `store`. */
 export function module(store: Stores.Store, schemas: Iterable<Schema>): unknown {
@@ -59,7 +59,7 @@ export function schemas(store: Stores.Store, module: unknown, make: Make | null 
   return new _Reader(store, (root.get("schemas") as PlainMap[] | undefined) ?? [], make).read();
 }
 
-/** The plain form of a type (`Schemas.OfAny.Schema`'s): `{"named": {"name": ...}}` for a named schema, else the
+/** The plain form of a type (`Schemas.Module.Type`'s): `{"named": {"name": ...}}` for a named schema, else the
  * schema inline. */
 export function reference(schema: unknown): PlainMap {
   return new _Writer().reference(schema);
@@ -72,7 +72,7 @@ function schemaName(schema: unknown): string | null {
 }
 
 /** The type a plain form describes: a name resolves in `store`, and an inline schema is read. */
-export function resolve(store: Stores.Store, definition: PlainMap, make: Make | null = null): Schemas.OfAny.Data {
+export function resolve(store: Stores.Store, definition: PlainMap, make: Make | null = null): Schemas.Type {
   return new _Reader(store, [], make).type(definition);
 }
 
@@ -241,9 +241,9 @@ class _Reader {
     }
   }
 
-  type(definition: Definition): Schemas.OfAny.Data {
+  type(definition: Definition): Schemas.Type {
     const [kind, body] = contentsOf(definition);
-    if (kind !== "named") return this.fill((BLANK[kind] as () => Schema)(), definition) as Schemas.OfAny.Data;
+    if (kind !== "named") return this.fill((BLANK[kind] as () => Schema)(), definition) as Schemas.Type;
     const schema = this.named(body.get("name") as string);
     if (schema instanceof Schemas.OfRelation.Data) throw new TypeError(`${repr(body.get("name"))} is a relation, not a type`);
     return schema;
@@ -258,7 +258,7 @@ class _Reader {
   }
 
   /** Properties, branches, parts or parameters (`what`), as `make` builds them from their name, type and description. */
-  private members<M>(members: PlainData | undefined, what: string, make: (fields: { name: string; type: Schemas.OfAny.Data | null;
+  private members<M>(members: PlainData | undefined, what: string, make: (fields: { name: string; type: Schemas.Type | null;
     description: string | null }) => M): M[] {
     once((members as PlainMap[] | undefined) ?? [], what);
     return ((members as PlainMap[] | undefined) ?? []).map((m) => make({ name: m.get("name") as string,

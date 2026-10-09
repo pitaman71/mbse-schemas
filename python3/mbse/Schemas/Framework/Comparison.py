@@ -131,7 +131,7 @@ class _Paths:
 class OfAny:
     """`Visitors.OfAny` recording a value of the kind its schema declares."""
 
-    def __init__(self, schema: Schemas.OfAny.Data, paths: _Paths | None = None, path: Path = ()):
+    def __init__(self, schema: Schemas.Type, paths: _Paths | None = None, path: Path = ()):
         self._schema, self._paths, self._path = Schemas.structure(schema), paths, path
         self._value: OfNative | OfObject | OfUnion | OfIntersection | None = None
 
@@ -237,7 +237,7 @@ class OfIntersection(_Members):
 class OfProperty:
     """`Visitors.OfProperty` recording one named property's value."""
 
-    def __init__(self, name: str, schema: Schemas.OfAny.Data, paths: _Paths | None = None, path: Path = ()):
+    def __init__(self, name: str, schema: Schemas.Type, paths: _Paths | None = None, path: Path = ()):
         self._name, self._schema, self._paths, self._path = name, schema, paths, path
         self._value = OfAny(schema, paths, path)
 

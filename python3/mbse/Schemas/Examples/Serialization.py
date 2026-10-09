@@ -16,11 +16,11 @@ store = Proxies.OfStore()
 Sample = (
     Schemas.OfObject.Builder().name('Sample').ref()
     .properties(
-        lambda prop: prop.name('label').of(lambda t: t.as_native(str)),
-        lambda prop: prop.name('payload').of(lambda t: t.as_native(bytes)),
-        lambda prop: prop.name('count').of(lambda t: t.as_native(int)),
-        lambda prop: prop.name('ratio').of(lambda t: t.as_native(float)),
-        lambda prop: prop.name('flag').of(lambda t: t.as_native(bool)),
+        lambda prop: prop.name('label').of(Schemas.OfNative.Data(str)),
+        lambda prop: prop.name('payload').of(Schemas.OfNative.Data(bytes)),
+        lambda prop: prop.name('count').of(Schemas.OfNative.Data(int)),
+        lambda prop: prop.name('ratio').of(Schemas.OfNative.Data(float)),
+        lambda prop: prop.name('flag').of(Schemas.OfNative.Data(bool)),
     )
     .create()
 )
@@ -28,16 +28,16 @@ Sample = (
 Currency = (
     Schemas.OfObject.Builder().name('iso4217.Currency').ref()
     .properties(
-        lambda prop: prop.name('code').of(lambda t: t.as_native(str)),  # ISO 4217 alpha, e.g. 'JPY'
-        lambda prop: prop.name('numeric').of(lambda t: t.as_native(str)),  # ISO 4217 numeric, e.g. '392'; keeps zeros
-        lambda prop: prop.name('minor_units').of(lambda t: t.as_native(int)),  # 0 for JPY, 2 for EUR, 3 for BHD
+        lambda prop: prop.name('code').of(Schemas.OfNative.Data(str)),  # ISO 4217 alpha, e.g. 'JPY'
+        lambda prop: prop.name('numeric').of(Schemas.OfNative.Data(str)),  # ISO 4217 numeric, e.g. '392'; keeps zeros
+        lambda prop: prop.name('minor_units').of(Schemas.OfNative.Data(int)),  # 0 for JPY, 2 for EUR, 3 for BHD
     )
     .create()
 )
-Product = Schemas.OfObject.Builder().name('Product').ref().properties(lambda prop: prop.name('sku').of(lambda t: t.as_native(str))).create()
+Product = Schemas.OfObject.Builder().name('Product').ref().properties(lambda prop: prop.name('sku').of(Schemas.OfNative.Data(str))).create()
 Money = (
     Schemas.OfObject.Builder().name('Money').ref()
-    .properties(lambda prop: prop.name('amount').of(lambda t: t.as_native(int)))  # in minor units
+    .properties(lambda prop: prop.name('amount').of(Schemas.OfNative.Data(int)))  # in minor units
     .create()
 )
 
@@ -45,7 +45,7 @@ Money = (
 Prices = (
     Schemas.OfRelation.Builder().name('Prices')
     .links('product', 'price')
-    .properties(lambda prop: prop.name('currency').of(lambda t: t.as_native(str)))
+    .properties(lambda prop: prop.name('currency').of(Schemas.OfNative.Data(str)))
     .unique('price')
     .create()
 )

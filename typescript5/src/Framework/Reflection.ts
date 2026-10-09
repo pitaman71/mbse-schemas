@@ -22,7 +22,7 @@ import * as Stores from "./Stores.js";
 import * as Validators from "./Validators.js";
 import type { Visitable } from "./Visitors.js";
 
-type Schema = Schemas.OfAny.Data | Schemas.OfRelation.Data;
+type Schema = Schemas.Type | Schemas.OfRelation.Data;
 
 /** The meta-schemas of the kinds of named schemas. */
 export const META: readonly Schemas.OfObject.Data[] = [

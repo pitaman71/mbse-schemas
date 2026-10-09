@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from mbse.Schemas.Framework import Plain, Proxies, Reachable
+from mbse.Schemas.Framework import Plain, Proxies, Reachable, Schemas
 
 
 @contextmanager
@@ -36,7 +36,7 @@ def floats(plain: Any) -> Any:
 
 def text(name: str, native: type = str):
     """Property Spec for a native-typed property."""
-    return lambda prop: prop.name(name).of(lambda t: t.as_native(native))
+    return lambda prop: prop.name(name).of(Schemas.OfNative.Data(native))
 
 
 def set_property(visitor: Any, name: str, value: Any) -> None:

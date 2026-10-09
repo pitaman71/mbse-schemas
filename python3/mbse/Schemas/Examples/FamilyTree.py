@@ -13,9 +13,9 @@ store = Proxies.OfStore()
 Person = (
     Schemas.OfObject.Builder().name('Person').ref()
     .properties(
-        lambda prop: prop.name('given_name').of(lambda t: t.as_native(str)),
-        lambda prop: prop.name('family_name').of(lambda t: t.as_native(str)),
-        lambda prop: prop.name('birth_date').of(lambda t: t.as_native(str)),  # ISO 8601 calendar date
+        lambda prop: prop.name('given_name').of(Schemas.OfNative.Data(str)),
+        lambda prop: prop.name('family_name').of(Schemas.OfNative.Data(str)),
+        lambda prop: prop.name('birth_date').of(Schemas.OfNative.Data(str)),  # ISO 8601 calendar date
     )
     .create()
 )
@@ -24,7 +24,7 @@ Person = (
 Parentage = (
     Schemas.OfRelation.Builder().name('Parentage')
     .links('parent', 'child')
-    .properties(lambda prop: prop.name('kind').of(lambda t: t.as_native(str)))  # 'biological', 'adoptive'
+    .properties(lambda prop: prop.name('kind').of(Schemas.OfNative.Data(str)))  # 'biological', 'adoptive'
     .unique()  # a set of entries, with no other constraint: an entry equal to one held is that one
     .create()
 )

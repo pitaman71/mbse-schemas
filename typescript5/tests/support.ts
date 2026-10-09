@@ -1,6 +1,6 @@
 /** Shared helpers for the test notebooks. Each notebook runs in its own process and makes its own stores. */
 
-import { Plain, Proxies, Reachable } from "@mbse/schemas/Framework";
+import { Plain, Proxies, Reachable, Schemas } from "@mbse/schemas/Framework";
 import type { PlainData, PlainMap } from "@mbse/schemas/Framework/Plain";
 import type { Instance } from "@mbse/schemas/Framework/Proxies";
 import type { OfObject } from "@mbse/schemas/Framework/Schemas";
@@ -37,7 +37,7 @@ export function floats(plain: unknown): any {
 
 /** Property Spec for a native-typed property. */
 export function text(name: string, native: unknown = String) {
-  return (prop: any) => prop.name(name).of((t: any) => t.as_native(native));
+  return (prop: any) => prop.name(name).of(new Schemas.OfNative.Data(native));
 }
 
 /** Writes a native property through the visitor protocols (works for property names the DSL cannot reach). */

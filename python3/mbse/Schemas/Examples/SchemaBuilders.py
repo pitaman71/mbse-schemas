@@ -7,16 +7,9 @@ from mbse.Schemas.Examples._support import raises
 
 # --- Spec forms ---
 
-# A native Spec is a type directly, or a callable that takes and returns an OfNative.Builder.
-direct = Schemas.OfAny.Builder().as_native(str).create()
-configured = Schemas.OfAny.Builder().as_native(lambda n: n.type(str)).create()
-assert direct == configured == Schemas.OfNative.Data(str)
-
-# Finalizing an OfAny builder yields the selected kind's data, not a wrapper.
-assert type(direct) is Schemas.OfNative.Data
-
-# An OfAny Spec may also be existing schema data, reused as is (not copied).
+# A type is given as itself: a schema, reused as is (not copied), or an inline one built by its kind's builder.
 Text = Schemas.OfNative.Data(str)
+assert Schemas.OfNative.Builder().type(str).create() == Text
 Named = (
     Schemas.OfObject.Builder()
     .properties(
@@ -27,9 +20,9 @@ Named = (
 )
 assert Named.properties['first'].type is Text and Named.properties['last'].type is Text
 
-# An OfAny builder with no kind selected cannot be finalized.
-with raises(ValueError):
-    Schemas.OfAny.Builder().create()
+# A type is never inferred from a callable.
+with raises(TypeError):
+    Schemas.OfObject.Builder().properties(lambda prop: prop.name('x').of(lambda t: t)).create()  # type: ignore  # deliberate misuse
 
 # A Spec callable must return its builder.
 with raises(TypeError):
@@ -69,7 +62,7 @@ assert list(first.properties) == ['a'] and list(second.properties) == ['a', 'b']
 # Redefining a property replaces it.
 Retyped = (
     Schemas.OfObject.Builder(first)
-    .properties(lambda prop: prop.name('a').of(lambda t: t.as_native(int)))
+    .properties(lambda prop: prop.name('a').of(Schemas.OfNative.Data(int)))
     .clone()
 )
 assert Retyped.properties['a'].type == Schemas.OfNative.Data(int) and first.properties['a'].type is Text
@@ -80,7 +73,7 @@ assert Retyped.properties['a'].type == Schemas.OfNative.Data(int) and first.prop
 Product = Schemas.OfObject.Builder().properties(lambda prop: prop.name('sku').of(Text)).create()
 Money = (
     Schemas.OfObject.Builder()
-    .properties(lambda prop: prop.name('minor_units').of(lambda t: t.as_native(int)))  # e.g. cents
+    .properties(lambda prop: prop.name('minor_units').of(Schemas.OfNative.Data(int)))  # e.g. cents
     .create()
 )
 Prices = (
@@ -146,7 +139,7 @@ assert any('both property and adjacency' in p for p in NameClash.validate())
 
 for unsupported in (complex, list, bytearray):
     assert Schemas.OfNative.Data(unsupported).validate()  # type: ignore  # deliberate misuse
-    bad = Schemas.OfObject.Builder().properties(lambda prop: prop.name('x').of(lambda t: t.as_native(unsupported))).create()
+    bad = Schemas.OfObject.Builder().properties(lambda prop: prop.name('x').of(Schemas.OfNative.Data(unsupported))).create()
     assert bad.validate(), unsupported
 
 # --- Singletons ---
@@ -188,7 +181,7 @@ assert any('at least two' in p for p in SingleBranch.validate())
 # Intersections combine same-kind schemas as named parts. Each part keeps its own properties, so two parts may
 # declare the same property, even with different types.
 Timestamped = Schemas.OfObject.Builder().properties(lambda prop: prop.name('updated').of(Text)).create()
-EpochStamped = Schemas.OfObject.Builder().properties(lambda prop: prop.name('updated').of(lambda t: t.as_native(int))).create()
+EpochStamped = Schemas.OfObject.Builder().properties(lambda prop: prop.name('updated').of(Schemas.OfNative.Data(int))).create()
 Stamps = (
     Schemas.OfIntersection.Builder()
     .parts(lambda p: p.name('text').of(Timestamped), lambda p: p.name('epoch').of(EpochStamped))

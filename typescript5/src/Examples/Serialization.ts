@@ -15,30 +15,30 @@ const store = new Proxies.OfStore();
 
 const Sample = new Schemas.OfObject.Builder().name("Sample").ref()
   .properties(
-    (prop) => prop.name("label").of((t) => t.as_native(String)),
-    (prop) => prop.name("payload").of((t) => t.as_native(Uint8Array)),
-    (prop) => prop.name("count").of((t) => t.as_native(BigInt)),
-    (prop) => prop.name("ratio").of((t) => t.as_native(Number)),
-    (prop) => prop.name("flag").of((t) => t.as_native(Boolean)),
+    (prop) => prop.name("label").of(new Schemas.OfNative.Data(String)),
+    (prop) => prop.name("payload").of(new Schemas.OfNative.Data(Uint8Array)),
+    (prop) => prop.name("count").of(new Schemas.OfNative.Data(BigInt)),
+    (prop) => prop.name("ratio").of(new Schemas.OfNative.Data(Number)),
+    (prop) => prop.name("flag").of(new Schemas.OfNative.Data(Boolean)),
   )
   .create();
 
 let Currency = new Schemas.OfObject.Builder().name("iso4217.Currency").ref()
   .properties(
-    (prop) => prop.name("code").of((t) => t.as_native(String)), // ISO 4217 alpha, e.g. 'JPY'
-    (prop) => prop.name("numeric").of((t) => t.as_native(String)), // ISO 4217 numeric, e.g. '392'; keeps zeros
-    (prop) => prop.name("minor_units").of((t) => t.as_native(BigInt)), // 0 for JPY, 2 for EUR, 3 for BHD
+    (prop) => prop.name("code").of(new Schemas.OfNative.Data(String)), // ISO 4217 alpha, e.g. 'JPY'
+    (prop) => prop.name("numeric").of(new Schemas.OfNative.Data(String)), // ISO 4217 numeric, e.g. '392'; keeps zeros
+    (prop) => prop.name("minor_units").of(new Schemas.OfNative.Data(BigInt)), // 0 for JPY, 2 for EUR, 3 for BHD
   )
   .create();
-let Product = new Schemas.OfObject.Builder().name("Product").ref().properties((prop) => prop.name("sku").of((t) => t.as_native(String))).create();
+let Product = new Schemas.OfObject.Builder().name("Product").ref().properties((prop) => prop.name("sku").of(new Schemas.OfNative.Data(String))).create();
 let Money = new Schemas.OfObject.Builder().name("Money").ref()
-  .properties((prop) => prop.name("amount").of((t) => t.as_native(BigInt))) // in minor units
+  .properties((prop) => prop.name("amount").of(new Schemas.OfNative.Data(BigInt))) // in minor units
   .create();
 
 // product -> [currency] -> money
 const Prices = new Schemas.OfRelation.Builder().name("Prices")
   .links("product", "price")
-  .properties((prop) => prop.name("currency").of((t) => t.as_native(String)))
+  .properties((prop) => prop.name("currency").of(new Schemas.OfNative.Data(String)))
   .unique("price")
   .create();
 // Which currency a money amount is in.

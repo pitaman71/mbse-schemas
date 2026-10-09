@@ -259,7 +259,7 @@ class ToJSON:
     def __init__(self, store: Stores.Store):
         self._plain = Plain.ToPlain(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, value: Any, *, indent: int | None = None) -> str:
+    def __call__(self, schema: Schemas.Type, value: Any, *, indent: int | None = None) -> str:
         return dumps(self._plain(schema, value), indent=indent)
 
     def OfNative(self, schema: Schemas.OfNative.Data, value: Any, *, indent: int | None = None) -> str:
@@ -278,7 +278,7 @@ class FromJSON:
     def __init__(self, store: Stores.Store):
         self._plain = Plain.FromPlain(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, text: str | bytes, *, closed: bool = False) -> Any:
+    def __call__(self, schema: Schemas.Type, text: str | bytes, *, closed: bool = False) -> Any:
         return self._plain(schema, loads(text), closed=closed)
 
     def OfNative(self, schema: Schemas.OfNative.Data, text: str | bytes) -> Any:

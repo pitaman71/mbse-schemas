@@ -12,7 +12,7 @@ store = Proxies.OfStore()
 
 
 def text(name):
-    return lambda prop: prop.name(name).of(lambda t: t.as_native(str))
+    return lambda prop: prop.name(name).of(Schemas.OfNative.Data(str))
 
 
 # --- Schemas ---
@@ -32,9 +32,9 @@ Enrollment = (
     Schemas.OfRelation.Builder().name('Enrollment')
     .links('student', 'course', 'term')
     .properties(
-        lambda prop: prop.name('credits').of(lambda t: t.as_native(int)),
-        lambda prop: prop.name('score').of(lambda t: t.as_native(float)),
-        lambda prop: prop.name('audit').of(lambda t: t.as_native(bool)),
+        lambda prop: prop.name('credits').of(Schemas.OfNative.Data(int)),
+        lambda prop: prop.name('score').of(Schemas.OfNative.Data(float)),
+        lambda prop: prop.name('audit').of(Schemas.OfNative.Data(bool)),
     )
     .unique('score', 'audit', 'credits')  # (student, course, term) determine the rest
     .create()

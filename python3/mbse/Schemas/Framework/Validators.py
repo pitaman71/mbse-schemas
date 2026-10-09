@@ -365,7 +365,7 @@ class _Check:
     def _undeclared(self, label: str, owner: str, held: dict[str, Any]) -> None:
         self.unknowns += [f"{label}.{name}: not declared by {owner}" for name in held]
 
-    def _value_problems(self, label: str, schema: Schemas.OfAny.Data, item: Any) -> list[str]:
+    def _value_problems(self, label: str, schema: Schemas.Type, item: Any) -> list[str]:
         """Problems with a property's value: its kind and type, recursively, and that a union value holds one branch
         and an intersection value every part. An application's value is its applied schema's; one that applies itself,
         a problem its schema reports, has none."""
@@ -512,7 +512,7 @@ class Check:
     def __init__(self, store: Stores.Store):
         self._store = store
 
-    def __call__(self, schema: Schemas.OfAny.Data, value: Any) -> Outcome:
+    def __call__(self, schema: Schemas.Type, value: Any) -> Outcome:
         if isinstance(schema, Schemas.OfNative.Data):
             return self.OfNative(schema, value)
         if isinstance(schema, Schemas.OfObject.Data):
@@ -550,7 +550,7 @@ class Validate:
     def __init__(self, store: Stores.Store):
         self._check = Check(store)
 
-    def __call__(self, schema: Schemas.OfAny.Data, value: Any) -> list[str]:
+    def __call__(self, schema: Schemas.Type, value: Any) -> list[str]:
         return self._check(schema, value).problems
 
     def OfNative(self, schema: Schemas.OfNative.Data, value: Native) -> list[str]:

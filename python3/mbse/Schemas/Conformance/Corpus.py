@@ -17,7 +17,7 @@ CASES = ["address_book", "natives", "family", "enrollment", "yaml_strings", "emb
 
 
 def _text(name, native=str):
-    return lambda prop: prop.name(name).of(lambda t: t.as_native(native))
+    return lambda prop: prop.name(name).of(Schemas.OfNative.Data(native))
 
 
 def _list(name, *properties, unique=()):
@@ -112,8 +112,8 @@ def build():
     CardEmail = S.OfObject.Builder().properties(_text("address")).create()
     Reach = S.OfUnion.Builder().branches(lambda b: b.name("phone").of(CardPhone),
                                          lambda b: b.name("email").of(CardEmail)).create()
-    Ident = S.OfUnion.Builder().branches(lambda b: b.name("number").of(lambda t: t.as_native(int)),
-                                         lambda b: b.name("code").of(lambda t: t.as_native(str))).create()
+    Ident = S.OfUnion.Builder().branches(lambda b: b.name("number").of(Schemas.OfNative.Data(int)),
+                                         lambda b: b.name("code").of(Schemas.OfNative.Data(str))).create()
     CardStamp = S.OfObject.Builder().properties(_text("updated")).create()
     CardAudit = S.OfObject.Builder().properties(_text("by"), _text("updated")).create()
     CardMeta = S.OfIntersection.Builder().parts(lambda p: p.name("stamp").of(CardStamp),
@@ -133,8 +133,8 @@ def build():
     Socket = S.OfObject.Builder().properties(_text("name")).relations(
         lambda a: a.name("cables").of(Cable).me("source"), lambda a: a.name("plugs").of(Cable).me("sink")).create()
     Coord = S.OfObject.Builder().properties(_text("r", int), _text("c", int)).create()
-    Reading = S.OfUnion.Builder().branches(lambda b: b.name("value").of(lambda t: t.as_native(float)),
-                                           lambda b: b.name("note").of(lambda t: t.as_native(str))).create()
+    Reading = S.OfUnion.Builder().branches(lambda b: b.name("value").of(Schemas.OfNative.Data(float)),
+                                           lambda b: b.name("note").of(Schemas.OfNative.Data(str))).create()
     Row = S.OfObject.Builder().relations(_list("values", _text("value", int))).create()
     Bank = S.OfObject.Builder().relations(_list("sockets", _held("socket", Socket))).create()
     Board = S.OfObject.Builder().name("Board").ref().properties(_text("name")).relations(
@@ -257,27 +257,27 @@ def build():
 
     # --- module: the corpus's own schemas as data, with natives of widths and another format's token, and parametric
     # schemas: parameters, terms where a width stands, and applications with arguments of every native ---
-    int_ = lambda t: t.as_native(int)  # noqa: E731
+    int_ = Schemas.OfNative.Data(int)
     n = S.Form.Data("variable", {"name": "n"})
     Word = S.OfNative.resolve(lambda w: w.name("Word").type(int).parameters(lambda p: p.name("w").of(int_)).bits(
         S.Form.Data("variable", {"name": "w"})))
     Grid = S.OfObject.Builder().name("Grid").parameters(lambda p: p.name("n").of(int_).description("Its side"),
                                                         lambda p: p.name("x")).properties(
-        lambda p: p.name("mask").of(lambda t: t.as_native(lambda w: w.type(int).bits(
-            S.Form.Data("operation", {"name": "mul"}, (n, n), "basic"))))).relations(
-        _list("cells", _held("cell", lambda c: c.as_apply(lambda a: a.of(Word).arguments(w=8))))).create()
+        lambda p: p.name("mask").of(S.OfNative.Builder().type(int).bits(
+            S.Form.Data("operation", {"name": "mul"}, (n, n), "basic")).create())).relations(
+        _list("cells", _held("cell", S.OfApply.Builder().of(Word).arguments(w=8).create()))).create()
     Square = S.OfApply.Builder().name("Square").parameters(lambda p: p.name("m").of(int_)).of(Grid).argument(
         "n", S.Form.Data("variable", {"name": "m"})).argument("x", True).create()
     Tricky = S.OfObject.Builder().name("Tricky").parameters(*[lambda p, x=x: p.name(x) for x in "abcd"]).create()
     Applied = S.OfObject.Builder().name("Applied").properties(
-        lambda p: p.name("big").of(lambda t: t.as_apply(lambda a: a.of(Grid).arguments(n=2**70, x=math.nan))),
-        lambda p: p.name("odd").of(lambda t: t.as_apply(lambda a: a.of(Tricky).arguments(a=-0.0, b="日本語 🚀", c=b"\x00\xff", d=False)))
+        lambda p: p.name("big").of(S.OfApply.Builder().of(Grid).arguments(n=2**70, x=math.nan).create()),
+        lambda p: p.name("odd").of(S.OfApply.Builder().of(Tricky).arguments(a=-0.0, b="日本語 🚀", c=b"\x00\xff", d=False).create())
     ).create()
-    Choice = S.OfUnion.Builder().name("Choice").branches(lambda b: b.name("n").of(lambda t: t.as_native(int)),
-                                                         lambda b: b.name("s").of(lambda t: t.as_native(str))).flat().create()
+    Choice = S.OfUnion.Builder().name("Choice").branches(lambda b: b.name("n").of(Schemas.OfNative.Data(int)),
+                                                         lambda b: b.name("s").of(Schemas.OfNative.Data(str))).flat().create()
     Marked = S.OfIntersection.Builder().name("Marked").parts(
-        lambda b: b.name("when").of(lambda t: t.as_object(lambda o: o.properties(_text("at", int)))),
-        lambda b: b.name("who").of(lambda t: t.as_object(lambda o: o.properties(_text("by"))))).flat().create()
+        lambda b: b.name("when").of(S.OfObject.Builder().properties(_text("at", int)).create()),
+        lambda b: b.name("who").of(S.OfObject.Builder().properties(_text("by")).create())).flat().create()
     schemas = [S.OfNative.resolve(lambda n: n.name("Int32").type(int).bits(32)),
                S.OfNative.resolve(lambda n: n.name("Size").token("ccpp", "size_t").bytes(8)),
                Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,

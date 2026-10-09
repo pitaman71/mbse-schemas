@@ -18,11 +18,10 @@ proxies as the in-memory representation.
 
 The schema elements include:
 
-- `OfAny` : a value of any type
 - `OfNative` : a native value, whose type is a token `{format, name}` (see Native types below), with an optional width in
                bits or bytes. In Python the host types are `int`, `float`, `str`, `bool` and `bytes`.
                Conversion between the native format and the over-the-wire format is the responsibility of `Schemas.OfNative`.
-- `OfObject` : named properties list where each property has type described by `OfAny`. An `OfObject` schema describes
+- `OfObject` : named properties list where each property has a type, a schema of any kind but a relation. An `OfObject` schema describes
                reference objects when marked `.ref()`, and otherwise value objects; see Value objects and
                reference objects. An `OfObject` schema may declare
                a singleton global name; that single instance is created implicitly, must always exist, and is referenced
@@ -36,7 +35,7 @@ The schema elements include:
                  contact's own phone numbers as entries holding `number`), declared inline in the adjacency:
                  `r.name("numbers").me("contact").of(lambda rel: rel.links("contact").properties(...))`. Data
                  that several objects share is an `OfObject`, linked to each.
-- `OfProperty` : a property of an object or a relation's entries: its `name` and `type`, an `OfAny`. An object's or
+- `OfProperty` : a property of an object or a relation's entries: its `name` and `type`, a `Schemas.Type`. An object's or
                  relation's `properties` map each name to its `OfProperty`, in declared order, so a property's type is
                  `schema.properties['home'].type`.
 - `OfParameter` : a parameter a schema of any kind declares: its `name`, `type` and `description`, a variable determined
@@ -144,27 +143,23 @@ separate from the optional instance, and exposes accessor methods that the calle
 
 None of these validate; validation happens only when the caller asks for it.
 
-`Schemas.OfAny.Builder` is the builder used wherever a schema of any kind is expected (e.g. a property's type). It
-selects the kind through `as_<kind>` methods, e.g. `as_native(str)` for `OfNative`.
-
-Finalizing a `Schemas.OfAny.Builder` after an `as_<kind>` call yields that kind's data, e.g. `Schemas.OfNative.Data`
-after `as_native(str)`, not a `Schemas.OfAny.Data` wrapping it.
+A type is given as itself wherever one is expected (a property's, a parameter's, an application's `of`): a schema of
+any kind but a relation, its data a `Schemas.Type`. There is no builder selecting a kind (Resolved, `Intersects` and
+`Unions` replace `OfIntersection` and `OfUnion`: `OfAny` is removed); a type written inline is built by its own kind's
+builder.
 
 Builder methods are fluent: they return the builder itself (`self`).
 
 Throughout the builder pattern, an argument that describes a sub-structure is a `Spec`: an auxiliary type that is either
 a direct value or a callable that takes and returns the corresponding builder. For example:
 
-- A property's `of(...)` takes a `Schemas.OfAny.Spec`: either a `Schemas.OfAny.Data` or a
-  `Callable[[Schemas.OfAny.Builder], Schemas.OfAny.Builder]`.
-- `as_native` takes a `Schemas.OfNative.Spec`: either one of the supported native types directly (e.g. `str`, the
-  `basic` token `str`) or a `Callable[[Schemas.OfNative.Builder], Schemas.OfNative.Builder]`, whose builder sets a
-  host type (`.type(int)`), a token in any format (`.token('ccpp', 'int32_t')`) and a width (`.bits(32)`,
-  `.bytes(4)`).
+- An object's `properties(...)` takes `Schemas.OfProperty.Spec`s, each a `Callable[[Schemas.OfProperty.Builder],
+  Schemas.OfProperty.Builder]`, and a property's `of(...)` takes its type as itself: `prop.name('street1').of(Text)`,
+  where `Text = Schemas.OfNative.Data(str)` (the `basic` token `str`). A native's builder sets a host type
+  (`.type(int)`), a token in any format (`.token('ccpp', 'int32_t')`) and a width (`.bits(32)`, `.bytes(4)`):
+  `prop.name('n').of(Schemas.OfNative.Builder().type(int).bits(32).create())`.
 
-Anonymous sub-schemas are created inline by passing a lambda that receives a builder, e.g.
-`prop.name('street1').of(lambda t: t.as_native(str))`, where `t` is a `Schemas.OfAny.Builder`. The lambda only
-configures the builder; it is not part of the resulting schema, which stays serializable.
+The lambda only configures the builder; it is not part of the resulting schema, which stays serializable.
 
 Instances of a user schema follow the same pattern. With the dynamic (proxy) implementation (see `python3/mbse/Schemas/Examples/AddressBook.py` and `typescript5/src/Examples/AddressBook.ts`):
 
@@ -174,8 +169,9 @@ Instances of a user schema follow the same pattern. With the dynamic (proxy) imp
   under its name; an unnamed schema is refused.
 - `store.Name(optional instance)` returns a builder for that schema with one fluent setter per property
   (e.g. `.street1('foo')`), finalized by `create()` / `clone()` / `update()` as above.
-- Relation entries are added through the object builder's adjacency accessors, never through a relation builder
-  (none is exposed to the caller). An accessor takes a `Spec` for the entry. The object fills its own link (`me`); the
+- Relation entries are added through the object builder's adjacency accessors, or through the relation's own
+  builder with equivalent effect (Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`; this
+  supersedes "never through a relation builder"). An accessor takes a `Spec` for the entry. The object fills its own link (`me`); the
   entry builder sets the other links and the entry properties. A link takes an existing object, `.<link>(obj)`, or
   builds one with `.<link>.of(schema, spec)`: `schema`, given as itself, is one that may fill the link (that declares an
   adjacency to the relation via it), even where there is one, and `spec` receives its builder (Resolved, `Intersects`
@@ -571,7 +567,7 @@ Native types and their widths are implemented, and written over the wire by thei
   writes them over the wire. Snapshots written that way are byte-identical across implementations, and the conformance
   corpora use only `basic`; a token in a language's format is a deliberate choice to be read by that language only.
 - **`OfNative.Data` holds its token**, in memory as on the wire, so a schema can name a type that no implementation
-  here has. A host type given to the builder (`as_native(int)` in Python, `as_native(BigInt)` in TypeScript) is
+  here has. A host type given to the builder or the data (`OfNative.Data(int)` in Python, `OfNative.Data(BigInt)` in TypeScript) is
   shorthand for the `basic` token it corresponds to, `{format: 'basic', name: 'int'}`; a token in another format is
   given explicitly. Values are converted through the host type the token maps to. `OfNative.Data.type` is that host
   type, or none, and `host()` raises `TypeError` for a token this implementation cannot read ("the ccpp type
@@ -607,7 +603,7 @@ are written, read, validated and compared like any other objects.
   lists the same way. Each kind's own properties come first, ending with its `description`, then its lists, starting
   with its `parameters`. What is absent, false or empty is left out. Reading refuses a list that names a member twice
   (`property 'p' is listed twice`), since the list itself no longer keeps names distinct.
-- **A type is a schema of any kind, inline, or a name**: `Schemas.OfAny.Schema`, a union of the kinds and `named`, a
+- **A type is a schema of any kind, inline, or a name**: `Schemas.Module.Type`, a union of the kinds and `named`, a
   value object `{"name": ...}` (union branches are of one kind, so a name is a value object too). A property's type is
   `{"native": {"format": "basic", "token": "str"}}` or `{"named": {"name": "Phone"}}`, and an adjacency's relation is
   `Schemas.OfRelation.Ref`, a relation inline or named the same way.
@@ -725,7 +721,7 @@ resolving constraints.
   dialect's term to its dialect.
 - **`Schemas.OfApply` refers to a parametric schema with arguments**: a type, built by `.of(schema)` and
   `.argument(name, value)` or `.arguments(**values)` (TypeScript: `.arguments({ name: value })` or a `Map`), by
-  parameter name only, or `t.as_apply(...)`.
+  parameter name only.
   An argument is a native value or a term. Applying with some arguments leaves the others unbound (partial binding); an
   argument may be a term over a parameter of the application's own (`Square[n] = Matrix(rows=n, cols=n)`, dependent
   arguments). `validate()` reports unknown parameters, literal arguments of the wrong native type and arguments that
@@ -853,8 +849,6 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   - Unions: `.branches(lambda b: b.name('phone').of(spec), ...)`, in declaration order.
   - Intersections: `.parts(lambda p: p.name('stamp').of(spec), ...)`.
   - `validate()` on each `Schemas.OfX.Data` returns a list of problems (empty when valid).
-- `Schemas.OfAny.Data` is currently the union of the schema kinds' data (`OfNative`, `OfObject`, `OfUnion`,
-  `OfIntersection`). There is no separate "any value" kind yet.
 - Reading an object's entries back (e.g. a contact's phones), and removing an entry through a builder.
 - Is "an owned child must be part of an ownership chain rooted in an object with a directory entry" still a
   well-formedness constraint under symbol-based serialization?
@@ -1034,7 +1028,13 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
     `car.mass`, so a variant's name differs from the object's own properties' names;
   - one type may have both `Intersects` and `Unions` entries: a value holds every intersected variant and at most one
     union variant, tagged by variant name in one mapping on the wire, the names distinct;
-  - `OfAny` is removed ("I think we can remove OfAny");
+  - `OfAny` is removed ("I think we can remove OfAny"; "generally we don't need it"), in 4a, not deferred to slice 5;
+  - "OfName : just a named thing. later applications of unions/intersections give it shape", and "OfAny does *NOT*
+    become OfName. OfName is just a name. Nothing else.";
+  - a meta-schema is named after its class, the `Of` prefix restored "for consistency and sanity's sake", as in the
+    user's "OBJECT Schemas.OfName": `Schemas.OfName`, `Schemas.OfObject`, `Schemas.OfNative`, `Schemas.OfRelation`,
+    `Schemas.OfApply` (they were `Schemas.Object` and so on); `Schemas.Intersects`, `Schemas.Unions` and
+    `Schemas.Module` are not kinds, and keep their names;
   - "the argument for an adjacency can only be an entry for that adjacency by established convention": `intersects`
     and `unions` are adjacencies via `ta`, and take an entry Spec, `.intersects(lambda e: e.variant_name("vehicle")
     .tb(Vehicle))`;
@@ -1053,6 +1053,150 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
     inferred; a selector receiving a callable, and selection by a name (`select("crm.Phone", spec)`), were built
     first and replaced. A type that may not fill the link is refused in the user's words: "'Person' is not adjacent to link
     'item' of relation 'Owns'; those are ['Pet', 'Robot']" ("of an unnamed relation" where it has no name).
+  - (reversed below: registration freezes nothing) "Once registered, a model should be immutable. That's not to say it cannot be extended by another named definition
+    in a downstream module." `Intersects` and `Unions` are relations, not objects ("In my original spec it was a
+    relation"), and an entry is added, as every entry is, through an adjacency of an object's builder or through the
+    relation's builder (below). A downstream module therefore extends a registered type from the end it owns: `Triangle`
+    declares, through its own adjacency, that `Shape` may be a `Triangle`, and `Shape`'s definition never changes
+    ("yes, that works"):
+
+    ```python
+    Shape = S.OfName.Builder().name("Shape").unions(lambda e: e.variant_name("circle").variant(Circle),
+                                                    lambda e: e.variant_name("square").variant(Square)).create()
+    Triangle = S.OfObject.Builder().name("geometry.Triangle").unioned_by(
+        lambda e: e.variant_name("triangle").type(Shape)).create()
+    ```
+
+  - the symbols the user wrote, `ta` and `tb`, are not names ("I provided those as symbol names, not keywords"): each
+    relation's links are `type`, the type being defined, and `variant`, the type it must be (`Intersects`) or may be
+    (`Unions`), and a `Unions` entry has the property `variant_name` (an `Intersects` entry none, below); each type has four adjacencies, `intersects` and `unions` via
+    `type`, and `intersected_by` and `unioned_by` via `variant`.
+  - `Unions` "is a relation and should behave like a relation": its entries are held by the types they link and seen
+    from both ends, as any relation's entries are;
+  - entries of any relation are added and removed at either end, as the user decided: "I think it is useful to allow
+    entries to be added/removed either with a relation builder or on the adjacency with equivalent effect that
+    preserves the relation's configured properties". Adding an entry through the relation updates the adjacencies of
+    the objects it links, and through an adjacency, the relation; either way the relation's `unique` clauses and its
+    properties apply alike. The user's sketch, with the links named `type` and `variant`:
+
+    ```python
+    Pet = Schemas.OfName.Builder().name('Pet').create()
+    Cat = Schemas.OfName.Builder().name('Cat').create()
+    Dog = Schemas.OfName.Builder().name('Dog').create()
+
+    # relation entry builder automatically updates adjacencies
+    Schemas.Unions.Mutator().insert({'type': Pet, 'variant': Cat}, {'type': Pet, 'variant': Dog})
+    ```
+
+    "Adjacency modifications are mutations by definition": adding or removing an entry, through either end, mutates
+    every object it links, whichever builder does it;
+  - so a registered schema is never refined in place: asked whether a downstream module may add an entry that links
+    a registered type, the user chose "1": a downstream module extends a registered type only by a new named
+    definition of its own, and nothing it adds touches the registered one. This supersedes `Triangle` declaring
+    `Unions(Shape, Triangle)` from its own end while "`Shape`'s definition never changes" (above), and "refinement by
+    adding entries from another module";
+  - a union value is set by type, as proposed and agreed: `.code(7)` takes the variant whose type the value has, and
+    `.reach.of(Circle, spec)` builds one of a type given as itself, so two variants of one type are refused by
+    validation, as alike flat branches are today;
+  - the subject of `Unions` may be an `OfObject` with properties of its own, as for `Intersects`;
+  - the model is classification-based, and what follows from it is the resolution rule below, as the user put it: "I
+    want the model to be classification-based but during codegen the decision of whether unions and intersections get
+    variant/part tags is a choice", and "We need a proper resolution rule for how a type behaves and can be accessed
+    in an expression that is properly open world and can be incrementally refined". Two rules proposed on the way
+    were not it: one resolving `x.f` only through the static type ("this is not open world"), and one evaluating
+    classification sets three-valued ("we are trying to build too much into this"). The user's frame: "the space of
+    model-conforming implementations shrinks with every refinement". So, agreed ("yes"):
+    - a model is a set of statements, each a constraint on implementations; an implementation conforms if it
+      satisfies every one; what is not stated is not constrained, and refinement adds statements, so the conforming
+      implementations only shrink;
+    - `Intersects(T, A)` states that every `T` is an `A`: it constrains `T`, wherever it is stated, a downstream
+      module adding it about an upstream `T` included, since that adds a statement and edits no definition;
+    - `Unions(T, V)` states that every `V` is a `T`: it constrains `V`, not `T`, which stays open; closing a union,
+      that every `T` is one of its variants, would be a statement about `T`, which there is no way to make yet;
+    - "A property is like a feature but is also optional by default (open world)": a property `f` of `T` states that
+      where a `T` has an `f`, it is of the stated type; absence always conforms, and making `f` mandatory is a further
+      statement (a constraint);
+    - two statements of `f`'s type, from two supertypes or a subtype narrowing a supertype's, both apply: `f`'s type
+      is their intersection, and a subtype narrowing it is a refinement, not an override; where the intersection is
+      known empty (`int` and `str`), no conforming `T` has an `f`, which is reported as a finding, not refused;
+    - mbse-schemas holds the statements (types, properties, `Intersects`, `Unions`, constraints later), computes a
+      type's supertypes and its properties through them, reports properties whose types cannot intersect, and checks
+      data against everything stated about its type, keeping what nothing states; what generated code does where the
+      model is silent, tagged unions and per-part fields among it, is codegen's choice;
+    - neither relation names its variant in the model, nor tags the wire: a value names its type (`$schema`) exactly
+      where the data would otherwise not show which statements apply, a `Circle` held where a `Shape` is expected.
+    This supersedes, above and in the refactored vocabulary: the variant's name on both relations ("RELATION
+    Schemas.Intersects(ta, variant_name, tb)", and `variant_name` on `Unions` entries), values tagged by it on the
+    wire, an intersected variant written nested under its name (`{"doors": 4, "vehicle": {"mass": 1}}`, now
+    `{"doors": 4, "mass": 1}`), the names of a type's variants distinct from its properties' and each other's, and two
+    variants of one type refused; the builder examples keep their shape without `variant_name`.
+  - a registered schema is immutable ("yes"), and freezing is "ownership transitive": it freezes what the schema owns,
+    and not the named schemas it refers to. The user proposed freezing as a relation, "Schemas.OfFreezes relating a
+    frozen reference object to its owner on registration", and "if we fully commit to value objects being only
+    referencable by path, not by an id, then the reference object can mediate whether or not the owned thing is
+    mutable". Reversed by the user ("let's reverse the decision that registration freezes a type"), once it was seen
+    that a downstream definition relating to a registered type adds an entry to the registered type's adjacency, a
+    mutation ("Adjacency modifications are mutations by definition"; "builder.create is not registration"):
+    registration freezes nothing, and the immutability step, with "Schemas.OfFreezes", is dropped;
+  - a third meta-relation, `Refines`, as the user specified: "If module Mb wants to refine schema Sa in module Ma, then
+    Mb should create its own name Sb, +Refines(Sa, Sb), and then add Unions(Sb, ...) and Intersects (Sb, ...) as
+    desired. Refines should make use of the nameless adjacency which means 'type' can be adjacent but does not have
+    its own adjacency container". The refined type's end is a nameless adjacency, as TODO.md's "Anonymous
+    adjacencies" defines it: an object schema "may declare an adjacency without naming it. In this case, it denotes
+    the relation has no storage on the object. It merely denotes that this object may participate in a particular
+    link `me` of the designated relation." So refining `Sa` adds nothing to `Sa`: the entry is held by `Sb`, in `Mb`;
+  - "With this, a module can be frozen": a module that others refine is never changed by them, so freezing returns,
+    for a module, not by registration (reversed above);
+  - `Specializes` replaces `Intersects` and `Unions` in this slice ("Agreed"). KerML's own, checked against its text
+    (KerML 1.1 Beta 2, 8.4.3.2, rules 3 and 4), are exact: "The interpretations of a Type that has unioningTypes are
+    all and only the interpretations of those Types", and of intersectingTypes "all and only the interpretations in
+    common between all the Types"; they are owned by the type they define. Each is a pair of specializations and a
+    closing condition:
+
+    | KerML | Means | Specialization (open) | Closing |
+    |---|---|---|---|
+    | `T intersects A, B` | `T = A ∩ B` | `T ⊆ A`, `T ⊆ B` | `A ∩ B ⊆ T` |
+    | `T unions A, B` | `T = A ∪ B` | `A ⊆ T`, `B ⊆ T` | `T ⊆ A ∪ B` |
+
+    Everything this design calls open is specialization alone, in both directions: inheritance (`Car` specializes
+    `Vehicle`, and may be more) and open unions ("unions are open", `Circle ∪ Square ∪ *`: `Circle` and `Square`
+    specialize `Shape`). So:
+    - `Specializes(specific, general)` states that every `specific` is a `general`; it constrains `specific`, and is
+      held there, by its adjacency `specializes`, as KerML's Specialization is owned by its specific type; the
+      `general` end has an adjacency too, `specialized_by` ("Let's have an adjacency on the general end too"), so a
+      type's specializations are seen from it, as any relation's entries are from both ends;
+    - `Intersects` and `Unions` wait until something needs their closing half (an exhaustive match over a union's
+      variants; a value classified as a `T` because it is both an `A` and a `B`), and then take KerML's exact meaning,
+      owned by the type they define;
+    - the resolution rule above stands, read with `Specializes`: `Intersects(T, A)` there is `Specializes(T, A)`, and
+      `Unions(T, V)` is `Specializes(V, T)`;
+    - a downstream module states that every `Triangle` is a `Shape` from `Triangle`'s end:
+
+    ```python
+    Shape = S.OfName.Builder().name("Shape").create()
+    Circle = S.OfObject.Builder().name("Circle").specializes(lambda e: e.general(Shape)).properties(...).create()
+    Triangle = S.OfObject.Builder().name("geometry.Triangle").specializes(lambda e: e.general(Shape)).create()
+    ```
+  - no freezing and no `Refines`, as the user decided: "no freezing and no refines. I wasn't trying to invent
+    open-worldness that kerML does not itself offer". This withdraws, above, `Refines`, a module frozen, and "1" (a
+    downstream module extending a registered type only by a new named definition), which rested on freezing: an
+    entry that links a registered type mutates it, and is allowed, as any mutation is;
+  - a property's type is a link, as KerML's FeatureTyping is a specialization owned by the feature; the user chose
+    "A" over a value of a named type standing for any schema (which would be `OfAny` again by another name). So:
+    - the caller gives a property's type as itself, `p.name("phone").of(Phone)`, an inline one built by its kind's
+      builder, with no `OfAny` selector;
+    - in the meta-schemas, an object schema's or a relation's `properties` relation links `owner` and `type`, and
+      every reference to a schema (an adjacency's relation, an application's `of`, a parameter's type, a module's
+      schemas, `Specializes`) is a link too, so every schema is a reference object in the meta-store, an inline one
+      included, and "referred to by its name wherever it is written" gives way to links;
+    - a module is written as a snapshot, each schema an object with a symbol, a type a reference
+      (`{"$ref": "p", "$schema": "Schemas.OfObject"}`); `Modules`, the corpora and every dependent that reads modules
+      follow;
+    - a reference across modules, as the user chose ("1"): a named schema's symbol is its name, and only an unnamed
+      one is given a symbol; a `$ref` the snapshot does not hold resolves by name in the store, as KerML refers by
+      qualified name, and is an error only where the store does not hold it either
+      (`{"$ref": "crm.Phone", "$schema": "Schemas.OfObject"}`); a module's entries link its schemas, whose names are
+      their symbols;
 
 - **Scalars are placeholders; `OfNative` goes away entirely**, as the user decided: "schemas model scalars as type
   placeholders. There is no OfNative", "Only Schemas.OfAny", which "makes it open world and refineable later". And:
@@ -1160,8 +1304,9 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
 - A map `a -> [key] -> b` is a relation with links `a`, `b` and property `key`; named references work the same way.
 - A relation may have one link, its entries holding values for their one owner (relaxed from "a one-link relation
   merges a relation and an object", as the user decided).
-- No relation builder is exposed to the caller; entries are added through adjacency accessors on the object builder,
-  which take an entry `Spec`, e.g. `.addresses(lambda x: x.address(addr1).label('work'))`. A link takes an existing
+- Entries are added through adjacency accessors on the object builder, or through the relation's builder with
+  equivalent effect (superseding "no relation builder is exposed to the caller", Resolved, `Intersects` and `Unions`
+  replace `OfIntersection` and `OfUnion`); accessors take an entry `Spec`, e.g. `.addresses(lambda x: x.address(addr1).label('work'))`. A link takes an existing
   object or a `Spec` that builds a new one.
 - An object's serialized form includes its adjacencies; linked objects appear as symbol references, not nested content.
 - Deserializing a snapshot that references an object it does not contain is an error.

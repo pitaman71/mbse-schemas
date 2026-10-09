@@ -14,7 +14,7 @@ import type { Instance } from "../Framework/Proxies.js";
 export const CASES = ["address_book", "natives", "family", "enrollment", "yaml_strings", "embedded", "lists", "module"] as const;
 
 function text(name: string, native: unknown = String) {
-  return (prop: Schemas.OfProperty.Builder) => prop.name(name).of((t) => t.as_native(native as never));
+  return (prop: Schemas.OfProperty.Builder) => prop.name(name).of(new Schemas.OfNative.Data(native as never));
 }
 
 /** An adjacency `name` to a one-link relation of its own, whose entries hold `properties`: a list, or keyed where
@@ -26,7 +26,7 @@ function list(name: string, properties: Schemas.OfProperty.Spec[], unique: strin
   });
 }
 
-function held(name: string, spec: Schemas.OfAny.Spec) {
+function held(name: string, spec: Schemas.Type) {
   return (prop: Schemas.OfProperty.Builder) => prop.name(name).of(spec);
 }
 
@@ -103,8 +103,8 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const CardEmail = new Schemas.OfObject.Builder().properties(text("address")).create();
   const Reach = new Schemas.OfUnion.Builder().branches((b) => b.name("phone").of(CardPhone),
     (b) => b.name("email").of(CardEmail)).create();
-  const Ident = new Schemas.OfUnion.Builder().branches((b) => b.name("number").of((t) => t.as_native(BigInt)),
-    (b) => b.name("code").of((t) => t.as_native(String))).create();
+  const Ident = new Schemas.OfUnion.Builder().branches((b) => b.name("number").of(new Schemas.OfNative.Data(BigInt)),
+    (b) => b.name("code").of(new Schemas.OfNative.Data(String))).create();
   const CardStamp = new Schemas.OfObject.Builder().properties(text("updated")).create();
   const CardAudit = new Schemas.OfObject.Builder().properties(text("by"), text("updated")).create();
   const CardMeta = new Schemas.OfIntersection.Builder().parts((p) => p.name("stamp").of(CardStamp),
@@ -123,8 +123,8 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const Socket = new Schemas.OfObject.Builder().properties(text("name")).relations(
     (a) => a.name("cables").of(Cable).me("source"), (a) => a.name("plugs").of(Cable).me("sink")).create();
   const Coord = new Schemas.OfObject.Builder().properties(text("r", BigInt), text("c", BigInt)).create();
-  const Reading = new Schemas.OfUnion.Builder().branches((b) => b.name("value").of((t) => t.as_native(Number)),
-    (b) => b.name("note").of((t) => t.as_native(String))).create();
+  const Reading = new Schemas.OfUnion.Builder().branches((b) => b.name("value").of(new Schemas.OfNative.Data(Number)),
+    (b) => b.name("note").of(new Schemas.OfNative.Data(String))).create();
   const Row = new Schemas.OfObject.Builder().relations(list("values", [text("value", BigInt)])).create();
   const Bank = new Schemas.OfObject.Builder().relations(list("sockets", [held("socket", Socket)])).create();
   const Board = new Schemas.OfObject.Builder().name("Board").ref().properties(text("name")).relations(
@@ -242,27 +242,27 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
 
   // --- module: the corpus's own schemas as data, with natives of widths and another format's token, and parametric
   // schemas: parameters, terms where a width stands, and applications with arguments of every native ---
-  const int_ = (t: Schemas.OfAny.Builder) => t.as_native(BigInt);
+  const int_ = new Schemas.OfNative.Data(BigInt);
   const n = new Schemas.Form.Data("variable", { name: "n" });
   const Word = Schemas.OfNative.resolve((w) => w.name("Word").type(BigInt).parameters((p) => p.name("w").of(int_)).bits(
     new Schemas.Form.Data("variable", { name: "w" })));
   const Grid = new Schemas.OfObject.Builder().name("Grid").parameters((p) => p.name("n").of(int_).description("Its side"),
     (p) => p.name("x")).properties(
-    (p) => p.name("mask").of((t) => t.as_native((w) => w.type(BigInt).bits(
-      new Schemas.Form.Data("operation", { name: "mul" }, [n, n], "basic"))))).relations(
-    list("cells", [held("cell", (c) => c.as_apply((a) => a.of(Word).arguments({ w: 8n })))])).create();
+    (p) => p.name("mask").of(new Schemas.OfNative.Builder().type(BigInt).bits(
+      new Schemas.Form.Data("operation", { name: "mul" }, [n, n], "basic")).create())).relations(
+    list("cells", [held("cell", new Schemas.OfApply.Builder().of(Word).arguments({ w: 8n }).create())])).create();
   const Square = new Schemas.OfApply.Builder().name("Square").parameters((p) => p.name("m").of(int_)).of(Grid).argument(
     "n", new Schemas.Form.Data("variable", { name: "m" })).argument("x", true).create();
   const Tricky = new Schemas.OfObject.Builder().name("Tricky").parameters(
     ...[..."abcd"].map((x) => (p: Schemas.OfParameter.Builder) => p.name(x))).create();
   const Applied = new Schemas.OfObject.Builder().name("Applied").properties(
-    (p) => p.name("big").of((t) => t.as_apply((a) => a.of(Grid).arguments({ n: 2n ** 70n, x: NaN }))),
-    (p) => p.name("odd").of((t) => t.as_apply((a) => a.of(Tricky).arguments({ a: -0.0, b: "日本語 🚀", c: new Uint8Array([0, 255]), d: false })))).create();
-  const Choice = new S.OfUnion.Builder().name("Choice").branches((b) => b.name("n").of((t) => t.as_native(BigInt)),
-    (b) => b.name("s").of((t) => t.as_native(String))).flat().create();
+    (p) => p.name("big").of(new Schemas.OfApply.Builder().of(Grid).arguments({ n: 2n ** 70n, x: NaN }).create()),
+    (p) => p.name("odd").of(new Schemas.OfApply.Builder().of(Tricky).arguments({ a: -0.0, b: "日本語 🚀", c: new Uint8Array([0, 255]), d: false }).create())).create();
+  const Choice = new S.OfUnion.Builder().name("Choice").branches((b) => b.name("n").of(new Schemas.OfNative.Data(BigInt)),
+    (b) => b.name("s").of(new Schemas.OfNative.Data(String))).flat().create();
   const Marked = new S.OfIntersection.Builder().name("Marked").parts(
-    (b) => b.name("when").of((t) => t.as_object((o) => o.properties(text("at", BigInt)))),
-    (b) => b.name("who").of((t) => t.as_object((o) => o.properties(text("by"))))).flat().create();
+    (b) => b.name("when").of(new Schemas.OfObject.Builder().properties(text("at", BigInt)).create()),
+    (b) => b.name("who").of(new Schemas.OfObject.Builder().properties(text("by")).create())).flat().create();
   const schemas = [
     Schemas.OfNative.resolve((n) => n.name("Int32").type(BigInt).bits(32n)),
     Schemas.OfNative.resolve((n) => n.name("Size").token("ccpp", "size_t").bytes(8n)),

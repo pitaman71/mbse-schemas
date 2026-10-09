@@ -61,7 +61,7 @@ def schemas(store: Stores.Store, module: Any, make: Make | None = None) -> dict[
 
 
 def reference(schema: Any) -> Definition:
-    """The plain form of a type (`Schemas.OfAny.Schema`'s): `{"named": {"name": ...}}` for a named schema, else the
+    """The plain form of a type (`Schemas.Module.Type`'s): `{"named": {"name": ...}}` for a named schema, else the
     schema inline."""
     return _Writer().reference(schema)
 

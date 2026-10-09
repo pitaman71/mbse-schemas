@@ -129,10 +129,10 @@ class Paths {
 /** `Visitors.OfAny` recording a value of the kind its schema declares. */
 export class OfAny implements Visitors.OfAny {
   private value: OfNative | OfObject | OfUnion | OfIntersection | null = null;
-  private readonly schema: Schemas.OfAny.Data;
+  private readonly schema: Schemas.Type;
 
-  constructor(schema: Schemas.OfAny.Data, private readonly paths: Paths | null = null, private readonly path: Path = []) {
-    this.schema = Schemas.structure(schema) as Schemas.OfAny.Data;
+  constructor(schema: Schemas.Type, private readonly paths: Paths | null = null, private readonly path: Path = []) {
+    this.schema = Schemas.structure(schema) as Schemas.Type;
   }
 
   /** @internal */
@@ -255,7 +255,7 @@ export class OfIntersection extends Members implements Visitors.OfIntersection {
 export class OfProperty implements Visitors.OfProperty {
   private recorded: OfAny;
 
-  constructor(private readonly propertyName: string, private readonly schema: Schemas.OfAny.Data,
+  constructor(private readonly propertyName: string, private readonly schema: Schemas.Type,
     private readonly paths: Paths | null = null, private readonly path: Path = []) {
     this.recorded = new OfAny(schema, paths, path);
   }
@@ -287,11 +287,11 @@ export class OfProperty implements Visitors.OfProperty {
 class Properties {
   private readonly slots = new Map<string, OfProperty>();
 
-  private readonly schemas: Map<string, Schemas.OfAny.Data>; // each property's type, by name
+  private readonly schemas: Map<string, Schemas.Type>; // each property's type, by name
 
-  constructor(properties: Map<string, { type: Schemas.OfAny.Data | null }>, private readonly paths: Paths | null = null,
+  constructor(properties: Map<string, { type: Schemas.Type | null }>, private readonly paths: Paths | null = null,
     private readonly path: Path = []) {
-    this.schemas = new Map([...properties].map(([name, prop]) => [name, prop.type as Schemas.OfAny.Data]));
+    this.schemas = new Map([...properties].map(([name, prop]) => [name, prop.type as Schemas.Type]));
   }
 
   each(callback: Callback<Visitors.OfProperty>): void {
@@ -318,7 +318,7 @@ class Properties {
 
   /** The recorded property, or an absent one if it was never written. */
   private slot(name: string): OfProperty {
-    return this.slots.get(name) ?? new OfProperty(name, this.schemas.get(name) as Schemas.OfAny.Data, this.paths, [...this.path, name]);
+    return this.slots.get(name) ?? new OfProperty(name, this.schemas.get(name) as Schemas.Type, this.paths, [...this.path, name]);
   }
 
   compare(other: Properties): Result[] {

@@ -278,7 +278,7 @@ const RECORDS: Record<Kind, [string, string, string]> = {
   intersection: ["an intersection value", "the intersection", "part"],
 };
 
-function recordKind(schema: Schemas.OfAny.Data): Kind {
+function recordKind(schema: Schemas.Type): Kind {
   if (schema instanceof Schemas.OfUnion.Data) return "union";
   if (schema instanceof Schemas.OfIntersection.Data) return "intersection";
   return "object";
@@ -361,8 +361,8 @@ class Checker {
   /** Problems with a property's value: its kind and type, recursively, and that a union value holds one branch and an
    * intersection value every part. An application's value is its applied schema's; one that applies itself, a problem
    * its schema reports, has none. */
-  private valueProblems(label: string, type: Schemas.OfAny.Data, item: unknown): string[] {
-    const schema = Schemas.structure(type) as Schemas.OfAny.Data | null;
+  private valueProblems(label: string, type: Schemas.Type, item: unknown): string[] {
+    const schema = Schemas.structure(type) as Schemas.Type | null;
     if (schema === null) return [];
     if (schema instanceof Schemas.OfNative.Data) {
       const [problem, unknown] = [nativeProblem(schema, item), nativeUnknown(schema)];
@@ -375,7 +375,7 @@ class Checker {
     const record = schema as Schemas.OfObject.Data | Schemas.OfUnion.Data | Schemas.OfIntersection.Data;
     const problems: string[] = [];
     for (const [name, value] of item.values) {
-      const type = record.properties.get(name)?.type as Schemas.OfAny.Data | undefined;
+      const type = record.properties.get(name)?.type as Schemas.Type | undefined;
       if (type === undefined) problems.push(`${label}.${name}: not a ${member} of ${owner}`);
       else problems.push(...this.valueProblems(`${label}.${name}`, type, value));
     }
@@ -413,7 +413,7 @@ class Checker {
     const record = new _ObjectRecord();
     value.accept(record);
     for (const [name, item] of record.values) {
-      const propertyType = schema.properties.get(name)?.type as Schemas.OfAny.Data | undefined;
+      const propertyType = schema.properties.get(name)?.type as Schemas.Type | undefined;
       if (propertyType === undefined) {
         this.problems.push(`${label}.${name}: not a property of ${repr(value.schema_name())}`);
         continue;
@@ -452,7 +452,7 @@ class Checker {
       if (problem !== null) problems.push(`${label}.${name}: ${problem}`);
     }
     for (const [name, item] of entry.values) {
-      const propertyType = relation.properties.get(name)?.type as Schemas.OfAny.Data | undefined;
+      const propertyType = relation.properties.get(name)?.type as Schemas.Type | undefined;
       if (propertyType === undefined) {
         problems.push(`${label}.${name}: not a property of the relation`);
         continue;

@@ -16,16 +16,16 @@ const store = new Proxies.OfStore();
 
 let Person = new Schemas.OfObject.Builder().name("Person").ref()
   .properties(
-    (prop) => prop.name("given_name").of((t) => t.as_native(String)),
-    (prop) => prop.name("family_name").of((t) => t.as_native(String)),
-    (prop) => prop.name("birth_date").of((t) => t.as_native(String)), // ISO 8601 calendar date
+    (prop) => prop.name("given_name").of(new Schemas.OfNative.Data(String)),
+    (prop) => prop.name("family_name").of(new Schemas.OfNative.Data(String)),
+    (prop) => prop.name("birth_date").of(new Schemas.OfNative.Data(String)), // ISO 8601 calendar date
   )
   .create();
 
 // Both links of these relations are filled by Person objects.
 const Parentage = new Schemas.OfRelation.Builder().name("Parentage")
   .links("parent", "child")
-  .properties((prop) => prop.name("kind").of((t) => t.as_native(String))) // 'biological', 'adoptive'
+  .properties((prop) => prop.name("kind").of(new Schemas.OfNative.Data(String))) // 'biological', 'adoptive'
   .unique() // a set of entries, with no other constraint: an entry equal to one held is that one
   .create();
 

@@ -16,23 +16,23 @@ const store = new Proxies.OfStore();
 
 let Reading = new Schemas.OfObject.Builder().name("Reading").ref()
   .properties(
-    (prop) => prop.name("observed").of((t) => t.as_native(String)), // ISO 8601, e.g. '2026-09-28T12:00:00Z'
-    (prop) => prop.name("value").of((t) => t.as_native(Number)),
-    (prop) => prop.name("quality").of((t) => t.as_native(BigInt)),
-    (prop) => prop.name("valid").of((t) => t.as_native(Boolean)),
-    (prop) => prop.name("raw").of((t) => t.as_native(Uint8Array)),
-    (prop) => prop.name("note").of((t) => t.as_native(String)),
+    (prop) => prop.name("observed").of(new Schemas.OfNative.Data(String)), // ISO 8601, e.g. '2026-09-28T12:00:00Z'
+    (prop) => prop.name("value").of(new Schemas.OfNative.Data(Number)),
+    (prop) => prop.name("quality").of(new Schemas.OfNative.Data(BigInt)),
+    (prop) => prop.name("valid").of(new Schemas.OfNative.Data(Boolean)),
+    (prop) => prop.name("raw").of(new Schemas.OfNative.Data(Uint8Array)),
+    (prop) => prop.name("note").of(new Schemas.OfNative.Data(String)),
   )
   .create();
 let Station = new Schemas.OfObject.Builder().name("Station").ref()
   .properties(
-    (prop) => prop.name("wmo_id").of((t) => t.as_native(String)), // e.g. '03772'; leading zeros matter
-    (prop) => prop.name("name").of((t) => t.as_native(String)),
+    (prop) => prop.name("wmo_id").of(new Schemas.OfNative.Data(String)), // e.g. '03772'; leading zeros matter
+    (prop) => prop.name("name").of(new Schemas.OfNative.Data(String)),
   )
   .create();
 const Readings = new Schemas.OfRelation.Builder().name("Readings")
   .links("station", "reading")
-  .properties((prop) => prop.name("sensor").of((t) => t.as_native(String)))
+  .properties((prop) => prop.name("sensor").of(new Schemas.OfNative.Data(String)))
   .unique("station", "sensor") // each reading comes from one sensor of one station
   .create();
 Station = new Schemas.OfObject.Builder(Station).relations((adj) => adj.name("readings").of(Readings).me("station")).update();

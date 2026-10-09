@@ -11,7 +11,7 @@ from mbse.Schemas.Framework import JSON, Proxies, Schemas as S, Validators
 
 
 def native(name, type_):
-    return lambda p: p.name(name).of(lambda t: t.as_native(type_))
+    return lambda p: p.name(name).of(S.OfNative.Data(type_))
 
 
 # A value with no identity: a value object.

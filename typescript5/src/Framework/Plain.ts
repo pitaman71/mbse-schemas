@@ -97,11 +97,11 @@ function unlinked(_value: Visitable): string | null {
  * intersection value), nested. `ref` writes references to linked objects, and `symbol` gives a value object's symbol
  * when something links to it. */
 export class _AnyWriter implements OfAny {
-  private readonly schema: Schemas.OfAny.Data;
+  private readonly schema: Schemas.Type;
 
-  constructor(private readonly out: PlainMap, private readonly slotName: string, schema: Schemas.OfAny.Data,
+  constructor(private readonly out: PlainMap, private readonly slotName: string, schema: Schemas.Type,
     private readonly ref: Ref, private readonly symbol: Symbol) {
-    this.schema = Schemas.structure(schema) as Schemas.OfAny.Data;
+    this.schema = Schemas.structure(schema) as Schemas.Type;
   }
 
   as_native(callback: Callback<OfNative>): _AnyWriter {
@@ -142,7 +142,7 @@ type RecordSchema = Schemas.OfObject.Data | Schemas.OfUnion.Data | Schemas.OfInt
 
 /** `Visitors.OfProperty` writing one key of a plain map. */
 export class _PropertyWriter implements OfProperty {
-  constructor(private readonly out: PlainMap, private readonly slotName: string, private readonly schema: Schemas.OfAny.Data,
+  constructor(private readonly out: PlainMap, private readonly slotName: string, private readonly schema: Schemas.Type,
     private readonly ref: Ref, private readonly symbol: Symbol) {}
 
   name(): string {
@@ -165,10 +165,10 @@ export class _PropertyWriter implements OfProperty {
 }
 
 /** The type of the property `name` (an `OfProperty`, or a union's or intersection's member). */
-function propertySchema(properties: Map<string, { type: Schemas.OfAny.Data | null }>, name: string): Schemas.OfAny.Data {
+function propertySchema(properties: Map<string, { type: Schemas.Type | null }>, name: string): Schemas.Type {
   const found = properties.get(name);
   if (found === undefined) throw new KeyError(`unknown property ${repr(name)}`);
-  return found.type as Schemas.OfAny.Data;
+  return found.type as Schemas.Type;
 }
 
 /** `Visitors.OfLink` writing a reference into a plain entry. */
@@ -217,7 +217,7 @@ export class _EntryWriter implements OfEntry {
 
   properties(callback: Callback<OfProperty>): _EntryWriter {
     for (const [name, prop] of this.relation.properties) {
-      const schema = prop.type as Schemas.OfAny.Data;
+      const schema = prop.type as Schemas.Type;
       if (this.entry.has(name)) callback(new _PropertyWriter(this.entry, name, schema, this.ref, this.symbol));
     }
     return this;
@@ -297,7 +297,7 @@ export class _RecordWriter implements OfUnion, OfIntersection {
 
   properties(callback: Callback<OfProperty>): this {
     for (const [name, prop] of this.schema.properties) {
-      const schema = prop.type as Schemas.OfAny.Data;
+      const schema = prop.type as Schemas.Type;
       if (this.out.has(name)) callback(new _PropertyWriter(this.out, name, schema, this.ref, this.symbol));
     }
     return this;
@@ -516,14 +516,14 @@ class Context {
 }
 
 /** The kind of a type's values: its structure's (see `Schemas.structure`). */
-function kindOf(schema: Schemas.OfAny.Data): ValueKind {
-  return (Schemas.structure(schema) as Schemas.OfAny.Data).constructor as ValueKind;
+function kindOf(schema: Schemas.Type): ValueKind {
+  return (Schemas.structure(schema) as Schemas.Type).constructor as ValueKind;
 }
 
 /** The value `plain` holds under `schema`, located at the path `where`: a native or a `DecodedRecord`. `closed` refuses properties no schema declares, which are kept otherwise. */
-function decode(type: Schemas.OfAny.Data, plain: unknown, where: Where, context: Context | null = null,
+function decode(type: Schemas.Type, plain: unknown, where: Where, context: Context | null = null,
   steps: Steps = [], closed = false): unknown {
-  const schema = Schemas.structure(type) as Schemas.OfAny.Data;
+  const schema = Schemas.structure(type) as Schemas.Type;
   if (schema instanceof Schemas.OfNative.Data) {
     try {
       return schema.from_plain(plain);
@@ -540,7 +540,7 @@ function decode(type: Schemas.OfAny.Data, plain: unknown, where: Where, context:
   const rows: Rows = new Map();
   const held: Rows = new Map(); // entries where no snapshot holds the value, so none of their links resolves
   for (const [key, item] of plain as PlainMap) {
-    const type = record.properties.get(key)?.type as Schemas.OfAny.Data | undefined;
+    const type = record.properties.get(key)?.type as Schemas.Type | undefined;
     const adjacency = adjacencies.get(key);
     if (key === ID && record instanceof Schemas.OfObject.Data && context !== null) {
       identify(item, context, steps, [...where, key]);
@@ -598,7 +598,7 @@ function recordNames(schema: RecordSchema): [string, string, string] {
 }
 
 /** An entry property's value: a native or a value object, which has no symbol or adjacencies of its own. */
-function decodeEntryProperty(schema: Schemas.OfAny.Data, plain: unknown, where: Where, closed: boolean): Native {
+function decodeEntryProperty(schema: Schemas.Type, plain: unknown, where: Where, closed: boolean): Native {
   return decode(schema, plain, where, null, [], closed) as Native;
 }
 
@@ -616,7 +616,7 @@ function decodeRows(adjacency: Schemas.OfAdjacency.Data, value: unknown, where: 
     const row = new Map<string, unknown>();
     for (const [name, item] of entry as PlainMap) {
       const at = path(...where, key, i, name);
-      const entryType = relation.properties.get(name)?.type as Schemas.OfAny.Data | undefined;
+      const entryType = relation.properties.get(name)?.type as Schemas.Type | undefined;
       if (name === adjacency.me) throw new DecodeError(`${repr(name)} is this object's own link, which is implied`, { path: at });
       if (relation.links.includes(name)) {
         if (!isRef(item)) throw new DecodeError("a link must be a reference", { path: at });
@@ -734,7 +734,7 @@ function check(store: Stores.Store, schema: unknown, plain: unknown,
       if (key === SCHEMA) continue;
       const where: Where = ["objects", symbol];
       const adjacency = objectSchema.adjacencies.get(key);
-      const propertyType = objectSchema.properties.get(key)?.type as Schemas.OfAny.Data | undefined;
+      const propertyType = objectSchema.properties.get(key)?.type as Schemas.Type | undefined;
       if (adjacency !== undefined) {
         adjacencies.set(key, decodeRows(adjacency, value, where, key, closed, context));
       } else if (propertyType !== undefined) {

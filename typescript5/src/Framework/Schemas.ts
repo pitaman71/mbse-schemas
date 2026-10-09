@@ -164,7 +164,7 @@ function resolveSpec<D>(spec: unknown, isData: (value: unknown) => value is D, b
   if (isData(spec)) return spec;
   if (isClassLike(spec)) {
     const name = (spec as { name: string }).name;
-    throw new TypeError(`a class is not a Spec here; for a native type use t => t.as_native(${name})`);
+    throw new TypeError(`a class is not a Spec here; for a native type use OfNative.Data(${name})`);
   }
   if (typeof spec === "function") {
     const built = (spec as (b: unknown) => unknown)(builder());
@@ -313,8 +313,9 @@ class ParameterBuilder extends Builder<ParameterData> {
     return this;
   }
 
-  of(spec: OfAny.Spec): ParameterBuilder {
-    this.state["type"] = OfAny.resolve(spec);
+  /** The type, given as itself: a named schema, or an inline one built by its kind's builder. */
+  of(type: Type): ParameterBuilder {
+    this.state["type"] = asType(type);
     return this;
   }
 }
@@ -596,8 +597,9 @@ class PropertyBuilder extends Builder<PropertyData> {
     return this;
   }
 
-  of(spec: OfAny.Spec): PropertyBuilder {
-    this.state["type"] = OfAny.resolve(spec);
+  /** The type, given as itself: a named schema, or an inline one built by its kind's builder. */
+  of(type: Type): PropertyBuilder {
+    this.state["type"] = asType(type);
     return this;
   }
 }
@@ -957,8 +959,9 @@ class MemberBuilder extends Builder<MemberData> {
     return this;
   }
 
-  of(spec: OfAny.Spec): MemberBuilder {
-    this.state["type"] = OfAny.resolve(spec);
+  /** The type, given as itself: a named schema, or an inline one built by its kind's builder. */
+  of(type: Type): MemberBuilder {
+    this.state["type"] = asType(type);
     return this;
   }
 }
@@ -1280,9 +1283,9 @@ class ApplyBuilder extends NamedBuilder<ApplyData> {
     return new ApplyData(fields as ConstructorParameters<typeof ApplyData>[0]);
   }
 
-  /** The parametric schema applied. */
-  of(spec: OfAny.Spec): ApplyBuilder {
-    this.state["of"] = OfAny.resolve(spec);
+  /** The parametric schema applied, given as itself. */
+  of(type: Type): ApplyBuilder {
+    this.state["of"] = asType(type);
     return this;
   }
 
@@ -1318,7 +1321,7 @@ export namespace OfApply {
   }
 }
 
-// --- OfAny ---
+// --- Types ---
 
 type AnyData = NativeData | ObjectData | UnionData | IntersectionData | ApplyData;
 
@@ -1355,119 +1358,47 @@ function embeddedProblems(type: unknown, seen: ReadonlySet<unknown> = new Set())
   return sortedStrings(new Set(membersOf(schema).flatMap((member) => embeddedProblems(member, inner))));
 }
 
-/** Selects a kind through `as_<kind>(spec)`. Finalizing yields that kind's data, not a wrapper. */
-class AnyBuilder {
-  private readonly source: AnyData | undefined;
-  private selected: AnyData | undefined;
+/** A type: the data of a schema of any kind but a relation. */
+export type Type = AnyData;
 
-  constructor(instance?: AnyData) {
-    this.source = instance;
-    this.selected = undefined;
+/** A type given as itself; a builder's callable is refused, since what kind it builds is never inferred. */
+function asType(value: unknown): Type {
+  if (isAnyData(value)) return value;
+  if (isClassLike(value)) {
+    throw new TypeError(`a class is not a type; for a native type use OfNative.Data(${tokenName(value)})`);
   }
-
-  as_native(spec: (builder: NativeBuilder) => NativeBuilder): AnyBuilder;
-  as_native(spec: OfNative.Spec): AnyBuilder;
-  as_native(spec: OfNative.Spec): AnyBuilder {
-    this.selected = OfNative.resolve(spec);
-    return this;
+  if (typeof value === "function") {
+    throw new TypeError("a type is given as itself: a schema, or one built by its kind's builder");
   }
-
-  as_object(spec: OfObject.Spec): AnyBuilder {
-    this.selected = OfObject.resolve(spec);
-    return this;
-  }
-
-  as_union(spec: OfUnion.Spec): AnyBuilder {
-    this.selected = OfUnion.resolve(spec);
-    return this;
-  }
-
-  as_intersection(spec: OfIntersection.Spec): AnyBuilder {
-    this.selected = OfIntersection.resolve(spec);
-    return this;
-  }
-
-  as_apply(spec: OfApply.Spec): AnyBuilder {
-    this.selected = OfApply.resolve(spec);
-    return this;
-  }
-
-  private requireSelected(): AnyData {
-    if (this.selected === undefined) throw new ValueError("no kind selected; call an as_<kind> method");
-    return this.selected;
-  }
-
-  create(...args: unknown[]): AnyData {
-    noArguments("create", args);
-    if (this.source !== undefined) {
-      throw new ValueError("create() is only valid without a source instance; use clone() or update()");
-    }
-    return this.requireSelected();
-  }
-
-  clone(...args: unknown[]): AnyData {
-    noArguments("clone", args);
-    if (this.source === undefined) throw new ValueError("clone() is only valid with a source instance");
-    if (this.selected !== undefined) return this.selected;
-    const copy = Object.create(Object.getPrototypeOf(this.source)) as AnyData;
-    return Object.assign(copy, this.source);
-  }
-
-  update(...args: unknown[]): AnyData {
-    noArguments("update", args);
-    if (this.source === undefined) throw new ValueError("update() is only valid with a source instance");
-    const selected = this.requireSelected();
-    if (selected.constructor !== this.source.constructor) {
-      throw new TypeError("update() cannot change the kind of the source schema");
-    }
-    for (const [name, value] of Object.entries(selected)) {
-      (this.source as unknown as Record<string, unknown>)[name] = copyContainer(value);
-    }
-    return this.source;
-  }
-}
-
-export namespace OfAny {
-  /** A type: a schema of any kind, inline, or a name. */
-  export let Schema: UnionData;
-  /** A name, as a type refers to a schema by it. */
-  export let Named: ObjectData;
-  /** Where a schema of any kind is expected. `OfAny.Data` is any schema kind's data. */
-  export type Data = AnyData;
-  export const Builder = AnyBuilder;
-  export type Builder = AnyBuilder;
-  export type Spec = AnyData | ((builder: AnyBuilder) => AnyBuilder);
-
-  export function resolve(spec: Spec | unknown): AnyData {
-    if (isAnyData(spec)) return spec;
-    return resolveSpec(spec, isAnyData, () => new AnyBuilder());
-  }
+  throw new TypeError(`not a schema: ${repr(value)}`);
 }
 
 // --- Meta-schemas: the schemas of schema data, so that schemas are written, read, validated and compared as objects ---
 
+const Text = new NativeData(String);
+const Int = new NativeData(BigInt);
+const Bool = new NativeData(Boolean);
+
 function namedText(name: string) {
-  return (p: PropertyBuilder) => p.name(name).of((t) => t.as_native(String));
+  return (p: PropertyBuilder) => p.name(name).of(Text);
 }
 
 /** An adjacency listing elements of a schema: a one-link relation of its own (`owner`), each entry holding `fields`.
  * A schema's members are a list, in declaration order, which a schema read back keeps. Keyed, as a module's schemas
  * are, entries are keyed by name (`unique` over all but `name`), so written sorted by it. */
-function listing(adjacency: string, fields: [string, OfAny.Spec][], keyed = false) {
+function listing(adjacency: string, fields: [string, Type][], keyed = false) {
   return (r: AdjacencyBuilder) => r.name(adjacency).me("owner").of((rel: RelationBuilder) => {
     rel.links("owner").properties(...fields.map(([name, spec]) => (p: PropertyBuilder) => p.name(name).of(spec)));
     return keyed ? rel.unique(...fields.map(([name]) => name).filter((name) => name !== "name")) : rel;
   });
 }
 
-const Text = (t: AnyBuilder) => t.as_native(String);
-const Int = (t: AnyBuilder) => t.as_native(BigInt);
 const NamedSchema = new ObjectBuilder().properties(namedText("name")).create();
 const AnySchema = new UnionBuilder().create(); // a type; its branches, which refer back to it, are added below
-const MEMBER: [string, OfAny.Spec][] = [["name", Text], ["type", AnySchema], ["description", Text]];
+const MEMBER: [string, Type][] = [["name", Text], ["type", AnySchema], ["description", Text]];
 const Parameters = listing("parameters", MEMBER);
 const NativeValue = new UnionBuilder().branches(
-  ...NATIVE_TYPES.map((host) => (b: MemberBuilder) => b.name(tokenName(host)).of((x) => x.as_native(host)))).create();
+  ...NATIVE_TYPES.map((host) => (b: MemberBuilder) => b.name(tokenName(host)).of(new NativeData(host)))).create();
 const FormSchema = new ObjectBuilder().properties(namedText("dialect"), namedText("kind")).relations(
   listing("attributes", [["name", Text], ["value", NativeValue]])).create();
 new ObjectBuilder(FormSchema).relations(listing("arguments", [["term", FormSchema]])).update();
@@ -1483,10 +1414,10 @@ const RelationSchema = new ObjectBuilder().name("Schemas.Relation").properties(n
 const RelationRef = new UnionBuilder().branches((b) => b.name("relation").of(RelationSchema),
   (b) => b.name("named").of(NamedSchema)).create();
 const ObjectSchema = new ObjectBuilder().name("Schemas.Object").properties(
-  namedText("name"), namedText("singleton"), (p) => p.name("ref").of((t) => t.as_native(Boolean)), namedText("description"))
+  namedText("name"), namedText("singleton"), (p) => p.name("ref").of(Bool), namedText("description"))
   .relations(Parameters, listing("properties", MEMBER),
     listing("adjacencies", [["name", Text], ["relation", RelationRef], ["me", Text], ["description", Text]])).create();
-const Flat = (p: PropertyBuilder) => p.name("flat").of((t) => t.as_native(Boolean));
+const Flat = (p: PropertyBuilder) => p.name("flat").of(Bool);
 const UnionSchema = new ObjectBuilder().name("Schemas.Union").properties(namedText("name"), Flat, namedText("description"))
   .relations(Parameters, listing("branches", MEMBER)).create();
 const IntersectionSchema = new ObjectBuilder().name("Schemas.Intersection").properties(
@@ -1509,8 +1440,6 @@ OfIntersection.Schema = IntersectionSchema;
 OfApply.Schema = ApplySchema;
 Form.Schema = FormSchema;
 Form.Value = NativeValue;
-OfAny.Schema = AnySchema;
-OfAny.Named = NamedSchema;
 const KIND_NAMES = new Map<unknown, string>([[NativeData, "Schemas.Native"], [ObjectData, "Schemas.Object"],
   [UnionData, "Schemas.Union"], [IntersectionData, "Schemas.Intersection"],
   [ApplyData, "Schemas.Apply"], [RelationData, "Schemas.Relation"]]);
@@ -1522,4 +1451,8 @@ export namespace Module {
   export const Schema = new ObjectBuilder().name("Schemas.Module").ref()
     .relations(listing("schemas", [["name", Text], ["schema", DefinitionSchema]], true)).create();
   export const Definition = DefinitionSchema;
+  /** A type as a module holds it: a schema of any kind, inline, or a name. */
+  export const Type = AnySchema;
+  /** A name, as a type refers to a schema by it. */
+  export const Named = NamedSchema;
 }

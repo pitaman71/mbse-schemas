@@ -20,14 +20,16 @@ npm run conformance                     # regenerate ../conformance/typescript5
 The same program in both languages:
 
 ```python
-IntlAddress = Schemas.OfObject.Builder().name('IntlAddress').ref().properties(lambda p: p.name('street1').of(lambda t: t.as_native(str))).create()
+Text = Schemas.OfNative.Data(str)
+IntlAddress = Schemas.OfObject.Builder().name('IntlAddress').ref().properties(lambda p: p.name('street1').of(Text)).create()
 store = Proxies.OfStore()
 store.register(IntlAddress)
 addr = store.IntlAddress().street1('10 Downing Street').create()
 ```
 
 ```ts
-const IntlAddress = new Schemas.OfObject.Builder().name("IntlAddress").ref().properties((p) => p.name("street1").of((t) => t.as_native(String))).create();
+const Text = new Schemas.OfNative.Data(String);
+const IntlAddress = new Schemas.OfObject.Builder().name("IntlAddress").ref().properties((p) => p.name("street1").of(Text)).create();
 const store = new Proxies.OfStore();
 store.register(IntlAddress);
 const addr = store.IntlAddress().street1("10 Downing Street").create();

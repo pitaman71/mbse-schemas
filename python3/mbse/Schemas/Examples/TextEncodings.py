@@ -19,27 +19,27 @@ store = Proxies.OfStore()
 Reading = (
     Schemas.OfObject.Builder().name('Reading').ref()
     .properties(
-        lambda prop: prop.name('observed').of(lambda t: t.as_native(str)),  # ISO 8601, e.g. '2026-09-28T12:00:00Z'
-        lambda prop: prop.name('value').of(lambda t: t.as_native(float)),
-        lambda prop: prop.name('quality').of(lambda t: t.as_native(int)),
-        lambda prop: prop.name('valid').of(lambda t: t.as_native(bool)),
-        lambda prop: prop.name('raw').of(lambda t: t.as_native(bytes)),
-        lambda prop: prop.name('note').of(lambda t: t.as_native(str)),
+        lambda prop: prop.name('observed').of(Schemas.OfNative.Data(str)),  # ISO 8601, e.g. '2026-09-28T12:00:00Z'
+        lambda prop: prop.name('value').of(Schemas.OfNative.Data(float)),
+        lambda prop: prop.name('quality').of(Schemas.OfNative.Data(int)),
+        lambda prop: prop.name('valid').of(Schemas.OfNative.Data(bool)),
+        lambda prop: prop.name('raw').of(Schemas.OfNative.Data(bytes)),
+        lambda prop: prop.name('note').of(Schemas.OfNative.Data(str)),
     )
     .create()
 )
 Station = (
     Schemas.OfObject.Builder().name('Station').ref()
     .properties(
-        lambda prop: prop.name('wmo_id').of(lambda t: t.as_native(str)),  # e.g. '03772'; leading zeros matter
-        lambda prop: prop.name('name').of(lambda t: t.as_native(str)),
+        lambda prop: prop.name('wmo_id').of(Schemas.OfNative.Data(str)),  # e.g. '03772'; leading zeros matter
+        lambda prop: prop.name('name').of(Schemas.OfNative.Data(str)),
     )
     .create()
 )
 Readings = (
     Schemas.OfRelation.Builder().name('Readings')
     .links('station', 'reading')
-    .properties(lambda prop: prop.name('sensor').of(lambda t: t.as_native(str)))
+    .properties(lambda prop: prop.name('sensor').of(Schemas.OfNative.Data(str)))
     .unique('station', 'sensor')  # each reading comes from one sensor of one station
     .create()
 )

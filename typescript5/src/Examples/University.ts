@@ -13,7 +13,7 @@ import { assert, entries, raises, same_graph } from "./_support.js";
 const store = new Proxies.OfStore();
 
 function text(name: string) {
-  return (prop: Schemas.OfProperty.Builder) => prop.name(name).of((t) => t.as_native(String));
+  return (prop: Schemas.OfProperty.Builder) => prop.name(name).of(new Schemas.OfNative.Data(String));
 }
 
 // --- Schemas ---
@@ -30,9 +30,9 @@ let Room = new Schemas.OfObject.Builder().name("Room").ref().properties(text("bu
 const Enrollment = new Schemas.OfRelation.Builder().name("Enrollment")
   .links("student", "course", "term")
   .properties(
-    (prop) => prop.name("credits").of((t) => t.as_native(BigInt)),
-    (prop) => prop.name("score").of((t) => t.as_native(Number)),
-    (prop) => prop.name("audit").of((t) => t.as_native(Boolean)),
+    (prop) => prop.name("credits").of(new Schemas.OfNative.Data(BigInt)),
+    (prop) => prop.name("score").of(new Schemas.OfNative.Data(Number)),
+    (prop) => prop.name("audit").of(new Schemas.OfNative.Data(Boolean)),
   )
   .unique("score", "audit", "credits") // (student, course, term) determine the rest
   .create();

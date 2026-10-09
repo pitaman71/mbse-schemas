@@ -70,7 +70,7 @@ const mia = store.Student()
   .name("Mia")
   .student_id("S-0001")
   .enrollments((x: any) => x.course(cs101).term(fall).credits(4n))
-  .enrollments((x: any) => x.course((c: any) => c.code("MA201").title("Linear Algebra")).term(fall).credits(3n))
+  .enrollments((x: any) => x.course.of(Course, (c: any) => c.code("MA201").title("Linear Algebra")).term(fall).credits(3n))
   .create();
 assert(same(sortedStrings(entries(Student, mia, "enrollments").map((e) => (e.get("course") as Instance).code)), ["CS101", "MA201"]));
 
@@ -147,16 +147,15 @@ store.Student(zoe).adjacency("enrollments", (a: any) =>
 ).update();
 assert(same(entries(Student, zoe, "enrollments").map((e) => e.get("credits")), [1n]));
 
-// --- Schema inference through a link must be unambiguous ---
+// --- A link filled by several schemas: building one inline names its schema ---
 
 const lab = store.Room().building("Hopper Hall").number("B12").create();
 
-// Both Student and Staff fill 'booker', so building one inline from the room's side is refused...
-raises(TypeError, () => store.Room(lab).bookings((x: any) => x.booker((b: any) => b.name("?")).starts("2026-09-14T09:00:00Z")).update());
+// Both Student and Staff fill 'booker', so a Spec building one from the room's side selects which...
+store.Room(lab).bookings(
+  (x: any) => x.booker.of(Staff, (b: any) => b.name("Grace").staff_id("F-0042")).starts("2026-09-14T09:00:00Z")).update();
 
-// ...but linking an existing object works, whichever schema it has.
-const grace = store.Staff().name("Grace").staff_id("F-0042").create();
-store.Room(lab).bookings((x: any) => x.booker(grace).starts("2026-09-14T09:00:00Z")).update();
+// ...and linking an existing object works, whichever schema it has.
 store.Room(lab).bookings((x: any) => x.booker(mia).starts("2026-09-15T13:30:00Z")).update();
 assert(same(sortedStrings(entries(Room, lab, "bookings").map((e) => (e.get("booker") as Instance).schema_name())), ["Staff", "Student"]));
 

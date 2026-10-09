@@ -176,13 +176,15 @@ Instances of a user schema follow the same pattern. With the dynamic (proxy) imp
   (e.g. `.street1('foo')`), finalized by `create()` / `clone()` / `update()` as above.
 - Relation entries are added through the object builder's adjacency accessors, never through a relation builder
   (none is exposed to the caller). An accessor takes a `Spec` for the entry. The object fills its own link (`me`); the
-  entry builder sets the other links and the entry properties. A link takes an existing object or a `Spec` that
-  builds a new one; the lambda form requires the new object's schema to be
-  inferred unambiguously from the relation and link:
+  entry builder sets the other links and the entry properties. A link takes an existing object, `.<link>(obj)`, or
+  builds one with `.<link>.of(schema, spec)`: `schema`, given as itself, is one that may fill the link (that declares an
+  adjacency to the relation via it), even where there is one, and `spec` receives its builder (Resolved, `Intersects`
+  and `Unions` replace `OfIntersection` and `OfUnion`). Building with the schema of a link's existing target, when an
+  entry is rewritten, edits that target in place; building with another makes a new object and relinks:
 
   ```python
   .addresses(lambda x: x.address(addr1).label('work'))
-  .phones(lambda x: x.phone(lambda y: y.number('+447700900123')).label('mobile'))
+  .phones(lambda x: x.phone.of(Phone, lambda p: p.number('+447700900123')).label('mobile'))
   ```
 - Each setter takes a `Spec` like any other builder argument: a direct value, or a callable that takes and returns a
   value builder:
@@ -305,7 +307,7 @@ in-memory cache slices.
   object's is its owner's.
 - **Everything that looks schemas up takes a store**: `Plain.ToPlain(store)` and `Plain.FromPlain(store)`, the JSON and
   YAML forms, `Validators.Validate(store)`, `Modules.module(store, ...)` and `Modules.schemas(store, ...)`, and a
-  builder inferring the schema of an object it creates through a link (from the store's schemas).
+  builder offering the schemas that may fill a link it builds an object through (from the store's schemas).
 - **Queries are an extension.** The protocol locates schemas, builders, singletons and extents; selecting objects by a
   condition belongs to [mbse-patterns](https://github.com/pitaman71/mbse-patterns), whose queryable store protocol adds
   `select` and whose `Scan` answers queries over any store's extents, with mbse-expressions' expressions as the
@@ -1021,6 +1023,37 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   a member" (inheritance is `Intersects`, by subsumption); the placeholder as an `OfAny` (below, it is an `OfName`); and
   `OfNative`, already gone. Nothing of it is built.
 
+- **`Intersects` and `Unions` replace `OfIntersection` and `OfUnion`** (slice 4 of [Schema vocabulary](VOCABULARY.md)),
+  as the user decided, refining the refactored vocabulary (above):
+  - the slice is split as the user chose: 4a for values, replacing `OfUnion` and `OfIntersection` (`Intersects` and
+    `Unions` entries on an `OfName`, flat in memory, tagged by `variant_name` on the wire, open unions, refinement
+    from another module), and 4b for subsumption between reference objects (a `Car` filling `Vehicle`'s links, with
+    its adjacencies, in `store.extent("Vehicle")`);
+  - the subject of `Intersects` may be an `OfObject` with properties of its own, as well as an `OfName`: `Car {doors}`
+    intersects `Vehicle` as `vehicle`, written `{"doors": 4, "vehicle": {"mass": 1}}` and read as `car.doors` and
+    `car.mass`, so a variant's name differs from the object's own properties' names;
+  - one type may have both `Intersects` and `Unions` entries: a value holds every intersected variant and at most one
+    union variant, tagged by variant name in one mapping on the wire, the names distinct;
+  - `OfAny` is removed ("I think we can remove OfAny");
+  - "the argument for an adjacency can only be an entry for that adjacency by established convention": `intersects`
+    and `unions` are adjacencies via `ta`, and take an entry Spec, `.intersects(lambda e: e.variant_name("vehicle")
+    .tb(Vehicle))`;
+  - a link takes a link Spec, as the user put it: "a Link.Spec ... that gives the set of types adjacent to that
+    particular link of that particular relation. That Link.Spec can either be a Data instance of one of the valid
+    types, or it can be a transitional builder that just selects the type of the target object. Both forms must work
+    regardless of whether or not the entry and linked object already exists." The set is the types that declare an
+    adjacency via that link (`store._filling`). Building a target always selects its type, even where the set has one
+    member ("yes for consistency"), so that a type another module adds to the set breaks nothing written before it.
+    On a new entry, a selection builds a new object of that type; on an entry rewritten whose link has a target,
+    selecting the target's own type starts from it and edits it in place, and selecting another builds a new one and
+    relinks ("agreed"); a Data instance sets the link in either case;
+  - the type is selected as itself, never by name ("We avoid using strings to refer to model elements"), as the
+    user wrote it, `entry.link.of(Type, lambda t: ...)`, its Spec receiving that type's builder ("use 'of' instead of
+    'as'"): `x.phone.of(Phone, lambda p: p.number(...))`. A link given a callable is refused, so a type is never
+    inferred; a selector receiving a callable, and selection by a name (`select("crm.Phone", spec)`), were built
+    first and replaced. A type that may not fill the link is refused in the user's words: "'Person' is not adjacent to link
+    'item' of relation 'Owns'; those are ['Pet', 'Robot']" ("of an unnamed relation" where it has no name).
+
 - **Scalars are placeholders; `OfNative` goes away entirely**, as the user decided: "schemas model scalars as type
   placeholders. There is no OfNative", "Only Schemas.OfAny", which "makes it open world and refineable later". And:
   "Schemas.OfAny should already be linked to its refining type by a relation. If so, then one can already just create
@@ -1158,9 +1191,8 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
 - Constraints are kept beside the schemas, in mbse-patterns (named predicates about a schema, by its registered
   name), not in them: this package does not depend on mbse-expressions, and several sets may apply to one schema.
 - `clone()` copies the source's adjacency entries to the clone.
-- Building a new object inline through a link (`x.phone(lambda y: ...)`) requires an unambiguous inference of its
-  schema: exactly one registered object schema may declare an adjacency to that relation via that link; otherwise it
-  is an error. Pass an existing object instead when inference is ambiguous.
+- Building a new object inline through a link names its schema, as itself (`x.phone.of(Phone, ...)`), even where one
+  schema may fill the link; until slice 4 it was inferred, and refused where more than one could fill it.
 - Builders and serializers implement `Visitors`; proxies do not. Proxies implement `Visitors.Visitable`: `identity()`,
   `schema_name()`, `owner()`, and `accept(visitor)`, which writes the object's properties and adjacency entries into
   the visitor; a value object first calls the visitor's `identify(value)` with itself.

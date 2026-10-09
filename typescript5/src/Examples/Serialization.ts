@@ -125,8 +125,8 @@ const jpy = store["iso4217.Currency"]().code("JPY").numeric("392").minor_units(0
 const eur = store["iso4217.Currency"]().code("EUR").numeric("978").minor_units(2n).create();
 const widget = store.Product()
   .sku("W-1")
-  .prices((x: any) => x.price((m: any) => m.amount(1500n).currency((d: any) => d.currency(jpy))).currency("JPY"))
-  .prices((x: any) => x.price((m: any) => m.amount(1299n).currency((d: any) => d.currency(eur))).currency("EUR"))
+  .prices((x: any) => x.price.of(Money, (m: any) => m.amount(1500n).currency((d: any) => d.currency(jpy))).currency("JPY"))
+  .prices((x: any) => x.price.of(Money, (m: any) => m.amount(1299n).currency((d: any) => d.currency(eur))).currency("EUR"))
   .create();
 const byCurrency = (obj: Instance) =>
   new Map(entries(Product, obj, "prices").map((e) => [e.get("currency"), (e.get("price") as Instance).amount]));
@@ -147,8 +147,8 @@ assert(validate.Reachable(Product, widget).length === 0);
 // unique('price') on Prices: (product, currency) determine the price. A second JPY price breaks it.
 const gadget = store.Product()
   .sku("G-1")
-  .prices((x: any) => x.price((m: any) => m.amount(900n)).currency("JPY"))
-  .prices((x: any) => x.price((m: any) => m.amount(950n)).currency("JPY"))
+  .prices((x: any) => x.price.of(Money, (m: any) => m.amount(900n)).currency("JPY"))
+  .prices((x: any) => x.price.of(Money, (m: any) => m.amount(950n)).currency("JPY"))
   .create();
 assert(equal(validate(Product, gadget), ["unique(price) violated: entries agreeing on ['currency', 'product'] differ on ['price']"]));
 

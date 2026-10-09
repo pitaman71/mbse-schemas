@@ -120,13 +120,6 @@ export class OfStore extends Stores.Catalog implements Stores.Store {
   member(instance: unknown, name: string): unknown {
     return member(instance, name);
   }
-
-  /** The name of the one object schema that declares an adjacency to `relation` via `link`. */
-  _filled(relation: RelationSchema, link: string): string {
-    const names = this._filling(relation, link);
-    if (names.length !== 1) throw new TypeError(`expected exactly one object schema filling link ${repr(link)}, found ${repr(names)}`);
-    return names[0] as string;
-  }
 }
 
 /** The store a proxy belongs to; a value object's is its owner's, and one not yet placed has none. */
@@ -1051,7 +1044,7 @@ export class _EntryBuilder implements EntryVisitor {
   source: Entry | null = null;
   proxy!: _EntryBuilder;
 
-  constructor(private readonly relation: RelationSchema, readonly me: string, readonly store: OfStore | null = null) {}
+  constructor(readonly relation: RelationSchema, readonly me: string, readonly store: OfStore | null = null) {}
 
   undeclared(callback: (held: Map<string, unknown>) => unknown): _EntryBuilder {
     callback(this.held);
@@ -1099,18 +1092,7 @@ export class _EntryBuilder implements EntryVisitor {
     if (name.startsWith("_")) throw new AttributeError(name);
     if (this.relation.links.includes(name)) {
       this.checkLink(name);
-      return (spec: unknown) => {
-        if (typeof spec === "function") {
-          if (this.store === null) throw new TypeError("an object is created through a link only by a store's builder");
-          const schemaName = this.store._filled(this.relation, name);
-          const builder = makeObjectBuilder(this.store, this.store.schema(schemaName), schemaName);
-          spec(builder);
-          this.linkValues.set(name, builderTargets.get(builder) as ObjectBuilderTarget);
-        } else {
-          this.link(name, (k) => k.set(spec as Visitable));
-        }
-        return this.proxy;
-      };
+      return linkSetter(this, name);
     }
     if (this.relation.properties.has(name)) return setter(this, this.proxy, name, (this.relation.properties.get(name) as Schemas.OfProperty.Data).type);
     return undefined;
@@ -1141,12 +1123,50 @@ export class _EntryBuilder implements EntryVisitor {
       if (name === this.me) continue;
       const value = this.linkValues.get(name);
       if (value === undefined) throw new ValueError(`link ${repr(name)} is not set`);
-      links.set(name, value instanceof ObjectBuilderTarget ? value.create() : value);
+      links.set(name, !(value instanceof ObjectBuilderTarget) ? value : value.source === undefined ? value.create() : value.update());
     }
     const relation = this.relation;
     const undeclared = checkedUndeclared(this.held, (name) => relation.links.includes(name) || relation.properties.has(name));
     return new Entry(relation, links, new Map(this.values), undeclared);
   }
+}
+
+/** The DSL of one link of an entry builder: `.<link>(obj)` links an existing object, and `.<link>.of(schema, spec)`
+ * builds the target with `schema`'s builder, `schema` one of those that may fill the link (that declare an adjacency to
+ * its relation via it, `store._filling`), even where there is one, so that a schema another module adds breaks nothing
+ * written before it. Where the link already has a target of `schema`, as when an entry is rewritten, `spec` edits that
+ * object in place; otherwise it builds a new one. The schema is given as itself, never by its name. */
+function linkSetter(entry: _EntryBuilder, link: string): ((target: unknown) => _EntryBuilder) & {
+  of(schema: ObjectSchema, spec: (builder: any) => unknown): _EntryBuilder;
+} {
+  const set = (target: unknown): _EntryBuilder => {
+    if (typeof target === "function") {
+      throw new TypeError(`link ${repr(link)} takes an object; to build one, .${link}.of(schema, spec)`);
+    }
+    return entry.link(link, (k) => k.set(target as Visitable));
+  };
+  const of = (schema: ObjectSchema, spec: (builder: any) => unknown): _EntryBuilder => {
+    const store = entry.store;
+    if (store === null) throw new TypeError("an object is created through a link only by a store's builder");
+    const names = store._filling(entry.relation, link);
+    const name = names.find((n) => store.schema(n) === schema);
+    if (name === undefined) {
+      const relation = entry.relation.name === null ? "an unnamed relation" : `relation ${repr(entry.relation.name)}`;
+      throw new TypeError(`${repr(schema.name)} is not adjacent to link ${repr(link)} of ${relation}; those are ${repr(names)}`);
+    }
+    const current = entry.linkValues.get(link);
+    let target: ObjectBuilderTarget;
+    if (current instanceof ObjectBuilderTarget && current.schemaName === name) {
+      target = current;
+    } else {
+      const start = isInstance(current) && current.schema_name() === name ? current : undefined;
+      target = builderTargets.get(makeObjectBuilder(store, schema, name, start)) as ObjectBuilderTarget;
+    }
+    spec(target.proxy);
+    entry.linkValues.set(link, target);
+    return entry.proxy;
+  };
+  return Object.assign(set, { of });
 }
 
 /** The entry builder behind each entry builder's proxy, for the state that its DSL would read as names. */
@@ -1223,7 +1243,7 @@ export class ObjectBuilderTarget implements ObjectVisitor {
   proxy!: DynamicBuilder;
 
   constructor(readonly store: OfStore, readonly schema: ObjectSchema, readonly schemaName: string,
-    private readonly source?: Instance) {}
+    readonly source?: Instance) {}
 
   properties(callback: Callback<OfProperty>): DynamicBuilder {
     for (const name of [...this.values.keys()]) callback(new _PropertySlot(this.values, name, this.schema.properties.get(name)?.type, this.store));

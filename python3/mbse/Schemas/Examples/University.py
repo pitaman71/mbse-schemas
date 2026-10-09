@@ -76,7 +76,7 @@ mia = (
     .name('Mia')
     .student_id('S-0001')
     .enrollments(lambda x: x.course(cs101).term(fall).credits(4))
-    .enrollments(lambda x: x.course(lambda c: c.code('MA201').title('Linear Algebra')).term(fall).credits(3))
+    .enrollments(lambda x: x.course.of(Course, lambda c: c.code('MA201').title('Linear Algebra')).term(fall).credits(3))
     .create()
 )
 assert sorted(e['course'].code for e in entries(Student, mia, 'enrollments')) == ['CS101', 'MA201']
@@ -162,17 +162,15 @@ store.Student(zoe).adjacency(
 ).update()
 assert [e['credits'] for e in entries(Student, zoe, 'enrollments')] == [1]
 
-# --- Schema inference through a link must be unambiguous ---
+# --- A link filled by several schemas: building one inline names its schema ---
 
 lab = store.Room().building('Hopper Hall').number('B12').create()
 
-# Both Student and Staff fill 'booker', so building one inline from the room's side is refused...
-with raises(TypeError):
-    store.Room(lab).bookings(lambda x: x.booker(lambda b: b.name('?')).starts('2026-09-14T09:00:00Z')).update()
+# Both Student and Staff fill 'booker', so a Spec building one from the room's side selects which...
+store.Room(lab).bookings(
+    lambda x: x.booker.of(Staff, lambda b: b.name('Grace').staff_id('F-0042')).starts('2026-09-14T09:00:00Z')).update()
 
-# ...but linking an existing object works, whichever schema it has.
-grace = store.Staff().name('Grace').staff_id('F-0042').create()
-store.Room(lab).bookings(lambda x: x.booker(grace).starts('2026-09-14T09:00:00Z')).update()
+# ...and linking an existing object works, whichever schema it has.
 store.Room(lab).bookings(lambda x: x.booker(mia).starts('2026-09-15T13:30:00Z')).update()
 assert sorted(e['booker'].schema_name() for e in entries(Room, lab, 'bookings')) == ['Staff', 'Student']
 

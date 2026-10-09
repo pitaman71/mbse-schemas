@@ -146,8 +146,8 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const home = B.Address().street1("10 Downing Street").locality("London").postal_code("SW1A 2AA").country_code("GB").create();
   const alice = B.Contact().given_name("Alice").family_name("Liddell").birth_date("1852-05-04")
     .addresses((x: any) => x.address(home).label("home"))
-    .phones((x: any) => x.phone((p: any) => p.number("+447700900123")).label("mobile"))
-    .phones((x: any) => x.phone((p: any) => p.number("+14155550100")).label("work"))
+    .phones((x: any) => x.phone.of(Phone, (p: any) => p.number("+447700900123")).label("mobile"))
+    .phones((x: any) => x.phone.of(Phone, (p: any) => p.number("+14155550100")).label("work"))
     .create();
   B.Contact().given_name("Bob").addresses((x: any) => x.address(home).label("home")).create();
 
@@ -175,7 +175,7 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const ada = B.Person().given_name("Ada").birth_date("1815-12-10").create();
   const bob = B.Person().given_name("Bob").parents((x: any) => x.parent(ada).kind("biological")).create();
   const carol = B.Person().given_name("Carol").children(
-    (x: any) => x.child((y: any) => y.given_name("Dan").birth_date("2001-02-03")).kind("adoptive")).create();
+    (x: any) => x.child.of(Person, (y: any) => y.given_name("Dan").birth_date("2001-02-03")).kind("adoptive")).create();
   B.Person(ada).mentees((x: any) => x.mentee(bob)).update();
   B.Person(carol).mentees((x: any) => x.mentee(carol)).update();
   B.Person(bob).mentees((x: any) => x.mentee(ada)).update();
@@ -184,7 +184,7 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const cs101 = B.Course().code("CS101").create();
   const mia = B.Student().name("Mia")
     .enrollments((x: any) => x.course(cs101).term(fall).credits(4n).score(3.75).audit(false))
-    .enrollments((x: any) => x.course((c: any) => c.code("MA201")).term(fall).credits(3n).score(-0.0))
+    .enrollments((x: any) => x.course.of(Course, (c: any) => c.code("MA201")).term(fall).credits(3n).score(-0.0))
     .create();
   B.Student().name("Noah").enrollments((x: any) => x.course(cs101).term(fall).audit(true)).create();
 

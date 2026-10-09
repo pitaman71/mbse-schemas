@@ -71,7 +71,9 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
    validation evaluating no term): positional and keyed lists as relations, and the meta-schemas' own lists as
    adjacencies, which changes the module format.
 4. **`OfName`, `Intersects` and `Unions`**: `OfUnion` and `OfIntersection` removed; flat in memory, tagged by
-   `variant_name` on the wire; subsumption; refinement by adding entries from another module.
+   `variant_name` on the wire; subsumption; refinement by adding entries from another module. In two parts (FRAMEWORK.md,
+   Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`): 4a for values, links built with a schema given as itself (`.of`) first;
+   4b subsumption between reference objects.
 5. **`OfNative` removed**: a scalar type is an `OfName`; values held plain unless a loaded dialect declares how they
    are held, encoded and compared, through an interface mbse-schemas defines and knows nothing behind.
 6. **`OfParameter` and `uses`**, with `OfApply` kept.

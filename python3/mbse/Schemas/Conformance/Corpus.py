@@ -155,8 +155,8 @@ def build():
     home = B.Address().street1("10 Downing Street").locality("London").postal_code("SW1A 2AA").country_code("GB").create()
     alice = (B.Contact().given_name("Alice").family_name("Liddell").birth_date("1852-05-04")
              .addresses(lambda x: x.address(home).label("home"))
-             .phones(lambda x: x.phone(lambda p: p.number("+447700900123")).label("mobile"))
-             .phones(lambda x: x.phone(lambda p: p.number("+14155550100")).label("work"))
+             .phones(lambda x: x.phone.of(Phone, lambda p: p.number("+447700900123")).label("mobile"))
+             .phones(lambda x: x.phone.of(Phone, lambda p: p.number("+14155550100")).label("work"))
              .create())
     B.Contact().given_name("Bob").addresses(lambda x: x.address(home).label("home")).create()
 
@@ -183,7 +183,7 @@ def build():
     ada = B.Person().given_name("Ada").birth_date("1815-12-10").create()
     bob = B.Person().given_name("Bob").parents(lambda x: x.parent(ada).kind("biological")).create()
     carol = B.Person().given_name("Carol").children(
-        lambda x: x.child(lambda y: y.given_name("Dan").birth_date("2001-02-03")).kind("adoptive")).create()
+        lambda x: x.child.of(Person, lambda y: y.given_name("Dan").birth_date("2001-02-03")).kind("adoptive")).create()
     B.Person(ada).mentees(lambda x: x.mentee(bob)).update()
     B.Person(carol).mentees(lambda x: x.mentee(carol)).update()
     B.Person(bob).mentees(lambda x: x.mentee(ada)).update()
@@ -192,7 +192,7 @@ def build():
     cs101 = B.Course().code("CS101").create()
     mia = (B.Student().name("Mia")
            .enrollments(lambda x: x.course(cs101).term(fall).credits(4).score(3.75).audit(False))
-           .enrollments(lambda x: x.course(lambda c: c.code("MA201")).term(fall).credits(3).score(-0.0))
+           .enrollments(lambda x: x.course.of(Course, lambda c: c.code("MA201")).term(fall).credits(3).score(-0.0))
            .create())
     B.Student().name("Noah").enrollments(lambda x: x.course(cs101).term(fall).audit(True)).create()
 

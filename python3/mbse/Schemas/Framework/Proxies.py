@@ -79,12 +79,6 @@ class OfStore(Stores.Catalog):
         schema = self.schema(name)
         return lambda instance=None: _ObjectBuilder(self, schema, name, instance)
 
-    def _filled(self, relation: RelationSchema, link: str) -> str:
-        """The name of the one object schema that declares an adjacency to `relation` via `link`."""
-        names = self._filling(relation, link)
-        if len(names) != 1:
-            raise TypeError(f"expected exactly one object schema filling link {link!r}, found {names}")
-        return names[0]
 
 
 def _store_of(value: Any) -> OfStore | None:
@@ -884,20 +878,7 @@ class _EntryBuilder:
             raise AttributeError(name)
         if name in self._relation.links:
             self._check_link(name)
-
-            def link_setter(spec: Any) -> _EntryBuilder:
-                if callable(spec):
-                    if self._store is None:
-                        raise TypeError("an object is created through a link only by a store's builder")
-                    schema_name = self._store._filled(self._relation, name)
-                    builder = _ObjectBuilder(self._store, self._store.schema(schema_name), schema_name)
-                    spec(builder)
-                    self._links[name] = builder
-                else:
-                    self.link(name, lambda k: k.set(spec))
-                return self
-
-            return link_setter
+            return _LinkSetter(self, name)  # type: ignore[return-value]
         if name in self._relation.properties:
             return _setter(self, name, self._relation.properties[name].type)
         raise AttributeError(name)
@@ -926,10 +907,44 @@ class _EntryBuilder:
             if name not in self._links:
                 raise ValueError(f"link {name!r} is not set")
             value = self._links[name]
-            links[name] = value.create() if isinstance(value, _ObjectBuilder) else value
+            links[name] = (value if not isinstance(value, _ObjectBuilder) else value.create() if value._source is None
+                           else value.update())
         relation = self._relation
         undeclared = _checked_undeclared(self._undeclared, lambda n: n in relation.links or n in relation.properties)
         return _Entry(relation, links, self._values, undeclared)
+
+
+class _LinkSetter:
+    """The DSL of one link of an entry builder: `.<link>(obj)` links an existing object, and `.<link>.of(schema, spec)`
+    builds the target with `schema`'s builder, `schema` one of those that may fill the link (that declare an adjacency
+    to its relation via it, `store._filling`), even where there is one, so that a schema another module adds breaks
+    nothing written before it. Where the link already has a target of `schema`, as when an entry is rewritten, `spec`
+    edits that object in place; otherwise it builds a new one. The schema is given as itself, never by its name."""
+
+    def __init__(self, entry: _EntryBuilder, link: str):
+        self._entry, self._link = entry, link
+
+    def __call__(self, target: Any) -> _EntryBuilder:
+        if callable(target):
+            raise TypeError(f"link {self._link!r} takes an object; to build one, .{self._link}.of(schema, spec)")
+        return self._entry.link(self._link, lambda k: k.set(target))
+
+    def of(self, schema: ObjectSchema, spec: Callable[[Any], Any]) -> _EntryBuilder:
+        entry, store = self._entry, self._entry._store
+        if store is None:
+            raise TypeError("an object is created through a link only by a store's builder")
+        names = store._filling(entry._relation, self._link)
+        name = next((n for n in names if store.schema(n) is schema), None)
+        if name is None:
+            relation = "an unnamed relation" if entry._relation.name is None else f"relation {entry._relation.name!r}"
+            raise TypeError(f"{schema.name!r} is not adjacent to link {self._link!r} of {relation}; those are {names}")
+        current = entry._links.get(self._link)
+        start = current if isinstance(current, _ObjectData) and current.schema_name() == name else None
+        builder = current if isinstance(current, _ObjectBuilder) and current._schema_name == name else _ObjectBuilder(
+            store, schema, name, start)
+        spec(builder)
+        entry._links[self._link] = builder
+        return entry
 
 
 class _AdjacencySlot:

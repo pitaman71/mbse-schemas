@@ -141,8 +141,8 @@ const alice = store.Contact()
   .birth_date("1852-05-04")
   .preferred_language("en-GB")
   .addresses((x: any) => x.address(addr1).label("work"))
-  .phones((x: any) => x.phone((y: any) => y.number("+447700900123")).label("mobile"))
-  .emails((x: any) => x.email((y: any) => y.address("alice@example.org")).label("personal"))
+  .phones((x: any) => x.phone.of(PhoneNumber, (y: any) => y.number("+447700900123")).label("mobile"))
+  .emails((x: any) => x.email.of(EmailAddress, (y: any) => y.address("alice@example.org")).label("personal"))
   .create();
 void alice;
 export { IntlAddress, addr1 };

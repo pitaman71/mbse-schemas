@@ -136,8 +136,8 @@ eur = getattr(store, 'iso4217.Currency')().code('EUR').numeric('978').minor_unit
 widget = (
     store.Product()
     .sku('W-1')
-    .prices(lambda x: x.price(lambda m: m.amount(1500).currency(lambda d: d.currency(jpy))).currency('JPY'))
-    .prices(lambda x: x.price(lambda m: m.amount(1299).currency(lambda d: d.currency(eur))).currency('EUR'))
+    .prices(lambda x: x.price.of(Money, lambda m: m.amount(1500).currency(lambda d: d.currency(jpy))).currency('JPY'))
+    .prices(lambda x: x.price.of(Money, lambda m: m.amount(1299).currency(lambda d: d.currency(eur))).currency('EUR'))
     .create()
 )
 by_currency = {e['currency']: e['price'].amount for e in entries(Product, widget, 'prices')}
@@ -157,8 +157,8 @@ assert validate.Reachable(Product, widget) == []
 gadget = (
     store.Product()
     .sku('G-1')
-    .prices(lambda x: x.price(lambda m: m.amount(900)).currency('JPY'))
-    .prices(lambda x: x.price(lambda m: m.amount(950)).currency('JPY'))
+    .prices(lambda x: x.price.of(Money, lambda m: m.amount(900)).currency('JPY'))
+    .prices(lambda x: x.price.of(Money, lambda m: m.amount(950)).currency('JPY'))
     .create()
 )
 assert validate(Product, gadget) == ['unique(price) violated: entries agreeing on [\'currency\', \'product\'] differ on [\'price\']']

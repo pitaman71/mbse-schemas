@@ -177,8 +177,8 @@ alice = (
     .birth_date('1852-05-04')
     .preferred_language('en-GB')
     .addresses(lambda x: x.address(addr1).label('work'))
-    .phones(lambda x: x.phone(lambda y: y.number('+447700900123')).label('mobile'))
-    .emails(lambda x: x.email(lambda y: y.address('alice@example.org')).label('personal') )
+    .phones(lambda x: x.phone.of(PhoneNumber, lambda y: y.number('+447700900123')).label('mobile'))
+    .emails(lambda x: x.email.of(EmailAddress, lambda y: y.address('alice@example.org')).label('personal') )
     .create()
 )
 

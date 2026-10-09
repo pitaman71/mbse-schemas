@@ -84,6 +84,7 @@ new Stores.PCG32(42n).split("key").next_u32();             // a random source, g
 Proxies.store_of(obj);                                     // the store a proxy belongs to
 B.Name().prop(value).adjacencyName((e: any) => e.link(obj).entryProp(v)).create();
 B.Name(obj).prop(v).update();                              // .clone() makes a changed copy instead
+B.Name().adjacencyName((e: any) => e.link.of(Other, (o: any) => o.prop(v)));   // a link builds an object: name its schema
 irq.fanout.map((e: any) => [e.target, e.label]);             // an adjacency: an Iterable of full entries (Proxies.OfEntry.Data),
                                                               // every link the owner's own included; links and properties as attributes
 B.Name().tags((e: any) => e.value("a")).create();          // a list's entries; obj.tags.project("value")

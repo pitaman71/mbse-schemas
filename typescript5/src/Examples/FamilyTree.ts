@@ -66,7 +66,7 @@ assert(same(names(ada, "children", "child"), ["Bob"]) && same(names(bob, "parent
 // Inline creation through a link: 'child' is filled only by Person, so the new object's schema is unambiguous.
 const carol = store.Person()
   .given_name("Carol")
-  .children((x: any) => x.child((y: any) => y.given_name("Dan").birth_date("2001-02-03")).kind("adoptive"))
+  .children((x: any) => x.child.of(Person, (y: any) => y.given_name("Dan").birth_date("2001-02-03")).kind("adoptive"))
   .create();
 const dan = (entries(Person, carol, "children")[0] as Map<string, unknown>).get("child") as Instance;
 assert(dan.given_name === "Dan" && dan.schema_name() === "Person");

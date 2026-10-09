@@ -68,7 +68,7 @@ assert names(ada, 'children', 'child') == ['Bob'] and names(bob, 'parents', 'par
 carol = (
     store.Person()
     .given_name('Carol')
-    .children(lambda x: x.child(lambda y: y.given_name('Dan').birth_date('2001-02-03')).kind('adoptive'))
+    .children(lambda x: x.child.of(Person, lambda y: y.given_name('Dan').birth_date('2001-02-03')).kind('adoptive'))
     .create()
 )
 dan = entries(Person, carol, 'children')[0]['child']

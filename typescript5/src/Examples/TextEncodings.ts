@@ -146,8 +146,8 @@ for (const bad of ["root: s0\nroot: s1\nobjects: {}", // duplicate key
 const lyon = store.Station()
   .wmo_id("07480")
   .name("Lyon-Saint-Exupéry")
-  .readings((x: any) => x.reading((r: any) => r.observed("2026-09-28T06:00:00Z").value(11.5).valid(true)).sensor("temp"))
-  .readings((x: any) => x.reading((r: any) => r.observed("2026-09-28T06:00:00Z").value(71.0).valid(true)).sensor("rh"))
+  .readings((x: any) => x.reading.of(Reading, (r: any) => r.observed("2026-09-28T06:00:00Z").value(11.5).valid(true)).sensor("temp"))
+  .readings((x: any) => x.reading.of(Reading, (r: any) => r.observed("2026-09-28T06:00:00Z").value(71.0).valid(true)).sensor("rh"))
   .create();
 const graph = Plain.ToPlain(store).Reachable(Station, lyon);
 for (const [encoded, decode] of [[JSON.ToJSON(store).Reachable(Station, lyon), from_json.Reachable],

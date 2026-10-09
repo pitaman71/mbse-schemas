@@ -915,10 +915,61 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   - "a reference object schema cannot be a property's type" remains: "the right way to do this is a relation not a
     property", so a property always owns its value, and referring to an object is a relation's;
   - `.ref()` stays ("ref stays"): it marks a schema whose objects stand alone, reached through relations only;
+  - lists, dicts and maps as adjacencies mimic the behavior `OfIndexed` has as built: the index is the key a
+    `unique(S)` clause declares (the properties outside `S`), positional when it is an integer and keyed otherwise,
+    with no marker of its own;
+  - an adjacency's entries are written as an array of entries, each an object of its properties, sorted by their key
+    where a `unique` clause gives one and in insertion order otherwise; no compact forms (`["a", "b"]`, `{"k": v}`);
+  - the adjacency contract is kept ("Iterable over full relation entries"); in codegen, "a relation whose properties
+    boil down to a tuple of integer-like-things should be automatically promoted to an indexable. Similar cases may
+    be inferred if unambiguous for map, dict, etc.";
+    a promoted indexable iterates over entries, "to keep it simple";
+  - "make the adjacency handle it": iterating an adjacency gives its entries, and the adjacency projects them by a link
+    name, giving that link of each entry: `for entry in p1.friends`, `for p1 in p1.friends.friend`. "The projection
+    name *is* the adjacency's link name by design", and "adjacency offers projections for links and values": an
+    adjacency's named members are its relation's links and properties (`contact.tags.value`, a list's values), and
+    nothing else of its own (in Python, dunders only; in TypeScript, symbols); indexing gives the entry (`tags[0]`);
+    entries are added through the owner's builder;
+  - the palette models a standard, ISO/IEC 11404 (General-Purpose Datatypes), rather than inventing one, as the user
+    agreed: 11404 characterizes a datatype by its values and properties (its conceptual notion), apart from its
+    implementation in an environment, which is what dialects of IEEE 754, IEEE 1164 and each language's built-ins
+    model, refining the palette. The user decided further: the palette uses 11404's names, follows the standard where
+    it differs from what was listed (its boolean is a primitive, not an enumerated, so `Bool` as an `OfEnum` is
+    superseded), and models all of 11404's datatypes now, not only the six listed. One intentional dispensation, as the
+    user decided ("keep the atomic as an intentional dispensation"): character string, bit string and octet string,
+    which 11404 defines as sequences, are atomic in the palette, not adjacencies of characters, bits or octets;
+  - the meta-schemas use the palette directly: names are `OfText`, widths and bounds `OfInteger`;
+  - a boolean is a built-in `OfEnum`, `Bool`, of the members `false` and `true`, written in JSON and YAML as their own
+    `true` and `false`, so that the corpora stay byte-identical;
+  - proxies hold each palette datatype's host type, as today: `OfText` as `str` and `string`, `OfInteger` as `int`
+    and `BigInt`, `OfFloat` as `float` and `number`, `OfBinary` as `bytes` and `Uint8Array`, `OfEnum` as its member's
+    name, `Bool` as `bool` and `boolean`, and `OfDecimal` as Python's `decimal.Decimal` and, in TypeScript, which has
+    no decimal, as its text, written as a JSON string so that it stays exact in both;
   - "a value object held by an entry cannot have adjacencies" "should go": an entry is written once, with its owner, so
     a value object it holds is written once too, and an inline type held in an entry may have properties of its own;
   - what a schema holds as lists today (an object schema's properties and adjacencies, a union's branches, a
     relation's links) become adjacencies;
+  - the palette is not defined in mbse-schemas: "I don't actually care if we define these in Schemas at all" (of
+    `OfText`, `OfBinary`, `OfInteger`, `OfFloat`, `OfDecimal`, `OfEnum`). The ISO/IEC 11404 datatypes are defined
+    entirely in mbse-expressions' 11404 dialect, with `OfName`, `Intersects` and `Unions`, together with their
+    operations; mbse-schemas names a datatype by an `OfName` and knows nothing of its values. This supersedes, above:
+    the palette as objects of mbse-schemas, the meta-schemas using it directly, `Bool` built in, proxies holding its
+    host types, and equality by value belonging to it (it belongs to the 11404 dialect);
+  - "commensurate with open-world design, unknown properties and untyped or undertyped values should be representable
+    in memory and roundtrip back to wire format": a value whose type is unrefined, or refined by nothing this program
+    has loaded, is held as its plain wire value and written back as read, and so is a property no schema declares. So
+    the meta-schemas, whose names, widths and flags are JSON's own strings, numbers and booleans, need no dialect, and
+    a dialect that is loaded (the 11404 dialect) supplies how its types' values are held, encoded and compared;
+  - plain values compare by wire value ("Yes by wire value"): `1` and `1.0` differ. Integers are held exactly, as
+    Python's `int` and TypeScript's `BigInt` (whose JSON reader and YAML reader already keep them apart from floats);
+    a non-integer number whose type nothing loaded refines is held as its text ("hold as text"), written back and
+    compared as read, so that `1.10`, `1E2` and digits beyond a binary64 survive the round trip;
+  - how a type's values are held, encoded and compared is declared by the dialect that defines the type (C's for
+    `uint32_t`, though it intersects both integer and bit string), as the user chose: how a value is held is
+    implementation, which 11404 keeps apart from a datatype; a type no loaded dialect declares it for is held plain;
+  - validation reports a value whose type nothing loaded refines, and a preserved undeclared property, as unknown,
+    neither valid nor a problem;
+  - preserving undeclared properties is the default, and closed (refusing them) stays "as an option", set per call;
 
   It supersedes, where they differ: OPEN_WORLD.md's "Intersections are the mechanism of inheritance" and "Each part is
   a member" (inheritance is `Intersects`, by subsumption); the placeholder as an `OfAny` (below, it is an `OfName`); and
@@ -944,7 +995,18 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
     included, and the syntax of operations over those datatypes;
   - expression dialects exist for each programming language's built-ins, and for interoperation types such as
     IEEE 754;
-  - a neutral Basic dialect "seems like it may have been a mistake and should be removed";
+  - a neutral Basic dialect "seems like it may have been a mistake and should be removed". The mistake, as the user
+    then put it: "the attempt to invent a neutral type system was a mistake. we should model standards not invent
+    them". So Basic's value domains go, to the palette and to dialects that model standards (IEEE 754, IEEE 1164, each
+    language's built-ins), and its translators go, to transforms; but its job as the language constraints are written
+    in stays, as the palette's dialect: the expression kinds (literal, operation, variable, let, quantifier), the
+    operations over the palette's datatypes, and three-valued and partial evaluation, which mbse-patterns' predicates
+    and the code generators' transforms extend. That dialect is the ISO/IEC 11404 dialect (above, the refactored vocabulary). Basic's collection
+    operations, inventions now redundant, go, as the user agreed: the quantifier (`all`, `any`, `count`) stays, an
+    expression kind, ranging three-valued over an adjacency or a projection of it; `entries(o, "x")` is the adjacency
+    `o.x`, `item` and `in` its key and a quantifier; and other aggregate operations (`sum`, `min`, `max`, `unique`)
+    come from standards' or languages' dialects (a Python comprehension, SystemVerilog's `xs.sum()`), translated by
+    transforms;
   - translating expressions and statements across language boundaries is part of the same gamified-transforms process
     being prototyped in mbse-codegen-python (mbse-patterns' `Transforms`).
 

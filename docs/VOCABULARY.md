@@ -6,7 +6,7 @@
 # Schema vocabulary
 
 How mbse-schemas' vocabulary is refactored for open-world modeling, as in SysML v2: a type is a name, refined later by
-relations that any module may add to, over a base palette of datatypes on which every concrete one is based. This is a
+relations that any module may add to, with datatypes that model standards (ISO/IEC 11404, IEEE 754) in dialects. This is a
 proposal of the work: what is decided is in the [framework design](FRAMEWORK.md), Resolved, "The schema vocabulary is
 refactored for open-world modeling", which this does not restate. Nothing in it is built, and it changes the module
 format, so every repository that reads schemas adapts.
@@ -17,8 +17,8 @@ format, so every repository that reads schemas adapts.
   ([Open-world modeling](OPEN_WORLD.md)). Today a schema is closed when built: an intersection's parts and a union's
   branches are lists inside it.
 - **Scalars.** Three type systems for scalars were unaware of each other: `OfNative`'s tokens, Basic's value domains,
-  and each language's own types (`ccpp` `int32_t`). With the palette, `uint32_t` and IEEE 754's formats are based on
-  the same few datatypes.
+  and each language's own types (`ccpp` `int32_t`). Modeled on ISO/IEC 11404 in one dialect, `uint32_t` and IEEE
+  754's formats refine the same few datatypes.
 - **Imported types.** MBSE must interoperate with imported datatypes (NumPy, Safetensors, Pandas DataFrames,
   Protobufs; TODO.md), which add names and `Intersects` and `Unions` entries of their own.
 
@@ -31,15 +31,19 @@ format, so every repository that reads schemas adapts.
 | `Unions(ta, variant_name, tb)` | type `ta` may be of type `tb`, as its variant `variant_name`; open, with no way yet to close it | `OfUnion`'s branches |
 | `OfParameter` | a type parameter, a subject of `Intersects` and `Unions` too | parameters held in a list |
 | `uses(type, param)` | a type uses a parameter | |
-| `OfText`, `OfBinary`, `OfInteger`, `OfFloat`, `OfDecimal`, `OfEnum` | the base palette: `OfBinary` has a width and `OfEnum` members; `OfInteger`, `OfFloat` and `OfDecimal` are unbounded, of unlimited precision and signed until derived types constrain them | `OfNative` |
+| (no datatypes) | mbse-schemas names a datatype by an `OfName`; ISO/IEC 11404's datatypes are defined, with their operations, in mbse-expressions' 11404 dialect | `OfNative` |
 | `OfApply` | a parametric schema applied to arguments, as today | |
 | `OfRelation` and `OfAdjacency` | lists, dicts and maps too, their indexes the entries' properties | `OfIndexed` |
 | `OfObject`, `OfProperty`, ... | unchanged | |
 
 `Intersects` and `Unions` are meta-relations of the schema, KerML's Intersecting and Unioning, and like every relation are
 stored as adjacencies, to which a module adds entries later. For example,
-`uint32_t` is an `OfName` with `Intersects(uint32_t, OfInteger)` and `Intersects(uint32_t, OfBinary)` of 32 bits: its
-size restriction is the intersection of the two, and its range a constraint on `uint32_t`.
+`uint32_t` is an `OfName` that intersects the 11404 dialect's integer and its bit string of 32 bits: its size
+restriction is the intersection of the two, and its range a constraint on `uint32_t`.
+
+A value whose type is unrefined, or refined only by a dialect this program has not loaded, is held as its plain wire
+value and written back as read, as is a property no schema declares. The meta-schemas' own names, widths and flags
+are JSON's strings, numbers and booleans, so mbse-schemas needs no dialect to describe itself.
 
 ## Still decided, from before
 
@@ -51,15 +55,11 @@ size restriction is the intersection of the two, and its range a constraint on `
 
 ## Open questions
 
-- **Lists as adjacencies**: an entry's index is a property of the relation, a shape constraint is expressed with
-  parameters of those properties, and a value object no longer holds a list of text (or of anything). Open: order on
-  the wire, and JSON arrays; how codegen renders an adjacency as a `list` or a `dict` (a transform's choice); what
-  becomes of `Proxies.OfIndexed.Map`; and data that holds lists today (mbse-expressions' collections, tensors). The
-  meta-schemas' own lists (`properties`, `branches`, `links`) become adjacencies, as decided.
-- **The meta-schemas' own datatypes**: names are text, widths integers, `ref` a boolean, so mbse-schemas
-  describes itself with the palette.
-- **What replaces Basic** in mbse-expressions (EXPRESSIONS.md, Removing Basic), now that the palette holds its
-  datatypes.
+- **The 11404 dialect**: checked against the standard's text (the list as recalled: primitives boolean, state,
+  enumerated, character, ordinal, date-and-time, integer, rational, scaled, real, complex and void, with their
+  parameters; bit string, character string and octet string among the defined datatypes, atomic by an intentional
+  dispensation); the interface through which a dialect declares how its types' values are held, encoded and compared
+  (decided: the defining dialect declares it), without mbse-schemas knowing them.
 - **Migration**: the module format, the conformance corpora, builders, proxies, validation, equality, the tutorials
   and the skill, in both implementations, and every dependent (mbse-expressions, mbse-patterns, mbse-programs, the
   code generators), together.

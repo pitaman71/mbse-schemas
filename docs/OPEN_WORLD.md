@@ -106,7 +106,11 @@ Today an undeclared property is refused when decoding and reported when validati
    against the declared type; a name that resolves nowhere falls back to policy 3. RDF's properties, protobuf's
    extensions and KerML's type featuring work so.
 
-Proposed: a reading and validation policy with three settings, **closed** (the default), **preserve** (3) and
+Decided since, by the user ([framework design](FRAMEWORK.md), Resolved, the refactored vocabulary): "unknown
+properties and untyped or undertyped values should be representable in memory and roundtrip back to wire format", so
+policy 3, preserved, is the default, reported by validation as unknown; **closed** stays as an option, set per call.
+
+Proposed before: a reading and validation policy with three settings, **closed** (the default), **preserve** (3) and
 **extensible** (5, then 3). Policy 5 also answers SysML v2's metadata: `#Safety` with `asil = D` becomes an extension
 property declared by a profile module, with nothing added to the schema it annotates.
 

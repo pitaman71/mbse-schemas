@@ -47,11 +47,11 @@ __all__ = [
     "OfIntersection",
     "OfParameter",
     "OfApply",
+    "OfModule",
     "Form",
     "Evaluate",
     "structure",
     "equivalent",
-    "Module",
 ]
 
 NATIVE_TYPES: tuple[type[Native], ...] = (int, float, str, bool, bytes)
@@ -182,6 +182,10 @@ class _Reflected:
     def identity(self) -> int:
         return id(self)
 
+    def symbol(self) -> str | None:
+        """A named schema's symbol, in a snapshot, is its name; an unnamed one is given a symbol."""
+        return self.name  # type: ignore[attr-defined]
+
     def schema_name(self) -> str:
         return _KIND_NAMES[type(self)]
 
@@ -271,13 +275,18 @@ class Form:
 
 
 @dataclass
-class _ParameterData:
+class _ParameterData(_Reflected):
     """A parameter of the schema that declares it: a variable, named, of a type (None for any), determined where the
-    schema is referred to (`OfApply`) and referred to within it by name, as a variable is."""
+    schema is referred to (`OfApply`) and referred to within it by name, as a variable is. It is a reference object of
+    `OfParameter.Schema`, as KerML's Feature is, so that its type is a link where it has one."""
 
     name: str = ""
     type: Any = None  # Type
     description: str | None = None
+
+    def symbol(self) -> None:
+        """A parameter's name is not a schema's: a snapshot gives it a symbol."""
+        return None
 
 
 class _ParameterBuilder(_Builder[_ParameterData]):
@@ -1296,6 +1305,98 @@ def _type(value: Any) -> Type:
     raise TypeError(f"not a schema: {value!r}")
 
 
+# --- OfModule: a named set of schemas, and Defines ---
+
+
+@dataclass(eq=False)
+class _DefinitionData:
+    """An entry of the relation `Defines(module, name, schema)`: `module` defines `schema` under `name`, which is the
+    schema's own name."""
+
+    module: Any = None
+    name: str = ""
+    schema: Any = None
+
+
+class _DefinitionBuilder(_Builder[_DefinitionData]):
+    _data = _DefinitionData
+
+    def name(self, name: str) -> _DefinitionBuilder:
+        self._fields["name"] = name
+        return self
+
+    def schema(self, schema: Any) -> _DefinitionBuilder:
+        """The schema defined, given as itself: a type or a relation."""
+        self._fields["schema"] = schema if isinstance(schema, _RelationData) else _type(schema)
+        return self
+
+
+@dataclass(eq=False)
+class _ModuleData(_Reflected):
+    """A named set of schemas: what it defines (`Defines`), each schema under its own name."""
+
+    name: str | None = None
+    description: str | None = None
+    definitions: tuple[_DefinitionData, ...] = ()
+
+    def symbol(self) -> None:
+        """A module's name is not a schema's: a snapshot gives it a symbol."""
+        return None
+
+    def validate(self) -> list[str]:
+        problems = _name_problems(self.name) + _description_problems(self.description)
+        names = [d.name for d in self.definitions]
+        for d in self.definitions:
+            if not isinstance(d.schema, (*_KINDS, _RelationData)):
+                problems.append(f"defines {d.name!r}: not a schema: {d.schema!r}")
+            elif d.schema.name != d.name:
+                problems.append(f"defines {d.name!r} as a schema named {d.schema.name!r}")
+        problems += [f"defines {name!r} twice" for i, name in enumerate(names) if name in names[:i]]
+        return problems
+
+
+class _ModuleBuilder(_Builder[_ModuleData]):
+    _data = _ModuleData
+
+    def name(self, name: str) -> _ModuleBuilder:
+        self._fields["name"] = name
+        return self
+
+    def defines(self, *specs: Any) -> _ModuleBuilder:
+        """Schemas the module defines, each under its name: `.defines(lambda d: d.name('Contact').schema(Contact))`."""
+        self._fields["definitions"] = (*self._fields.get("definitions", ()),
+                                       *(_resolve(spec, _DefinitionData, _DefinitionBuilder) for spec in specs))
+        return self
+
+    def _own(self, module: _ModuleData) -> _ModuleData:
+        module.definitions = tuple(d if d.module is module else _DefinitionData(module, d.name, d.schema)
+                                   for d in module.definitions)
+        return module
+
+    def create(self) -> _ModuleData:
+        return self._own(super().create())
+
+    def clone(self) -> _ModuleData:
+        return self._own(super().clone())
+
+    def update(self) -> _ModuleData:
+        return self._own(super().update())
+
+
+class OfModule:
+    """A named set of schemas, each defined under its own name: `OfModule.Builder().name('crm').defines(lambda d:
+    d.name('crm.Contact').schema(Contact)).create()`. See `Modules`."""
+
+    Data = _ModuleData
+    Builder = _ModuleBuilder
+    Definition = _DefinitionData
+    Spec = _ModuleData | Callable[[_ModuleBuilder], _ModuleBuilder]
+
+    @staticmethod
+    def resolve(spec: OfModule.Spec) -> _ModuleData:
+        return _resolve(spec, _ModuleData, _ModuleBuilder)
+
+
 # --- Meta-schemas: the schemas of schema data, so that schemas are written, read, validated and compared as objects ---
 
 
@@ -1308,24 +1409,61 @@ def _named_text(name: str) -> OfProperty.Spec:
     return lambda p: p.name(name).of(_Text)
 
 
-def _listing(adjacency: str, fields: dict[str, Any], keyed: bool = False) -> Callable[[Any], Any]:
-    """An adjacency listing elements of a schema: a one-link relation of its own (`owner`), each entry holding `fields`.
-    A schema's members are a list, in declaration order, which a schema read back keeps. Keyed, as a module's schemas
-    are, entries are keyed by name (`unique` over all but `name`), so written sorted by it."""
-
-    def relation(rel: Any) -> Any:
-        rel.links("owner").properties(*[lambda p, n=n, t=t: p.name(n).of(t) for n, t in fields.items()])
-        return rel.unique(*[n for n in fields if n != "name"]) if keyed else rel
-
-    return lambda r: r.name(adjacency).me("owner").of(relation)
+def _listing(adjacency: str, fields: dict[str, Any]) -> Callable[[Any], Any]:
+    """An adjacency listing values a schema holds: a one-link relation of its own (`owner`), each entry holding `fields`,
+    a list, in declaration order, which a schema read back keeps."""
+    return lambda r: r.name(adjacency).me("owner").of(
+        lambda rel: rel.links("owner").properties(*[lambda p, n=n, t=t: p.name(n).of(t) for n, t in fields.items()]))
 
 
 
 
-_Named = OfObject.Builder().properties(_named_text("name")).create()
-_AnySchema = OfUnion.Builder().create()  # a type; its branches, which refer back to it, are added below
-_MEMBER = {"name": _Text, "type": _AnySchema, "description": _Text}
-_Parameters = _listing("parameters", _MEMBER)
+def _relation(name: str, links: tuple[str, str], *fields: str) -> _RelationData:
+    """A meta-relation linking two schema objects, its entries holding text `fields`: an open relation, so that from
+    either end its entries are a list, in declaration order."""
+    return OfRelation.Builder().name(name).links(*links).properties(*[_named_text(f) for f in fields]).create()
+
+
+_Properties = _relation("Schemas.Properties", ("owner", "type"), "name", "description")
+_Specializations = _relation("Schemas.Specializes", ("specific", "general"), "description")
+_Adjacencies = _relation("Schemas.Adjacencies", ("owner", "relation"), "name", "me", "description")
+_Applies = _relation("Schemas.Applies", ("application", "of"))
+_Parameters = _relation("Schemas.Parameters", ("owner", "parameter"))
+_Typing = _relation("Schemas.Typing", ("parameter", "type"))
+_Defines = OfRelation.Builder().name("Schemas.Defines").links("module", "schema").properties(_named_text("name")).unique(
+    "schema").create()  # a module's names determine its schemas, so its definitions are keyed and written sorted by name
+META_RELATIONS: tuple[_RelationData, ...] = (_Properties, _Specializations, _Adjacencies, _Applies, _Parameters, _Typing,
+                                             _Defines)
+"""The meta-relations: what links one schema object to another."""
+
+_IMPLIED: dict[str, tuple[str, ...]] = {}
+"""Per meta-schema, the adjacencies at a type's own end of what refers to it, which nothing writes: KerML keeps no
+inverse of a typing, an application or a specialization, and a reference is held by the schema that makes it."""
+
+
+def _adjacency(name: str, relation: _RelationData, me: str) -> OfAdjacency.Spec:
+    return lambda a: a.name(name).of(relation).me(me)
+
+
+def _referred(*ends: Any) -> list[OfAdjacency.Spec]:
+    """Adjacencies to meta-relations, each `(name, relation, me)`, and listings, each an adjacency's Spec."""
+    return [end if callable(end) else _adjacency(*end) for end in ends]
+
+
+_TYPE_ENDS = (("typed", _Properties, "type"), ("applied", _Applies, "of"), ("typed_parameters", _Typing, "type"),
+              ("modules", _Defines, "schema"), ("specialized_by", _Specializations, "general"))
+"""The ends at which a type is referred to."""
+_OWN_LISTS = (("parameters", _Parameters, "owner"), ("specializes", _Specializations, "specific"))
+
+
+def _kind(name: str, properties: list[Any], *lists: Any,
+          ends: tuple[tuple[str, _RelationData, str], ...] = _TYPE_ENDS) -> _ObjectData:
+    """The meta-schema of a kind of schema: a reference object schema, its own properties, then its lists, then the ends
+    at which it is referred to, which are implied."""
+    _IMPLIED[name] = tuple(end[0] for end in ends)
+    return OfObject.Builder().name(name).ref().properties(*properties).relations(*_referred(*lists, *ends)).create()
+
+
 _NativeValue = OfUnion.Builder().branches(
     *[lambda b, n=n, t=t: b.name(n).of(_NativeData(t)) for t, n in _BASIC_NAMES.items()]).create()
 _FormSchema = OfObject.Builder().properties(_named_text("dialect"), _named_text("kind")).relations(
@@ -1333,45 +1471,36 @@ _FormSchema = OfObject.Builder().properties(_named_text("dialect"), _named_text(
 OfObject.Builder(_FormSchema).relations(_listing("arguments", {"term": _FormSchema})).update()
 _WidthTerms = OfObject.Builder().properties(lambda p: p.name("bits").of(_FormSchema),
                                             lambda p: p.name("bytes").of(_FormSchema)).create()
-_Specializes = _listing("specializes", {"general": _AnySchema, "description": _Text})
-_NativeSchema = OfObject.Builder().name("Schemas.Native").properties(
+_ParameterSchema = _kind("Schemas.OfParameter", [_named_text("name"), _named_text("description")],
+                         ("typing", _Typing, "parameter"), ends=(("owners", _Parameters, "parameter"),))
+_NativeSchema = _kind("Schemas.OfNative", [
     _named_text("name"), _named_text("format"), _named_text("token"), lambda p: p.name("bits").of(_int),
-    lambda p: p.name("bytes").of(_int), lambda p: p.name("terms").of(_WidthTerms), _named_text("description")).relations(
-    _Parameters, _Specializes).create()
-_NameSchema = OfObject.Builder().name("Schemas.Name").properties(_named_text("name"), _named_text("description")).relations(
-    _Parameters, _Specializes).create()
+    lambda p: p.name("bytes").of(_int), lambda p: p.name("terms").of(_WidthTerms), _named_text("description")], *_OWN_LISTS)
+_NameSchema = _kind("Schemas.OfName", [_named_text("name"), _named_text("description")], *_OWN_LISTS)
 _Clause = OfObject.Builder().relations(_listing("names", {"name": _Text})).create()
-_RelationSchema = OfObject.Builder().name("Schemas.Relation").properties(
-    _named_text("name"), _named_text("description")).relations(
-    _Parameters, _listing("links", {"name": _Text}), _listing("properties", _MEMBER),
-    _listing("uniques", {"clause": _Clause})).create()
-_RelationRef = OfUnion.Builder().branches(lambda b: b.name("relation").of(_RelationSchema),
-                                          lambda b: b.name("named").of(_Named)).create()
-_ObjectSchema = OfObject.Builder().name("Schemas.Object").properties(
-    _named_text("name"), _named_text("singleton"), lambda p: p.name("ref").of(_bool),
-    _named_text("description")).relations(
-    _Parameters, _Specializes, _listing("properties", _MEMBER),
-    _listing("adjacencies", {"name": _Text, "relation": _RelationRef, "me": _Text, "description": _Text})).create()
+_RelationSchema = _kind("Schemas.OfRelation", [_named_text("name"), _named_text("description")],
+                        ("parameters", _Parameters, "owner"), _listing("links", {"name": _Text}),
+                        ("properties", _Properties, "owner"), _listing("uniques", {"clause": _Clause}),
+                        ends=(("adjacent", _Adjacencies, "relation"), ("modules", _Defines, "schema")))
+_ObjectSchema = _kind("Schemas.OfObject", [
+    _named_text("name"), _named_text("singleton"), lambda p: p.name("ref").of(_bool), _named_text("description")],
+    *_OWN_LISTS, ("properties", _Properties, "owner"), ("adjacencies", _Adjacencies, "owner"))
 _Flat: OfProperty.Spec = lambda p: p.name("flat").of(_bool)  # noqa: E731
-_UnionSchema = OfObject.Builder().name("Schemas.Union").properties(
-    _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _Specializes,
-                                                                      _listing("branches", _MEMBER)).create()
-_IntersectionSchema = OfObject.Builder().name("Schemas.Intersection").properties(
-    _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _Specializes,
-                                                                      _listing("parts", _MEMBER)).create()
-_ApplySchema = OfObject.Builder().name("Schemas.Apply").properties(
-    _named_text("name"), lambda p: p.name("of").of(_AnySchema), _named_text("description")).relations(
-    _Parameters, _Specializes, _listing("arguments", {"name": _Text, "value": _NativeValue, "term": _FormSchema})).create()
-_KIND_SCHEMAS = (("native", _NativeSchema), ("object", _ObjectSchema), ("name", _NameSchema), ("union", _UnionSchema),
-                 ("intersection", _IntersectionSchema), ("apply", _ApplySchema))
-OfUnion.Builder(_AnySchema).branches(*[lambda b, n=n, s=s: b.name(n).of(s) for n, s in _KIND_SCHEMAS],
-                                     lambda b: b.name("named").of(_Named)).update()
-_Definition = OfUnion.Builder().branches(*[lambda b, n=n, s=s: b.name(n).of(s) for n, s in _KIND_SCHEMAS],
-                                         lambda b: b.name("relation").of(_RelationSchema)).create()
+_UnionSchema = _kind("Schemas.OfUnion", [_named_text("name"), _Flat, _named_text("description")], *_OWN_LISTS,
+                     ("branches", _Properties, "owner"))
+_IntersectionSchema = _kind("Schemas.OfIntersection", [_named_text("name"), _Flat, _named_text("description")],
+                            *_OWN_LISTS, ("parts", _Properties, "owner"))
+_ApplySchema = _kind("Schemas.OfApply", [_named_text("name"), _named_text("description")], *_OWN_LISTS,
+                     ("of", _Applies, "application"),
+                     _listing("arguments", {"name": _Text, "value": _NativeValue, "term": _FormSchema}))
 
+_ModuleSchema = _kind("Schemas.OfModule", [_named_text("name"), _named_text("description")], ("defines", _Defines, "module"),
+                      ends=())
+
+OfParameter.Schema = _ParameterSchema  # type: ignore[attr-defined]
+OfModule.Schema = _ModuleSchema  # type: ignore[attr-defined]
 OfNative.Schema = _NativeSchema  # type: ignore[attr-defined]
 OfRelation.Schema = _RelationSchema  # type: ignore[attr-defined]
-OfRelation.Ref = _RelationRef  # type: ignore[attr-defined]
 OfObject.Schema = _ObjectSchema  # type: ignore[attr-defined]
 OfName.Schema = _NameSchema  # type: ignore[attr-defined]
 OfUnion.Schema = _UnionSchema  # type: ignore[attr-defined]
@@ -1382,18 +1511,4 @@ Form.Value = _NativeValue  # type: ignore[attr-defined]
 _KIND_NAMES: dict[type, str] = {
     _NativeData: _NativeSchema.name, _ObjectData: _ObjectSchema.name, _NameData: _NameSchema.name, _UnionData: _UnionSchema.name,
     _IntersectionData: _IntersectionSchema.name, _ApplyData: _ApplySchema.name,
-    _RelationData: _RelationSchema.name}
-
-
-class Module:
-    """A named set of schemas, as data. `Module.Schema` is the reference object schema of a module: its `schemas` are an
-    adjacency, each entry a `name` and a `schema`, a `Module.Definition` (a schema of any kind, relations included),
-    keyed by name. See `Modules` for the translation between schemas and modules."""
-
-    Schema = OfObject.Builder().name("Schemas.Module").ref().relations(
-        _listing("schemas", {"name": _Text, "schema": _Definition}, keyed=True)).create()
-    Definition = _Definition
-    Type = _AnySchema
-    """A type as a module holds it: a schema of any kind, inline, or a name."""
-    Named = _Named
-    """A name, as a type refers to a schema by it."""
+    _RelationData: _RelationSchema.name, _ParameterData: _ParameterSchema.name, _ModuleData: _ModuleSchema.name}

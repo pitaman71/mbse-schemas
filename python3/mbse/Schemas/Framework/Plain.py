@@ -7,11 +7,14 @@ written, and builds the objects read. JSON and YAML are thin text encodings of p
 An object snapshot has the shape `{"root": symbol, "objects": {symbol: object}}`. Each object maps property names to
 plain values and adjacency names to lists of entries. An entry maps the other links to references and the entry
 properties to plain values; the object's own link is implied. A reference is `{"$ref": symbol, "$schema": name}`:
-object content carries no schema, so references carry the schema name, and the root schema is passed in.
+object content carries no schema, so references carry the schema name, and the root schema is passed in. A symbol is
+`s` and a number, or the one an object names itself (`symbol()`, as a named schema does).
 
 `ToPlain(store).OfObject` includes only the root object, so its references are unresolved and `FromPlain` rejects them.
-`ToPlain(store).Reachable` also includes every object reachable through adjacencies (see `Reachable`). Decoding builds
-new objects in the store, except an object of a singleton schema, which updates the store's instance.
+`ToPlain(store).Reachable` also includes every object reachable through adjacencies (see `Reachable`), or, where the
+store says which a snapshot holds (`within(root, value)`, as a store of schemas does), those. Decoding builds new
+objects in the store, except an object of a singleton schema, which updates the store's instance; a reference the
+snapshot does not hold is resolved by the store (`outside(symbol)`), where it can be.
 
 The serializers are visitors: a value writes itself into them through `Visitable.accept`.
 
@@ -321,7 +324,18 @@ class _Snapshot:
         self._typed: set[str] = set()  # the reference objects some reference names the schema of
 
     def _symbol(self, value: Visitors.Visitable) -> str:
-        return self._symbols.setdefault(value.identity(), f"s{len(self._symbols)}")
+        """An object's symbol: the one it names itself (`symbol()`, as a named schema does), else `s` and a number."""
+        key = value.identity()
+        if key not in self._symbols:
+            taken = set(self._symbols.values())
+            claimed = getattr(value, "symbol", lambda: None)()
+            if claimed in taken:
+                raise ValueError(f"two objects in the snapshot have the symbol {claimed!r}")
+            number = len(self._symbols)
+            while f"s{number}" in taken:
+                number += 1
+            self._symbols[key] = f"s{number}" if claimed is None else claimed
+        return self._symbols[key]
 
     def _ref(self, target: Visitors.Visitable) -> dict[str, PlainData]:
         """A reference to a linked object; one to a value object has no schema, which its owner's gives."""
@@ -610,6 +624,7 @@ def _check(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData,
 
     # Pass 1: infer each reference object's schema from the references to it.
     names: dict[str, str] = {root: store.name_of(schema)}
+    outside: dict[str, Any] = {}
     values: list[tuple[str, tuple]] = []  # references to value objects, checked once their symbols are known
 
     def found(ref: dict[str, Any], where: tuple) -> None:
@@ -618,7 +633,8 @@ def _check(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData,
             values.append((target, where))
             return
         if target not in objects:
-            raise DecodeError(f"unresolved reference {target!r}: the snapshot does not contain it", path=path(*where))
+            outside[target] = _outside(store, target, ref[SCHEMA], where)
+            return
         if names.setdefault(target, ref[SCHEMA]) != ref[SCHEMA]:
             raise DecodeError(f"{target!r} is referenced as both {names[target]!r} and {ref[SCHEMA]!r}",
                               path=path(*where))
@@ -670,13 +686,24 @@ def _check(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData,
         if target not in ids or not ids[target].steps:
             raise DecodeError(f"unresolved reference {target!r}: no value object in the snapshot has this symbol",
                               path=path(*where))
-    return root, names, decoded, {s: f for s, f in ids.items() if f.steps}, entries
+    return root, names, decoded, {s: f for s, f in ids.items() if f.steps}, entries, outside
+
+
+def _outside(store: Stores.Store, symbol: str, schema_name: str, where: tuple) -> Any:
+    """An object a snapshot refers to without holding it, which `store` resolves by its symbol (`outside`), as a store of
+    schemas does by name; else the reference is unresolved."""
+    found = store.outside(symbol) if hasattr(store, "outside") else None
+    if found is None:
+        raise DecodeError(f"unresolved reference {symbol!r}: the snapshot does not contain it", path=path(*where))
+    if found.schema_name() != schema_name:
+        raise DecodeError(f"{symbol!r} is a {found.schema_name()!r}, referenced as {schema_name!r}", path=path(*where))
+    return found
 
 
 def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData, closed: bool) -> Any:
     """Rebuilds objects from an object snapshot in `store`. Every reference must resolve within the snapshot:
     reference objects are built first, with the value objects they hold, then the entries are added."""
-    root, names, decoded, ids, entries = _check(store, schema, plain, closed)
+    root, names, decoded, ids, entries, outside = _check(store, schema, plain, closed)
 
     seen: dict[Hashable, int] = {}
 
@@ -711,9 +738,12 @@ def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainDat
         created[symbol] = builder.create() if global_name is None else builder.update()
 
     def resolve(symbol: str) -> Any:
-        """The object a symbol names: a reference object, or the value object found at its steps."""
+        """The object a symbol names: a reference object, one outside the snapshot, or the value object found at its
+        steps."""
         if symbol in created:
             return created[symbol]
+        if symbol in outside:
+            return outside[symbol]
         found = ids[symbol]
         target = created[found.owner]
         for key, _ in found.steps:
@@ -851,7 +881,9 @@ class ToPlain:
 
     def Reachable(self, schema: Schemas.OfObject.Data, value: Visitors.Visitable) -> PlainData:
         """Snapshot of `value` and every object reachable from it through adjacencies (see `Reachable`)."""
-        return _Snapshot(self._store).run(schema, value, Reachable.of(value))
+        within = getattr(self._store, "within", None)
+        return _Snapshot(self._store).run(schema, value, Reachable.of(value, None if within is None else
+                                                                      lambda target: within(value, target)))
 
 
 class FromPlain:

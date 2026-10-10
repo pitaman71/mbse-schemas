@@ -241,9 +241,9 @@ Implementation is strictly typed in all languages - parameters, returns, etc.
   into it, and compares it with another recording: `a.compare(b)` returns -1, 0, 1, or `None` when incomparable. See
   `EQUALITY.md`.
 
-- `Modules` : schemas as data. `Modules.module(store, schemas)` returns an object of the meta-schema
-  `Schemas.Module.Schema`, built in `store`, holding named schemas, and `Modules.schemas(store, module)` the schemas it
-  holds, by name. See Meta-schemas.
+- `Modules` : named sets of schemas, written and read as snapshots. `Modules.module(schemas)` returns a module, an
+  `OfModule` defining named schemas, `Modules.write(store, schemas)` its snapshot and
+  `Modules.read(store, plain)` the schemas a snapshot holds, by name. See Meta-schemas.
 
 - `Adapters` : translate between a language's own type declarations and schemas, so they are specific to each
   language. Python has `Adapters.Dataclasses`: `FromDataclass(cls)` returns the `OfObject` a dataclass describes and
@@ -303,13 +303,14 @@ in-memory cache slices.
   and an object of one store cannot be linked to, or used as the source of a builder in, another ("the object belongs
   to another store"). Tests and programs make the stores they need. Objects move between stores, or implementations,
   as snapshots.
-- **Every store of proxies starts with the meta-schemas registered** (`Stores.META`: `Schemas.Module`, whose schemas
-  are value object schemas and need no names), so it can hold modules of schemas (see Meta-schemas). A store of bound
-  classes holds only the classes bound to it.
+- **A store holds what it registers.** A store of proxies or of bound classes starts empty; modules of schemas are held
+  by a store of schemas, `Reflection.of(store)` (see Meta-schemas). This supersedes every store of proxies starting
+  with a module's meta-schema registered (`Stores.META`).
 - **A proxy knows its store.** `Proxies.store_of(value)` gives the store a proxy belongs to, and a placed value
   object's is its owner's.
 - **Everything that looks schemas up takes a store**: `Plain.ToPlain(store)` and `Plain.FromPlain(store)`, the JSON and
-  YAML forms, `Validators.Validate(store)`, `Modules.module(store, ...)` and `Modules.schemas(store, ...)`, and a
+  YAML forms, `Validators.Validate(store)`, `Reflection.of(store)` and `Modules.write(store, ...)` and
+  `Modules.read(store, ...)`, and a
   builder offering the schemas that may fill a link it builds an object through (from the store's schemas).
 - **Queries are an extension.** The protocol locates schemas, builders, singletons and extents; selecting objects by a
   condition belongs to [mbse-patterns](https://github.com/pitaman71/mbse-patterns), whose queryable store protocol adds
@@ -588,46 +589,45 @@ Native types and their widths are implemented, and written over the wire by thei
 
 ## Meta-schemas
 
-Schemas are data: each schema kind's data has a meta-schema, `Schemas.OfX.Schema`, a value object schema, so schemas
-are written, read, validated and compared like any other objects.
+Schemas are data: every schema is a reference object of its kind's meta-schema, `Schemas.OfX.Schema` (named
+`Schemas.OfObject` and the like, parameters' `Schemas.OfParameter` included), and every reference to a schema is a
+link, so schemas are written, read, validated and compared like any other objects (Resolved, `Intersects` and `Unions`
+replace `OfIntersection` and `OfUnion`: a property's type is a link, every reference to a schema a link, and the
+schemas themselves the reference objects).
 
-- **A module holds named schemas.** `Schemas.Module.Schema` is a reference object schema, registered in every store of
-  proxies as `Schemas.Module`, whose `schemas` are an adjacency to a one-link relation, each entry a `name` and a
-  `schema`, a `Schemas.Module.Definition`: a union of the schema kinds, `native`, `object`, `union`, `intersection`,
-  `apply` and `relation`. The entries are keyed by name, so written sorted by it, and an entry written twice
-  is read once. A snapshot of schemas is a snapshot of a module. A module is a reference object, whose own adjacencies
-  do not compare ([Equality](EQUALITY.md)), so two modules are equal when their wire forms are.
-- **`Modules` translates.** `Modules.module(store, schemas)` returns a module holding named schemas, each under its
-  name, built in the store, and `Modules.schemas(store, module)` the schemas a module holds, by name, each read back
-  with its name. Both go through the module's plain form.
-- **Within a module, schemas are value objects, nested inline**, and their members are adjacencies to one-link
-  relations of their own (each linking only its `owner`), lists in declared order: an object schema's `properties`
-  (`name`, `type`, `description`) and `adjacencies` (`name`, `relation`, `me`, `description`), with its `singleton`
-  and `ref`; a union's `branches` and an intersection's `parts` (`name`, `type`, `description`); a relation's `links`
-  (`name`), `properties` and `uniques` (a `clause`, whose `names` list the names it holds, sorted); and an application's `of` and
-  `arguments` (`name`, and a native `value` or a `term`). A native is its token's `format` and `name`, its `bits` or
-  `bytes`, and `terms` for a width that is a term. A form's `attributes` (`name`, `value`) and `arguments` (`term`) are
-  lists the same way. Each kind's own properties come first, ending with its `description`, then its lists, starting
-  with its `parameters`. What is absent, false or empty is left out. Reading refuses a list that names a member twice
-  (`property 'p' is listed twice`), since the list itself no longer keeps names distinct.
-- **A type is a schema of any kind, inline, or a name**: `Schemas.Module.Type`, a union of the kinds and `named`, a
-  value object `{"name": ...}` (union branches are of one kind, so a name is a value object too). A property's type is
-  `{"native": {"format": "basic", "token": "str"}}` or `{"named": {"name": "Phone"}}`, and an adjacency's relation is
-  `Schemas.OfRelation.Ref`, a relation inline or named the same way.
-- **Names make schemas shared.** A schema refers by name to a schema in the module, or a registered one, and writes any
-  other inline. Reading creates every named schema first, so names resolve to the same schema, recursive references
-  included: a name resolves within the module, then in the store. A schema that refers to itself without a name is
-  refused, and so are a name that resolves nowhere, a relation named as a type or something else named as a
-  relation, and a name a module defines twice.
-- **A named schema is written by its name, everywhere.** A schema refers to a named schema by name and writes an
-  unnamed one inline, so writing schemas needs no store; reading resolves names, within a module and then in the store.
-  A module entry is the one place a named schema is defined: its name, beside its definition, so the kinds'
-  meta-schemas hold no name.
-- **One type translates alone too.** `Modules.reference(schema)` gives a type's plain form, by name when it has one and
-  inline otherwise, and `Modules.resolve(store, definition)` the type it describes, so that other data can refer to
-  schemas as a module's members do (mbse-patterns' predicates name their symbols' schemas this way).
-- **Meta-schemas are defined in code**, never read from data. Modules are built by the builders of any implementation,
-  through `Plain.FromPlain`, and read through the protocols, so the DSL builders, whose methods (`properties(*specs)`)
+- **Meta-relations link schemas**: `Schemas.Properties` (`owner`, `type`; `name`, `description`) for an object's or a
+  relation's properties, a union's branches and an intersection's parts; `Schemas.Specializes` (`specific`, `general`;
+  `description`); `Schemas.Adjacencies` (`owner`, `relation`; `name`, `me`, `description`); `Schemas.Applies`
+  (`application`, `of`); `Schemas.Parameters` (`owner`, `parameter`), a parameter being a reference object of its own,
+  whose `Schemas.Typing` (`parameter`, `type`) entry exists only where it has a type; and `Schemas.Defines` (`module`,
+  `schema`; `name`). Each but `Defines` is open, so from either end its entries are a list, in declaration order; a
+  module's definitions are keyed by name (`unique("schema")`), so written sorted by it.
+- **What refers to a schema is held by the schema that refers to it.** A kind's meta-schema lists its own properties,
+  ending with its `description`, then its lists, starting with its `parameters`, then the ends at which it is referred
+  to (`typed`, `applied`, `typed_parameters`, `modules`, `specialized_by`), which are implied: nothing writes them, as
+  KerML keeps no inverse of a typing, an application or a specialization, and a builder ignores entries added to them.
+  Values a schema holds alone are one-link listings: a relation's `links` and `uniques`, an application's `arguments`
+  (`name`, and a native `value` or a `term`), a form's `attributes` and `arguments`. What is absent, false or empty is
+  left out. Reading refuses a list that names a member twice (`property 'p' is listed twice`).
+- **A module defines named schemas.** `Schemas.OfModule` is a kind of its own, with its data, builder and Spec
+  (`OfModule.Builder().name("crm").defines(lambda d: d.name("crm.Contact").schema(Contact))`), a reference object of
+  `Schemas.OfModule.Schema` whose `defines` are entries of `Schemas.Defines(module, name, schema)`. A schema keeps its
+  own name, and a module defines it under that name: `validate()` reports a schema defined under another name, and a
+  name defined twice. `Modules.module(schemas)` builds one, refusing an unnamed schema, and `Modules.schemas(module)`
+  gives its schemas by name. A module is written in a store of schemas, `Reflection.of(store)`:
+  `Plain.ToPlain(Reflection.of(store)).Reachable(Schemas.OfModule.Schema, module)`, or `Modules.write(store, schemas)`,
+  and read with `Plain.FromPlain(...)` or `Modules.read(store, plain)`, which refuses what `validate()` reports.
+- **A snapshot holds the module's schemas, each under its name.** A named schema's symbol is its name (`symbol()`), an
+  unnamed one's is generated (`s` and a number, skipping a name taken), and two objects that claim one symbol are
+  refused. The snapshot holds the module's schemas and the unnamed schemas and parameters they reach; a named schema
+  the module does not hold is referred to by name alone (`{"$ref": "Phone", "$schema": "Schemas.OfObject"}`), and
+  reading resolves it among the schemas the store registers (`outside`), refusing a name the store does not register
+  (`unresolved reference`) or of another kind. Recursive schemas, named or not, are links like any other.
+- **One schema is a snapshot of its own too**, rooted at it: `Plain.ToPlain(Reflection.of(store)).Reachable(
+  Schemas.OfObject.Schema, schema)`, and read back the same way, so other data can refer to schemas by link
+  (mbse-patterns' predicates name their symbols' schemas so).
+- **Meta-schemas are defined in code**, never read from data, and bound to the schema data classes (`Bindings`), so
+  that a store of schemas builds schema data when it reads; the DSL builders, whose methods (`properties(*specs)`)
   would clash with the visitor protocols (`properties(callback)`), are not involved.
 - **A schema may hold itself**, as a node holds a list of nodes. Validating it reports each problem once.
 
@@ -635,22 +635,19 @@ are written, read, validated and compared like any other objects.
 
 Codegen and other transforms (mbse-patterns) match schemas, not data: a predicate's symbol is declared with the schema
 of what it binds, and the predicate itself says which objects match. To bind a schema, a symbol is declared with its
-kind's meta-schema, the schema of the module form (`Schemas.OfObject.Schema`, named `Schemas.Object`, and the like for
-`Schemas.Native`, `Schemas.Union`, `Schemas.Intersection`, `Schemas.Apply` and `Schemas.Relation`).
+kind's meta-schema (`Schemas.OfObject.Schema`, named `Schemas.OfObject`, and the like for `Schemas.OfNative`,
+`Schemas.OfName`, `Schemas.OfUnion`, `Schemas.OfIntersection`, `Schemas.OfApply` and `Schemas.OfRelation`).
 
 - **A schema is a reference object of its kind's meta-schema**: `identity()` (Python's `id`, TypeScript's
-  `"schema N"`), `schema_name()` (the meta-schema's name), `owner()` (none) and `accept(visitor)`, which writes its
-  module form with its name (a module gives its entry the name): its own properties, then its properties, branches,
-  parts and parameters as the entries of its adjacencies (read with `entries_of`), a named schema it refers to by
-  name. `Reflection` supplies `accept`, since this module cannot import `Modules`.
-  Everything within a schema is a value, read with `get`, quantified over and compared deeply (mbse-expressions' Basic).
-- **`Reflection.of(store)`** is a store whose objects are the schemas `store` registers and the named schemas they refer
-  to, found by following the types and relations each refers to: it registers the meta-schemas, and each one's extent
-  is the schemas of its kind, in name order (names that tie in the order reached), as the store registers them when
-  the extent is asked for, so a schema registered later is among them. It reads no data, and leaves out the
-  store's own meta-schemas (`Stores.META`). It builds nothing; schemas are built by their builders.
-- **A native's token** is written `format` and `token` in a module (`{"native": {"format": "basic", "token": "str"}}`),
-  so that `name` is a schema's name in every kind (0.8).
+  `"schema N"`), `schema_name()` (the meta-schema's name), `symbol()` (its name, or none), `owner()` (none) and
+  `accept(visitor)`, which writes its properties and, as the entries of its adjacencies (read with `entries_of`), links
+  to the schemas it refers to. `Reflection` supplies `accept`, since this module cannot import it.
+- **`Reflection.of(store)`** is a store whose objects are schemas: it registers the meta-schemas and meta-relations,
+  builds schema data by their bindings, and resolves a reference a snapshot does not hold by name in `store`. Each
+  meta-schema's extent is the schemas of its kind that `store` registers, and the named schemas they refer to (found by
+  following the types and relations each refers to), in name order (names that tie in the order reached), as the store
+  registers them when the extent is asked for, so a schema registered later is among them. It reads no data.
+- **A native's token** is written `format` and `token`, so that `name` is a schema's name in every kind (0.8).
 
 ## Paths
 
@@ -737,12 +734,12 @@ resolving constraints.
 - **Data of an application is data of its applied schema.** `Schemas.structure(type)` follows applications to the
   schema that gives a type its structure; proxies, snapshots, validation, comparison and bound classes all read and
   write through it, wherever a type stands: a property, a branch, a part, an entry property.
-- **Modules write all of it** (see Meta-schemas): a kind's `parameters`, a width's term in the native's `terms`
-  (`{"terms": {"bits": {...}}}`), and an application as `{"apply": {"of": ...,
-  "arguments": [{"name": "rows", "value": {"int": 3}}, {"name": "cols", "term": {...}}]}}`. A form is
+- **Modules write all of it** (see Meta-schemas): a kind's `parameters`, each a parameter object, a width's term in
+  the native's `terms` (`{"terms": {"bits": {...}}}`), and an application's `of`, a link, and `arguments`,
+  `[{"name": "rows", "value": {"int": 3}}, {"name": "cols", "term": {...}}]`. A form is
   `{"dialect", "kind", "attributes": [{"name", "value"}], "arguments": [{"term"}]}`, each attribute's and argument's native value
   by its basic type (`{"float": "NaN"}`, `{"bytes": "AA=="}`). Reading gives forms back, or what the caller's `make`
-  makes of each (`Modules.schemas(store, module, make)`), e.g. a dialect's terms.
+  makes of each (`Modules.read(store, plain, make)`), e.g. a dialect's terms.
 
 - **A term's value comes from an evaluator the caller gives** (`Schemas.Evaluate`, see Expressions):
   `evaluate(term, scope)`, the scope the values of the parameters in scope by name, gives the term's value, or none
@@ -1192,10 +1189,26 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
     "A" over a value of a named type standing for any schema (which would be `OfAny` again by another name). So:
     - the caller gives a property's type as itself, `p.name("phone").of(Phone)`, an inline one built by its kind's
       builder, with no `OfAny` selector;
-    - in the meta-schemas, an object schema's or a relation's `properties` relation links `owner` and `type`, and
-      every reference to a schema (an adjacency's relation, an application's `of`, a parameter's type, a module's
-      schemas, `Specializes`) is a link too, so every schema is a reference object in the meta-store, an inline one
-      included, and "referred to by its name wherever it is written" gives way to links;
+    - in the user's words, "the type of a property is a link to the schema of that property, which is an object and
+      may be a Name": an object schema's or a relation's `properties` relation links `owner` and `type`, so every
+      schema is a reference object in the meta-store, an inline one included. Whether every other reference to a
+      schema (an adjacency's relation, an application's `of`, a parameter's type, a module's schemas, `Specializes`)
+      is a link too was extended from "A", and then decided by the user: "Yes, every reference to a schema be a link";
+    - in memory a reference is a link; on the wire, as the user chose ("2"), it is written either as a link to an
+      object the snapshot holds or by name alone, which the store resolves (the reference across modules, below);
+    - a module is a kind of its own, as the user specified: "Schemas.OfModule - builder/spec/visitor compliant storage
+      for definitions", "Schemas.Defines(module, name, schema)", and "Schemas.OfModule.Schema - meta-schama, as per
+      usual". Asked whether a schema keeps its own name once `Defines` names it, the user chose yes, and that a
+      schema's symbol in a snapshot is the name it is defined under: the two names agree, which a module refuses
+      otherwise;
+    - a parameter's type is a link only where it has one (the user: "keep a parameter's type as a link only when it
+      has one"); since an entry sets every link of its relation, a parameter is a reference object, as KerML's
+      Feature is, whose type is an entry of its own relation, absent where it has none. Slice 6 makes `OfParameter` a
+      type that `Specializes` may link, which this anticipates;
+    - the schemas themselves are those reference objects, as the user chose ("yes to 1"), not proxies that mirror
+      them: a module is a `Schemas.Module` object whose entries link the schema data, and its snapshot writes every
+      schema reachable from it; how natives are written is left open, since they go away ("do what you will for
+      now");
     - a module is written as a snapshot, each schema an object with a symbol, a type a reference
       (`{"$ref": "p", "$schema": "Schemas.OfObject"}`); `Modules`, the corpora and every dependent that reads modules
       follow;
@@ -1305,8 +1318,8 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   and `assign`, and the framework gives the rest (`accept`, builders, a store), so classes and proxies are
   interchangeable wherever a `Visitable` and its builders are expected (see Typed bindings).
 - Validation, including well-formedness, runs only when the caller invokes it.
-- `Schemas.OfX.Schema` is the meta-schema for `Schemas.OfX.Data`; a module of schemas is an object of
-  `Schemas.Module.Schema`, translated by `Modules` (see Meta-schemas).
+- `Schemas.OfX.Schema` is the meta-schema for `Schemas.OfX.Data`; a module of schemas is a `Schemas.OfModule`
+  (see Meta-schemas).
 - Mutations apply to anything with a schema; one vocabulary per schema kind.
 - A map `a -> [key] -> b` is a relation with links `a`, `b` and property `key`; named references work the same way.
 - A relation may have one link, its entries holding values for their one owner (relaxed from "a one-link relation

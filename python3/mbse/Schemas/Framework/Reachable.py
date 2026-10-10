@@ -177,14 +177,15 @@ def _referent(target: Visitors.Visitable) -> Visitors.Visitable:
     return target
 
 
-def of(root: Visitors.Visitable) -> list[Visitors.Visitable]:
-    """The root and every reference object reachable from it through adjacencies, in first-reference order."""
+def of(root: Visitors.Visitable, within: Callable[[Visitors.Visitable], bool] | None = None) -> list[Visitors.Visitable]:
+    """The root and every reference object reachable from it through adjacencies, in first-reference order; with
+    `within`, only through the objects it holds, as a snapshot of a module holds its own schemas."""
     seen: dict[Hashable, Visitors.Visitable] = {root.identity(): root}
     queue = [root]
 
     def found(target: Visitors.Visitable) -> None:
         target = _referent(target)
-        if target.identity() not in seen:
+        if target.identity() not in seen and (within is None or within(target)):
             seen[target.identity()] = target
             queue.append(target)
 

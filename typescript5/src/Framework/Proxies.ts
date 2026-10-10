@@ -88,7 +88,6 @@ export class OfStore extends Stores.Catalog implements Stores.Store {
 
   constructor() {
     super();
-    for (const schema of Stores.META) this.register(schema);
     return new Proxy(this, {
       get(t, prop, receiver) {
         if (typeof prop === "symbol" || prop in t || STORE_MEMBERS.has(prop)) return Reflect.get(t, prop, receiver);

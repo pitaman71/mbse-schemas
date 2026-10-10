@@ -193,13 +193,14 @@ function referent(target: Visitable): Visitable {
   return target;
 }
 
-/** The root and every reference object reachable from it through adjacencies, in first-reference order. */
-export function of(root: Visitable): Visitable[] {
+/** The root and every reference object reachable from it through adjacencies, in first-reference order; with `within`,
+ * only through the objects it holds, as a snapshot of a module holds its own schemas. */
+export function of(root: Visitable, within: ((value: Visitable) => boolean) | null = null): Visitable[] {
   const seen = new Map<unknown, Visitable>([[root.identity(), root]]);
   const queue: Visitable[] = [root];
   const found = (reached: Visitable): void => {
     const target = referent(reached);
-    if (!seen.has(target.identity())) {
+    if (!seen.has(target.identity()) && (within === null || within(target))) {
       seen.set(target.identity(), target);
       queue.push(target);
     }

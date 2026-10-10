@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 
-from mbse.Schemas.Framework import Modules, Proxies, Schemas
+from mbse.Schemas.Framework import Modules, Proxies, Reflection, Schemas
 
 CASES = ["address_book", "natives", "family", "enrollment", "yaml_strings", "embedded", "lists", "module"]
 
@@ -285,7 +285,7 @@ def build():
                S.OfNative.resolve(lambda n: n.name("Size").token("ccpp", "size_t").bytes(8)),
                Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,
                Word, Grid, Square, Tricky, Applied, Choice, Marked, Shape, Disc]
-    module = Modules.module(store, schemas)
+    module = Modules.module(schemas)
 
     return {
         "address_book": (Contact, alice, store),
@@ -295,5 +295,5 @@ def build():
         "yaml_strings": (Notebook, notebook, store),
         "embedded": (Deck, deck, store),
         "lists": (Board, board, store),
-        "module": (S.Module.Schema, module, store),
+        "module": (S.OfModule.Schema, module, Reflection.of(store)),
     }

@@ -30,18 +30,23 @@ and TypeScript write byte-identical JSON, and each reads the other's.
 
 ## Schemas as data
 
-A module is an object holding schemas by name, so schemas save, load and validate like any data (two modules are
-equal when their wire forms are):
+Every schema is a reference object of its kind's meta-schema, and every reference to a schema is a link, so a module
+of schemas is an object snapshot, written and read in a store of schemas (two modules are equal when their wire forms
+are):
 
 ```python fragment
-text = JSON.ToJSON(store)(S.Module.Schema, Modules.module(store, [Contact, Phone]))
-schemas = Modules.schemas(store, JSON.FromJSON(store)(S.Module.Schema, text))   # {"Contact": ..., "Phone": ...}
+schemas = Reflection.of(store)   # a store of schemas, resolving names among those `store` registers
+text = JSON.ToJSON(schemas).Reachable(S.OfModule.Schema, Modules.module([Contact, Phone]))
+read = Modules.schemas(JSON.FromJSON(schemas).Reachable(S.OfModule.Schema, text))   # {"Contact": ..., "Phone": ...}
+Modules.read(store, Modules.write(store, [Contact, Phone]))                      # the same, through plain data
 ```
 
-Each schema in a module is an entry, its name and its definition inline by kind (`{"object": {...}}`), sorted by name. A
-schema's own lists (properties, links, branches, parameters, ...) are entries too, `[{"name": ..., "type": ...}]`, in
-declaration order. A schema refers to a named schema by its name (`{"named": {"name": "Phone"}}`) and writes an unnamed
-one inline; a name resolves within the module, then in the store. A schema that refers to itself must be named.
+A module (`S.OfModule`) defines each schema under its own name (`Schemas.Defines`, written sorted by name), and the
+snapshot holds each under that name, `"Contact": {"name": "Contact", "properties":
+[{"type": {"$ref": "Phone", "$schema": "Schemas.OfObject"}, "name": "phone"}]}`, and the unnamed schemas they reach
+under generated symbols (`s1`). A property's type, an adjacency's relation, an application's `of`, a parameter's type
+and what a type specializes are links; a named schema the module does not hold is linked by name alone, and reading
+resolves it in the store.
 
 ## Calls
 

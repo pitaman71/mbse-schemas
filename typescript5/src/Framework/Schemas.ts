@@ -176,6 +176,11 @@ class Reflected {
     return identity;
   }
 
+  /** A named schema's symbol, in a snapshot, is its name; an unnamed one is given a symbol. */
+  symbol(): string | null {
+    return (this as unknown as { name: string | null }).name;
+  }
+
   schema_name(): string {
     return KIND_NAMES.get(this.constructor) as string;
   }
@@ -316,15 +321,24 @@ export namespace Form {
 
 /** A parameter of the schema that declares it: a variable, named, of a type (null for any), determined where the
  * schema is referred to (`OfApply`) and referred to within it by name, as a variable is. */
-class ParameterData {
+/** A parameter of the schema that declares it: a variable, named, of a type (null for any), determined where the schema
+ * is referred to (`OfApply`) and referred to within it by name, as a variable is. It is a reference object of
+ * `OfParameter.Schema`, as KerML's Feature is, so that its type is a link where it has one. */
+class ParameterData extends Reflected {
   name: string;
   type: AnyData | null;
   description: string | null;
 
   constructor(fields: { name?: string; type?: AnyData | null; description?: string | null } = {}) {
+    super();
     this.name = fields.name ?? "";
     this.type = fields.type ?? null;
     this.description = fields.description ?? null;
+  }
+
+  /** A parameter's name is not a schema's: a snapshot gives it a symbol. */
+  override symbol(): null {
+    return null;
   }
 
   equals(other: unknown): boolean {
@@ -360,6 +374,7 @@ export namespace OfParameter {
   export const Builder = ParameterBuilder;
   export type Builder = ParameterBuilder;
   export type Spec = ParameterData | ((builder: ParameterBuilder) => ParameterBuilder);
+  export let Schema: ObjectData;
 }
 
 function parameterProblems(parameters: ReadonlyMap<string, ParameterData>): string[] {
@@ -789,8 +804,6 @@ function isRelationData(value: unknown): value is RelationData {
 export namespace OfRelation {
   /** The meta-schema of relation schemas. */
   export let Schema: ObjectData;
-  /** A relation, inline or by name. */
-  export let Ref: UnionData;
   /** A relationship between objects, with a named link per linked object. Relations have no caller-facing instance
    * builder; entries are added through the adjacencies of the objects they link. */
   export const Data = RelationData;
@@ -1717,6 +1730,137 @@ function asType(value: unknown): Type {
   throw new TypeError(`not a schema: ${repr(value)}`);
 }
 
+// --- OfModule: a named set of schemas, and Defines ---
+
+/** An entry of the relation `Defines(module, name, schema)`: `module` defines `schema` under `name`, which is the
+ * schema's own name. */
+class DefinitionData {
+  module: ModuleData | null;
+  name: string;
+  schema: AnyData | RelationData | null;
+
+  constructor(fields: { module?: ModuleData | null; name?: string; schema?: AnyData | RelationData | null } = {}) {
+    this.module = fields.module ?? null;
+    this.name = fields.name ?? "";
+    this.schema = fields.schema ?? null;
+  }
+}
+
+class DefinitionBuilder extends Builder<DefinitionData> {
+  protected make(fields: Record<string, unknown>): DefinitionData {
+    return new DefinitionData(fields as ConstructorParameters<typeof DefinitionData>[0]);
+  }
+
+  name(name: string): DefinitionBuilder {
+    this.state["name"] = name;
+    return this;
+  }
+
+  /** The schema defined, given as itself: a type or a relation. */
+  schema(schema: Type | RelationData): DefinitionBuilder {
+    this.state["schema"] = schema instanceof RelationData ? schema : asType(schema);
+    return this;
+  }
+}
+
+function isDefinitionData(value: unknown): value is DefinitionData {
+  return value instanceof DefinitionData;
+}
+
+/** A named set of schemas: what it defines (`Defines`), each schema under its own name. */
+class ModuleData extends Reflected {
+  name: string | null;
+  description: string | null;
+  definitions: readonly DefinitionData[];
+
+  constructor(fields: { name?: string | null; description?: string | null; definitions?: readonly DefinitionData[] } = {}) {
+    super();
+    this.name = fields.name ?? null;
+    this.description = fields.description ?? null;
+    this.definitions = fields.definitions ?? [];
+  }
+
+  /** A module's name is not a schema's: a snapshot gives it a symbol. */
+  override symbol(): null {
+    return null;
+  }
+
+  equals(other: unknown): boolean {
+    return other === this;
+  }
+
+  validate(): string[] {
+    const problems = [...nameProblems(this.name), ...descriptionProblems(this.description)];
+    for (const d of this.definitions) {
+      if (!isAnyData(d.schema) && !(d.schema instanceof RelationData)) problems.push(`defines ${repr(d.name)}: not a schema: ${repr(d.schema)}`);
+      else if (d.schema.name !== d.name) problems.push(`defines ${repr(d.name)} as a schema named ${repr(d.schema.name)}`);
+    }
+    const names = this.definitions.map((d) => d.name);
+    problems.push(...names.filter((name, i) => names.indexOf(name) < i).map((name) => `defines ${repr(name)} twice`));
+    return problems;
+  }
+}
+
+class ModuleBuilder extends Builder<ModuleData> {
+  protected make(fields: Record<string, unknown>): ModuleData {
+    return new ModuleData(fields as ConstructorParameters<typeof ModuleData>[0]);
+  }
+
+  name(name: string): ModuleBuilder {
+    this.state["name"] = name;
+    return this;
+  }
+
+  /** Schemas the module defines, each under its name: `.defines((d) => d.name("Contact").schema(Contact))`. */
+  defines(...specs: (DefinitionData | ((builder: DefinitionBuilder) => DefinitionBuilder))[]): ModuleBuilder {
+    this.state["definitions"] = [...(this.state["definitions"] as DefinitionData[] | undefined ?? []),
+      ...specs.map((spec) => resolveSpec(spec, isDefinitionData, () => new DefinitionBuilder()))];
+    return this;
+  }
+
+  private own(module: ModuleData): ModuleData {
+    module.definitions = module.definitions.map((d) => d.module === module ? d
+      : new DefinitionData({ module, name: d.name, schema: d.schema }));
+    return module;
+  }
+
+  override create(...args: unknown[]): ModuleData {
+    return this.own(super.create(...args));
+  }
+
+  override clone(...args: unknown[]): ModuleData {
+    return this.own(super.clone(...args));
+  }
+
+  override update(...args: unknown[]): ModuleData {
+    return this.own(super.update(...args));
+  }
+}
+
+const DefinitionBuilderClass = DefinitionBuilder;
+
+function isModuleData(value: unknown): value is ModuleData {
+  return value instanceof ModuleData;
+}
+
+/** A named set of schemas, each defined under its own name: `new OfModule.Builder().name("crm").defines((d) =>
+ * d.name("crm.Contact").schema(Contact)).create()`. See `Modules`. */
+export namespace OfModule {
+  export const Data = ModuleData;
+  export type Data = ModuleData;
+  export const Builder = ModuleBuilder;
+  export type Builder = ModuleBuilder;
+  export const Definition = DefinitionData;
+  export type Definition = DefinitionData;
+  export type DefinitionBuilder = InstanceType<typeof DefinitionBuilderClass>;
+  export type Spec = ModuleData | ((builder: ModuleBuilder) => ModuleBuilder);
+  export let Schema: ObjectData;
+
+  export function resolve(spec: Spec): ModuleData {
+    return resolveSpec(spec, isModuleData, () => new ModuleBuilder());
+  }
+}
+
 // --- Meta-schemas: the schemas of schema data, so that schemas are written, read, validated and compared as objects ---
 
 const Text = new NativeData(String);
@@ -1727,20 +1871,57 @@ function namedText(name: string) {
   return (p: PropertyBuilder) => p.name(name).of(Text);
 }
 
-/** An adjacency listing elements of a schema: a one-link relation of its own (`owner`), each entry holding `fields`.
- * A schema's members are a list, in declaration order, which a schema read back keeps. Keyed, as a module's schemas
- * are, entries are keyed by name (`unique` over all but `name`), so written sorted by it. */
-function listing(adjacency: string, fields: [string, Type][], keyed = false) {
-  return (r: AdjacencyBuilder) => r.name(adjacency).me("owner").of((rel: RelationBuilder) => {
-    rel.links("owner").properties(...fields.map(([name, spec]) => (p: PropertyBuilder) => p.name(name).of(spec)));
-    return keyed ? rel.unique(...fields.map(([name]) => name).filter((name) => name !== "name")) : rel;
-  });
+/** An adjacency listing values a schema holds: a one-link relation of its own (`owner`), each entry holding `fields`, a
+ * list, in declaration order, which a schema read back keeps. */
+function listing(adjacency: string, fields: [string, Type][]) {
+  return (r: AdjacencyBuilder) => r.name(adjacency).me("owner").of((rel: RelationBuilder) =>
+    rel.links("owner").properties(...fields.map(([name, spec]) => (p: PropertyBuilder) => p.name(name).of(spec))));
 }
 
-const NamedSchema = new ObjectBuilder().properties(namedText("name")).create();
-const AnySchema = new UnionBuilder().create(); // a type; its branches, which refer back to it, are added below
-const MEMBER: [string, Type][] = [["name", Text], ["type", AnySchema], ["description", Text]];
-const Parameters = listing("parameters", MEMBER);
+/** A meta-relation linking two schema objects, its entries holding text `fields`: an open relation, so that from either
+ * end its entries are a list, in declaration order. */
+function metaRelation(name: string, links: readonly [string, string], ...fields: string[]): RelationData {
+  return new RelationBuilder().name(name).links(...links).properties(...fields.map(namedText)).create();
+}
+
+const Properties = metaRelation("Schemas.Properties", ["owner", "type"], "name", "description");
+const Specializations = metaRelation("Schemas.Specializes", ["specific", "general"], "description");
+const Adjacencies = metaRelation("Schemas.Adjacencies", ["owner", "relation"], "name", "me", "description");
+const Applies = metaRelation("Schemas.Applies", ["application", "of"]);
+const ParametersRelation = metaRelation("Schemas.Parameters", ["owner", "parameter"]);
+const Typing = metaRelation("Schemas.Typing", ["parameter", "type"]);
+// a module's names determine its schemas, so its definitions are keyed and written sorted by name
+const Defines = new RelationBuilder().name("Schemas.Defines").links("module", "schema").properties(namedText("name"))
+  .unique("schema").create();
+/** The meta-relations: what links one schema object to another. */
+export const META_RELATIONS: readonly RelationData[] = [Properties, Specializations, Adjacencies, Applies, ParametersRelation,
+  Typing, Defines];
+
+/** Per meta-schema, the adjacencies at a type's own end of what refers to it, which nothing writes: KerML keeps no inverse
+ * of a typing, an application or a specialization, and a reference is held by the schema that makes it. */
+export const _IMPLIED = new Map<string, readonly string[]>();
+
+type End = readonly [string, RelationData, string];
+type ListSpec = End | ((builder: AdjacencyBuilder) => AdjacencyBuilder);
+
+function adjacency([name, relation, me]: End) {
+  return (a: AdjacencyBuilder) => a.name(name).of(relation).me(me);
+}
+
+/** The ends at which a type is referred to. */
+const TYPE_ENDS: readonly End[] = [["typed", Properties, "type"], ["applied", Applies, "of"],
+  ["typed_parameters", Typing, "type"], ["modules", Defines, "schema"], ["specialized_by", Specializations, "general"]];
+const OWN_LISTS: readonly End[] = [["parameters", ParametersRelation, "owner"], ["specializes", Specializations, "specific"]];
+
+/** The meta-schema of a kind of schema: a reference object schema, its own properties, then its lists, then the ends at
+ * which it is referred to, which are implied. */
+function kind(name: string, properties: readonly ((p: PropertyBuilder) => PropertyBuilder)[], lists: readonly ListSpec[],
+  ends: readonly End[] = TYPE_ENDS): ObjectData {
+  _IMPLIED.set(name, ends.map(([end]) => end));
+  return new ObjectBuilder().name(name).ref().properties(...properties).relations(
+    ...[...lists, ...ends].map((list) => typeof list === "function" ? list : adjacency(list))).create();
+}
+
 const NativeValue = new UnionBuilder().branches(
   ...NATIVE_TYPES.map((host) => (b: MemberBuilder) => b.name(tokenName(host)).of(new NativeData(host)))).create();
 const FormSchema = new ObjectBuilder().properties(namedText("dialect"), namedText("kind")).relations(
@@ -1748,40 +1929,32 @@ const FormSchema = new ObjectBuilder().properties(namedText("dialect"), namedTex
 new ObjectBuilder(FormSchema).relations(listing("arguments", [["term", FormSchema]])).update();
 const WidthTerms = new ObjectBuilder().properties((p) => p.name("bits").of(FormSchema), (p) => p.name("bytes").of(FormSchema))
   .create();
-const SpecializesListing = listing("specializes", [["general", AnySchema], ["description", Text]]);
-const NativeSchema = new ObjectBuilder().name("Schemas.Native").properties(
-  namedText("name"), namedText("format"), namedText("token"), (p) => p.name("bits").of(Int), (p) => p.name("bytes").of(Int),
-  (p) => p.name("terms").of(WidthTerms), namedText("description")).relations(Parameters, SpecializesListing).create();
-const NameSchema = new ObjectBuilder().name("Schemas.Name").properties(namedText("name"), namedText("description"))
-  .relations(Parameters, SpecializesListing).create();
+const ParameterSchema = kind("Schemas.OfParameter", [namedText("name"), namedText("description")],
+  [["typing", Typing, "parameter"]], [["owners", ParametersRelation, "parameter"]]);
+const NativeSchema = kind("Schemas.OfNative", [namedText("name"), namedText("format"), namedText("token"),
+  (p) => p.name("bits").of(Int), (p) => p.name("bytes").of(Int), (p) => p.name("terms").of(WidthTerms), namedText("description")],
+  OWN_LISTS);
+const NameSchema = kind("Schemas.OfName", [namedText("name"), namedText("description")], OWN_LISTS);
 const ClauseSchema = new ObjectBuilder().relations(listing("names", [["name", Text]])).create();
-const RelationSchema = new ObjectBuilder().name("Schemas.Relation").properties(namedText("name"), namedText("description"))
-  .relations(Parameters, listing("links", [["name", Text]]), listing("properties", MEMBER),
-    listing("uniques", [["clause", ClauseSchema]])).create();
-const RelationRef = new UnionBuilder().branches((b) => b.name("relation").of(RelationSchema),
-  (b) => b.name("named").of(NamedSchema)).create();
-const ObjectSchema = new ObjectBuilder().name("Schemas.Object").properties(
-  namedText("name"), namedText("singleton"), (p) => p.name("ref").of(Bool), namedText("description"))
-  .relations(Parameters, SpecializesListing, listing("properties", MEMBER),
-    listing("adjacencies", [["name", Text], ["relation", RelationRef], ["me", Text], ["description", Text]])).create();
+const RelationSchema = kind("Schemas.OfRelation", [namedText("name"), namedText("description")],
+  [["parameters", ParametersRelation, "owner"], listing("links", [["name", Text]]), ["properties", Properties, "owner"],
+    listing("uniques", [["clause", ClauseSchema]])], [["adjacent", Adjacencies, "relation"], ["modules", Defines, "schema"]]);
+const ObjectSchema = kind("Schemas.OfObject", [namedText("name"), namedText("singleton"), (p) => p.name("ref").of(Bool),
+  namedText("description")], [...OWN_LISTS, ["properties", Properties, "owner"], ["adjacencies", Adjacencies, "owner"]]);
 const Flat = (p: PropertyBuilder) => p.name("flat").of(Bool);
-const UnionSchema = new ObjectBuilder().name("Schemas.Union").properties(namedText("name"), Flat, namedText("description"))
-  .relations(Parameters, SpecializesListing, listing("branches", MEMBER)).create();
-const IntersectionSchema = new ObjectBuilder().name("Schemas.Intersection").properties(
-  namedText("name"), Flat, namedText("description")).relations(Parameters, SpecializesListing, listing("parts", MEMBER)).create();
-const ApplySchema = new ObjectBuilder().name("Schemas.Apply").properties(
-  namedText("name"), (p) => p.name("of").of(AnySchema), namedText("description")).relations(
-  Parameters, SpecializesListing, listing("arguments", [["name", Text], ["value", NativeValue], ["term", FormSchema]])).create();
-const KIND_SCHEMAS: [string, ObjectData][] = [["native", NativeSchema], ["object", ObjectSchema], ["name", NameSchema],
-  ["union", UnionSchema],
-  ["intersection", IntersectionSchema], ["apply", ApplySchema]];
-const kindBranches = KIND_SCHEMAS.map(([name, schema]) => (b: MemberBuilder) => b.name(name).of(schema));
-new UnionBuilder(AnySchema).branches(...kindBranches, (b) => b.name("named").of(NamedSchema)).update();
-const DefinitionSchema = new UnionBuilder().branches(...kindBranches, (b) => b.name("relation").of(RelationSchema)).create();
+const UnionSchema = kind("Schemas.OfUnion", [namedText("name"), Flat, namedText("description")],
+  [...OWN_LISTS, ["branches", Properties, "owner"]]);
+const IntersectionSchema = kind("Schemas.OfIntersection", [namedText("name"), Flat, namedText("description")],
+  [...OWN_LISTS, ["parts", Properties, "owner"]]);
+const ApplySchema = kind("Schemas.OfApply", [namedText("name"), namedText("description")],
+  [...OWN_LISTS, ["of", Applies, "application"], listing("arguments", [["name", Text], ["value", NativeValue], ["term", FormSchema]])]);
 
+const ModuleSchema = kind("Schemas.OfModule", [namedText("name"), namedText("description")], [["defines", Defines, "module"]], []);
+
+OfParameter.Schema = ParameterSchema;
+OfModule.Schema = ModuleSchema;
 OfNative.Schema = NativeSchema;
 OfRelation.Schema = RelationSchema;
-OfRelation.Ref = RelationRef;
 OfObject.Schema = ObjectSchema;
 OfName.Schema = NameSchema;
 OfUnion.Schema = UnionSchema;
@@ -1789,19 +1962,7 @@ OfIntersection.Schema = IntersectionSchema;
 OfApply.Schema = ApplySchema;
 Form.Schema = FormSchema;
 Form.Value = NativeValue;
-const KIND_NAMES = new Map<unknown, string>([[NativeData, "Schemas.Native"], [ObjectData, "Schemas.Object"], [NameData, "Schemas.Name"],
-  [UnionData, "Schemas.Union"], [IntersectionData, "Schemas.Intersection"],
-  [ApplyData, "Schemas.Apply"], [RelationData, "Schemas.Relation"]]);
-
-/** A named set of schemas, as data. `Module.Schema` is the reference object schema of a module: its `schemas` are an
- * adjacency, each entry a `name` and a `schema`, a `Module.Definition` (a schema of any kind, relations included),
- * keyed by name. See `Modules` for the translation between schemas and modules. */
-export namespace Module {
-  export const Schema = new ObjectBuilder().name("Schemas.Module").ref()
-    .relations(listing("schemas", [["name", Text], ["schema", DefinitionSchema]], true)).create();
-  export const Definition = DefinitionSchema;
-  /** A type as a module holds it: a schema of any kind, inline, or a name. */
-  export const Type = AnySchema;
-  /** A name, as a type refers to a schema by it. */
-  export const Named = NamedSchema;
-}
+const KIND_NAMES = new Map<unknown, string>([[NativeData, "Schemas.OfNative"], [ObjectData, "Schemas.OfObject"],
+  [NameData, "Schemas.OfName"], [UnionData, "Schemas.OfUnion"], [IntersectionData, "Schemas.OfIntersection"],
+  [ApplyData, "Schemas.OfApply"], [RelationData, "Schemas.OfRelation"], [ParameterData, "Schemas.OfParameter"],
+  [ModuleData, "Schemas.OfModule"]]);

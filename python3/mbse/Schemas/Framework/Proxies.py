@@ -52,11 +52,6 @@ class OfStore(Stores.Catalog):
     `store.<Name>(optional instance)` is `store.builder(name, instance)`; use `builder` for names that are not
     identifiers, or that a method's name shadows."""
 
-    def __init__(self) -> None:
-        super().__init__()
-        for schema in Stores.META:
-            self.register(schema)
-
     def register(self, schema: ObjectSchema | RelationSchema) -> None:
         """Registers a schema under its name; a singleton schema's instance is created with it."""
         global_name = schema.singleton if isinstance(schema, ObjectSchema) else None

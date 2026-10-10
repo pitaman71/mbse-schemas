@@ -90,10 +90,10 @@ B.Name().attrs(lambda e: e.key("gain").value(1.5))           # a keyed list: obj
 obj.ports[0].port; obj.cells.at((1, 2))                      # an entry by position, or by a key of several values
 B.Name(obj).property("p", lambda p: ...).adjacency("a", lambda a: a.entries(...))  # visitor protocol, any name
 
-# Schemas as data: a module holds schemas by name, as an object of S.Module.Schema.
-Modules.module(store, [Contact]); Modules.schemas(store, module)   # named schemas to a module, and back (by name)
+# Schemas as data: every schema a reference object, every reference to one a link; a module is a snapshot of them.
+Modules.read(store, Modules.write(store, [Contact]))         # named schemas to a module's snapshot, and back (by name)
 S.OfUnion.Builder().name("Code").branches(...).flat()      # flat: card.code is the branch's value, set by type
-Reflection.of(store).extent("Schemas.Object")               # a store's schemas as objects, to match and rewrite
+Reflection.of(store).extent("Schemas.OfObject")               # a store's schemas as objects, to match and rewrite
 Paths.of(store).of(obj); Paths.of(store).find(path)          # names that survive changes elsewhere: "book.Directory/contacts[0]"
 Stores.Combined(schemas, trees)                             # stores of different implementations, as one
 

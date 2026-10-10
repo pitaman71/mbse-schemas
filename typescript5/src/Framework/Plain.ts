@@ -11,10 +11,13 @@
  * An object snapshot has the shape `{"root": symbol, "objects": {symbol: object}}`. Each object maps property names
  * to plain values and adjacency names to lists of entries. An entry maps the other links to references and the entry
  * properties to plain values; the object's own link is implied. A reference is `{"$ref": symbol, "$schema": name}`:
- * object content carries no schema, so references carry the schema name, and the root schema is passed in.
+ * object content carries no schema, so references carry the schema name, and the root schema is passed in. A symbol is
+ * `s` and a number, or the one an object names itself (`symbol()`, as a named schema does).
  *
  * `ToPlain(store).OfObject` includes only the root object, so its references are unresolved and `FromPlain` rejects
- * them. `ToPlain(store).Reachable` also includes every object reachable through adjacencies (see `Reachable`).
+ * them. `ToPlain(store).Reachable` also includes every object reachable through adjacencies (see `Reachable`), or,
+ * where the store says which a snapshot holds (`within(root, value)`, as a store of schemas does), those. A reference
+ * the snapshot does not hold is resolved by the store (`outside(symbol)`), where it can be.
  *
  * The serializers are visitors: a value writes itself into them through `Visitable.accept`.
  *
@@ -30,7 +33,7 @@
  * its text.
  */
 
-import { AttributeError, DecodeError, KeyError, LookupError, NotImplementedError, path } from "./Errors.js";
+import { AttributeError, DecodeError, KeyError, LookupError, NotImplementedError, path, ValueError } from "./Errors.js";
 import * as Reachable from "./Reachable.js";
 import { compareStrings, repr, sortedStrings, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
@@ -371,9 +374,19 @@ class Snapshot {
 
   constructor(private readonly store: Stores.Store) {}
 
+  /** An object's symbol: the one it names itself (`symbol()`, as a named schema does), else `s` and a number. */
   private symbol(value: Visitable): string {
     let symbol = this.symbols.get(value.identity());
-    if (symbol === undefined) this.symbols.set(value.identity(), (symbol = `s${this.symbols.size}`));
+    if (symbol === undefined) {
+      const taken = new Set(this.symbols.values());
+      const claimed = "symbol" in value ? (value as { symbol: () => string | null }).symbol() : null;
+      if (claimed !== null && taken.has(claimed)) {
+        throw new ValueError(`two objects in the snapshot have the symbol ${repr(claimed)}`);
+      }
+      let number = this.symbols.size;
+      while (taken.has(`s${number}`)) number += 1;
+      this.symbols.set(value.identity(), (symbol = claimed ?? `s${number}`));
+    }
     return symbol;
   }
 
@@ -659,8 +672,8 @@ type Decoded = Map<string, [Map<string, unknown>, Rows, PlainMap]>;
 /** Checks a snapshot against the schemas and decodes its values before anything is built. Returns the root symbol,
  * each reference object's schema name, the decoded reference objects, where each value object with a symbol is, and
  * the entries of value objects. Problems in the snapshot throw `DecodeError`. */
-function check(store: Stores.Store, schema: unknown, plain: unknown,
-  closed: boolean): [string, Map<string, string>, Decoded, Map<string, Found>, [Found, Rows, Schemas.OfObject.Data][]] {
+function check(store: Stores.Store, schema: unknown, plain: unknown, closed: boolean):
+  [string, Map<string, string>, Decoded, Map<string, Found>, [Found, Rows, Schemas.OfObject.Data][], Map<string, unknown>] {
   if (!(schema instanceof Schemas.OfObject.Data)) {
     throw new TypeError(`the root schema must be an object schema, got ${schemaTypeName(schema)}`);
   }
@@ -681,6 +694,7 @@ function check(store: Stores.Store, schema: unknown, plain: unknown,
 
   // Pass 1: infer each reference object's schema from the references to it.
   const names = new Map<string, string>([[root, store.name_of(schema)]]);
+  const outside = new Map<string, unknown>();
   const values: [string, Where][] = []; // references to value objects, checked once their symbols are known
   const found = (ref: PlainMap, where: Where): void => {
     const target = ref.get(REF) as string;
@@ -690,7 +704,8 @@ function check(store: Stores.Store, schema: unknown, plain: unknown,
     }
     const targetSchema = ref.get(SCHEMA) as string;
     if (!objects.has(target)) {
-      throw new DecodeError(`unresolved reference ${repr(target)}: the snapshot does not contain it`, { path: path(...where) });
+      outside.set(target, outsideOf(store, target, targetSchema, where));
+      return;
     }
     if (!names.has(target)) names.set(target, targetSchema);
     if (names.get(target) !== targetSchema) {
@@ -755,7 +770,20 @@ function check(store: Stores.Store, schema: unknown, plain: unknown,
         { path: path(...where) });
     }
   }
-  return [root, names, decoded, new Map([...ids].filter(([, f]) => f.steps.length > 0)), entries];
+  return [root, names, decoded, new Map([...ids].filter(([, f]) => f.steps.length > 0)), entries, outside];
+}
+
+/** An object a snapshot refers to without holding it, which `store` resolves by its symbol (`outside`), as a store of
+ * schemas does by name; else the reference is unresolved. */
+function outsideOf(store: Stores.Store, symbol: string, schemaName: string, where: Where): unknown {
+  const found = "outside" in store ? (store as { outside: (symbol: string) => Visitable | null }).outside(symbol) : null;
+  if (found === null) {
+    throw new DecodeError(`unresolved reference ${repr(symbol)}: the snapshot does not contain it`, { path: path(...where) });
+  }
+  if (found.schema_name() !== schemaName) {
+    throw new DecodeError(`${repr(symbol)} is a ${repr(found.schema_name())}, referenced as ${repr(schemaName)}`, { path: path(...where) });
+  }
+  return found;
 }
 
 type BuilderLike = {
@@ -773,7 +801,7 @@ function builderFor(store: Stores.Store, name: string, instance?: unknown): Buil
 /** Rebuilds objects from an object snapshot in `store`. Every reference must resolve within the snapshot:
  * reference objects are built first, with the value objects they hold, then the entries are added. */
 function restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: unknown, closed: boolean): unknown {
-  const [root, names, decoded, ids, entries] = check(store, schema, plain, closed);
+  const [root, names, decoded, ids, entries, outside] = check(store, schema, plain, closed);
   const seen = new Map<string, number>();
 
   /** The entries of an adjacency not already added through another: entries written under each object they link are
@@ -811,9 +839,10 @@ function restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: unkn
     created.set(symbol, globalName === null ? builder.create() : builder.update());
   }
 
-  /** The object a symbol names: a reference object, or the value object found at its steps. */
+  /** The object a symbol names: a reference object, one outside the snapshot, or the value object found at its steps. */
   const resolve = (symbol: string): unknown => {
     if (created.has(symbol)) return created.get(symbol);
+    if (outside.has(symbol)) return outside.get(symbol);
     const found = ids.get(symbol) as Found;
     let target = created.get(found.owner);
     for (const [key] of found.steps) {
@@ -973,7 +1002,11 @@ export function ToPlain(store: Stores.Store): ToPlainCall {
   return Object.assign(call, {
     OfNative: toPlainOfNative,
     OfObject,
-    Reachable: (schema: Schemas.OfObject.Data, value: Visitable): PlainMap => new Snapshot(store).run(schema, value, Reachable.of(value)),
+    Reachable: (schema: Schemas.OfObject.Data, value: Visitable): PlainMap => {
+      const within = "within" in store ? (store as { within: (root: unknown, value: unknown) => boolean }).within : undefined;
+      return new Snapshot(store).run(schema, value, Reachable.of(value, within === undefined ? null
+        : (target) => within.call(store, value, target)));
+    },
   });
 }
 

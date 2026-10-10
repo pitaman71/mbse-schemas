@@ -1,361 +1,78 @@
 /**
- * Modules: schemas as data.
+ * Modules: named sets of schemas, written and read as snapshots.
  *
- * A module is a set of named schemas, held by an object of the meta-schema `Schemas.Module.Schema`, which every proxy
- * store registers as 'Schemas.Module'. `module(store, schemas)` returns such an object, built in `store`, and
- * `schemas(store, module)` the schemas a module holds, by name, so that schemas are written, read, validated and
- * compared like any other objects:
+ * A module is a `Schemas.OfModule`, a reference object that defines schemas, each under its own name
+ * (`Schemas.Defines(module, name, schema)`). Every schema is a reference object of its kind's meta-schema, and every
+ * reference to a schema is a link, so a module is written as an object snapshot in a store of schemas
+ * (`Reflection.of(store)`): it holds the schemas the module defines, each under its name, and the unnamed schemas and
+ * parameters they refer to, under symbols of their own; a named schema the module does not define is referred to by
+ * name, and read back from `store`:
  *
- *     const text = JSON.ToJSON(store)(Schemas.Module.Schema, Modules.module(store, [Contact, Phone]));
- *     const schemas = Modules.schemas(store, JSON.FromJSON(store)(Schemas.Module.Schema, text));
+ *     const text = JSON.ToJSON(Reflection.of(store)).Reachable(Schemas.OfModule.Schema, Modules.module([Contact, Phone]));
+ *     const schemas = Modules.schemas(JSON.FromJSON(Reflection.of(store)).Reachable(Schemas.OfModule.Schema, text));
  *
- * Within a module, each schema is an entry, its name and its definition, inline, as a value object of its kind. A
- * schema refers to a named schema by its name, so shared and recursive schemas are written once, and writes an unnamed
- * one inline. A name resolves within the module, then in the store. A schema that refers to itself must be named.
- *
- * `reference(schema)` and `resolve(store, definition)` translate one type the same way, for data that refers to
- * schemas as a module's members do, e.g. the symbols of a predicate.
- *
- * A term (where a width or an argument stands) is written as its neutral form, `Schemas.Form`, and
- * read back as one; `make`, given to `schemas` or `resolve`, makes a dialect's term of each form instead.
- *
- * The translation goes through plain data, the form `Plain`, `JSON` and `YAML` share: `module` decodes the plain form
- * of the schemas in the store, and `schemas` reads the plain form of the module.
+ * `write(store, schemas)` and `read(store, plain)` do the same through plain data. A term (where a width or an argument
+ * stands) is written as its neutral form, `Schemas.Form`, and read back as one; `make`, given to `read`, makes a
+ * dialect's term of each form instead.
  */
 
-import { LookupError, ValueError } from "./Errors.js";
+import { ValueError } from "./Errors.js";
 import * as Plain from "./Plain.js";
-import type { PlainData, PlainMap } from "./Plain.js";
-import { repr, sortedStrings } from "./Repr.js";
+import type { PlainData } from "./Plain.js";
+import * as Reflection from "./Reflection.js";
 import * as Schemas from "./Schemas.js";
 import type * as Stores from "./Stores.js";
-import type { Native } from "./Visitors.js";
-
-export const MODULE = "Schemas.Module";
 
 type Schema = Schemas.Type | Schemas.OfRelation.Data;
 
-/** A module holding `schemas`, each under its name, built in `store`. */
-export function module(store: Stores.Store, schemas: Iterable<Schema>): unknown {
-  const named = [...schemas];
-  if (named.some((schema) => schemaName(schema) === null)) {
+/** A module defining `schemas`, each under its own name. */
+export function module(schemas: Iterable<Schema>, name: string | null = null): Schemas.OfModule.Data {
+  const held = [...schemas];
+  if (held.some((schema) => ((schema as { name?: string | null }).name ?? null) === null)) {
     throw new ValueError("a module holds named schemas; name each with its builder's .name()");
   }
-  const writer = new _Writer();
-  const entries = named.map((schema) => new Map<string, PlainData>([["name", schemaName(schema)], ["schema", writer.definition(schema)]]));
-  const root = new Map<string, PlainData>([["schemas", entries]]);
-  return Plain.FromPlain(store)(Schemas.Module.Schema,
-    new Map<string, PlainData>([["root", "s0"], ["objects", new Map([["s0", root]])]]));
+  const builder = new Schemas.OfModule.Builder().defines(...held.map((s) => (d: Schemas.OfModule.DefinitionBuilder) =>
+    d.name(s.name as string).schema(s)));
+  return (name === null ? builder : builder.name(name)).create();
 }
 
-/** Makes a term of a `Schemas.Form` read from a module, e.g. a dialect's. */
+/** The schemas `module` defines, by name. */
+export function schemas(module: Schemas.OfModule.Data): Map<string, Schema> {
+  return new Map(module.definitions.map((d) => [d.name, d.schema as Schema]));
+}
+
+/** The snapshot of a module holding `schemas`, referring by name to the named schemas it does not hold. */
+export function write(store: Stores.Store, held: Iterable<Schema>): PlainData {
+  return Plain.ToPlain(Reflection.of(store)).Reachable(Schemas.OfModule.Schema, module(held));
+}
+
+/** Makes a dialect's term of a form read back. */
 export type Make = (form: Schemas.Form.Data) => unknown;
 
-/** The schemas `module` holds, by name. Names resolve within the module, then in `store`. Terms are read as forms, or
- * made by `make`. */
-export function schemas(store: Stores.Store, module: unknown, make: Make | null = null): Map<string, Schema> {
-  const plain = Plain.ToPlain(store)(Schemas.Module.Schema, module as never) as PlainMap;
-  const root = (plain.get("objects") as PlainMap).get(plain.get("root") as string) as PlainMap;
-  return new _Reader(store, (root.get("schemas") as PlainMap[] | undefined) ?? [], make).read();
+/** The schemas a module's snapshot holds, by name, a name it does not hold resolved among those `store` registers; terms
+ * read as forms, or made by `make`. */
+export function read(store: Stores.Store, plain: PlainData, make: Make | null = null): Map<string, Schema> {
+  const module = Plain.FromPlain(Reflection.of(store)).Reachable(Schemas.OfModule.Schema, plain) as Schemas.OfModule.Data;
+  if (make !== null) made(module, make);
+  return schemas(module);
 }
 
-/** The plain form of a type (`Schemas.Module.Type`'s): `{"named": {"name": ...}}` for a named schema, else the
- * schema inline. */
-export function reference(schema: unknown): PlainMap {
-  return new _Writer().reference(schema);
-}
-
-/** A schema's name, or null for an unnamed schema or anything else. */
-function schemaName(schema: unknown): string | null {
-  const name = (schema as { name?: unknown } | null)?.name;
-  return typeof name === "string" ? name : null;
-}
-
-/** The type a plain form describes: a name resolves in `store`, and an inline schema is read. */
-export function resolve(store: Stores.Store, definition: PlainMap, make: Make | null = null): Schemas.Type {
-  return new _Reader(store, [], make).type(definition);
-}
-
-// --- Schemas to plain data ---
-
-/** A schema's plain form: a mapping from its kind to its contents, e.g. `{"native": {"format": "basic", ...}}`. */
-type Definition = PlainMap;
-
-/** Writes schemas as plain data, referring to named schemas by name. */
-export class _Writer {
-  /** The schemas being written inline, to refuse one that refers to itself. */
-  private readonly inline = new Set<unknown>();
-
-  /** A type or a relation, by name if it has one, else inline. */
-  reference(schema: unknown): Definition {
-    const name = schemaName(schema);
-    return name !== null ? new Map([["named", new Map([["name", name]])]]) : this.definition(schema);
-  }
-
-  /** A schema written inline. */
-  definition(schema: unknown): Definition {
-    if (this.inline.has(schema)) throw new ValueError("a schema that refers to itself must be named");
-    this.inline.add(schema);
-    try {
-      return this.contents(schema);
-    } finally {
-      this.inline.delete(schema);
-    }
-  }
-
-  /** Properties, branches, parts or parameters: each its name, its type (a parameter may have none) and its
-   * description, if any. */
-  private members(members: Iterable<{ name: string; type: unknown; description: string | null }>): PlainMap[] {
-    return [...members].map((m) => present([["name", m.name], ["type", m.type === null ? null : this.reference(m.type)],
-      ["description", m.description]]));
-  }
-
-  private contents(schema: unknown): Definition {
-    const declared = (schema as { parameters?: unknown } | null)?.parameters;
-    const parameters = declared instanceof Map ? this.members(declared.values()) : [];
-    const specializes = ((schema as { specializes?: readonly Schemas.Specializes.Data[] }).specializes ?? []).map((entry) =>
-      present([["general", this.reference(entry.general)], ["description", entry.description]]));
+/** Makes a term of each form the module's schemas, and the unnamed ones they refer to, hold. */
+function made(module: Schemas.OfModule.Data, make: Make): void {
+  const seen = new Set<unknown>();
+  const defined = module.definitions.map((d) => d.schema);
+  const pending: unknown[] = [...defined];
+  const form = (value: unknown) => value instanceof Schemas.Form.Data ? make(value) : value;
+  while (pending.length > 0) {
+    const schema = pending.shift() as Schema;
+    if (seen.has(schema) || (schema.name !== null && !defined.includes(schema))) continue;
+    seen.add(schema);
     if (schema instanceof Schemas.OfNative.Data) {
-      if (!(schema.token instanceof Schemas.OfNative.Token)) throw new TypeError(`unsupported native type ${repr(schema.token)}`);
-      return kindOf("native", [["parameters", parameters], ["specializes", specializes], ["format", schema.token.format], ["token", schema.token.name],
-        ["bits", _literal(schema.bits)], ["bytes", _literal(schema.bytes)],
-        ["terms", _terms([["bits", schema.bits], ["bytes", schema.bytes]])], ["description", schema.description]]);
-    }
-    if (schema instanceof Schemas.OfObject.Data) {
-      const adjacencies = [...schema.adjacencies].map(([name, adjacency]) => present([["name", name],
-        ["relation", this.reference(adjacency.relation)], ["me", adjacency.me], ["description", adjacency.description]]));
-      return kindOf("object", [["parameters", parameters], ["specializes", specializes], ["properties", this.members(schema.properties.values())],
-        ["adjacencies", adjacencies], ["singleton", schema.singleton], ["ref", schema.ref], ["description", schema.description]]);
-    }
-    if (schema instanceof Schemas.OfName.Data) {
-      return kindOf("name", [["parameters", parameters], ["specializes", specializes], ["description", schema.description]]);
-    }
-    if (schema instanceof Schemas.OfRelation.Data) {
-      return kindOf("relation", [["parameters", parameters], ["links", schema.links.map((link) => new Map([["name", link]]))],
-        ["properties", this.members(schema.properties.values())],
-        ["uniques", schema.uniques.map((unique) => new Map([["clause", present([["names",
-          sortedStrings(unique).map((name) => new Map([["name", name]]))]])]]))], ["description", schema.description]]);
-    }
-    if (schema instanceof Schemas.OfUnion.Data) {
-      return kindOf("union", [["parameters", parameters], ["specializes", specializes], ["branches", this.members(schema.branches)],
-        ["flat", schema.flat || null], ["description", schema.description]]);
-    }
-    if (schema instanceof Schemas.OfIntersection.Data) {
-      return kindOf("intersection", [["parameters", parameters], ["specializes", specializes], ["parts", this.members(schema.parts)],
-        ["flat", schema.flat || null], ["description", schema.description]]);
-    }
-    if (schema instanceof Schemas.OfApply.Data) {
-      return kindOf("apply", [["parameters", parameters], ["specializes", specializes], ["of", this.reference(schema.of)], ["arguments", _arguments(schema.arguments)],
-        ["description", schema.description]]);
-    }
-    throw new TypeError(`not a schema: ${repr(schema)}`);
-  }
-}
-
-/** An application's arguments' plain form, in order. */
-function _arguments(args: ReadonlyMap<string, unknown>): PlainMap[] {
-  return [...args].map(([name, value]) => argument(name, value));
-}
-
-/** A width, where it is not a term. */
-function _literal(value: unknown): PlainData {
-  return Schemas.Form.is_term(value) ? null : value as PlainData;
-}
-
-/** The forms of the slots that hold terms, by slot; null if none does. */
-function _terms(slots: [string, unknown][]): PlainMap | null {
-  const held = slots.filter(([, value]) => Schemas.Form.is_term(value));
-  return held.length === 0 ? null : new Map(held.map(([slot, value]) => [slot, form(value)]));
-}
-
-/** A term's plain form: its neutral form, `Schemas.Form.Schema`'s. */
-function form(term: unknown): PlainMap {
-  const neutral = Schemas.Form.of(term);
-  return present([["dialect", neutral.dialect], ["kind", neutral.kind],
-    ["attributes", [...neutral.attributes].map(([name, value]) => new Map<string, PlainData>([["name", name],
-      ["value", native(value, `attribute ${repr(name)} of a term`)]]))],
-    ["arguments", neutral.arguments.map((argument) => new Map([["term", form(argument)]]))]]);
-}
-
-/** A native value's plain form, as a `Schemas.Form.Value`: its basic type's branch, e.g. `{"int": 3}`. */
-function native(value: unknown, what: string): PlainMap {
-  const host = Schemas.NATIVE_TYPES.find((token) => Schemas.isNativeOf(token, value));
-  if (host === undefined) throw new TypeError(`${what} is not a native value: ${repr(value)}`);
-  const schema = new Schemas.OfNative.Data(host);
-  return new Map([[(schema.token as Schemas.OfNative.Token).name, schema.to_plain(value)]]);
-}
-
-/** An argument's plain form: its parameter's name, and its native `value` or its `term`. */
-function argument(name: string, value: unknown): PlainMap {
-  if (Schemas.Form.is_term(value)) return new Map<string, PlainData>([["name", name], ["term", form(value)]]);
-  return new Map<string, PlainData>([["name", name], ["value", native(value, `argument ${repr(name)}`)]]);
-}
-
-/** A schema's plain form, leaving out what is absent, false or empty, as a reader assumes. */
-function kindOf(kind: string, contents: [string, PlainData][]): Definition {
-  return new Map([[kind, present(contents)]]);
-}
-
-/** `contents` without what is absent, false or empty. */
-function present(contents: [string, PlainData][]): PlainMap {
-  return new Map(contents.filter(([, value]) => value !== null && value !== false && !(Array.isArray(value) && value.length === 0)));
-}
-
-// --- Plain data to schemas ---
-
-const BLANK: Record<string, () => Schema> = {
-  native: () => new Schemas.OfNative.Data(),
-  object: () => new Schemas.OfObject.Data(),
-  name: () => new Schemas.OfName.Data(),
-  relation: () => new Schemas.OfRelation.Data(),
-  union: () => new Schemas.OfUnion.Data(),
-  intersection: () => new Schemas.OfIntersection.Data(),
-  apply: () => new Schemas.OfApply.Data(),
-};
-
-/** A schema's kind and contents; a module's union values hold exactly one branch. */
-function contentsOf(definition: Definition): [string, PlainMap] {
-  return [...definition][0] as [string, PlainMap];
-}
-
-/** Reads the schemas of a module's plain entries. Each named schema is created first, so that references to it,
- * recursive ones included, resolve to it. */
-class _Reader {
-  private readonly defined = new Map<string, Schema>();
-
-  constructor(private readonly store: Stores.Store, private readonly entries: PlainMap[], private readonly make: Make | null = null) {}
-
-  read(): Map<string, Schema> {
-    for (const entry of this.entries) {
-      const name = entry.get("name") as string;
-      if (this.defined.has(name)) throw new ValueError(`the module defines ${repr(name)} twice`);
-      const blank = (BLANK[contentsOf(entry.get("schema") as Definition)[0]] as () => Schema)();
-      blank.name = name;
-      this.defined.set(name, blank);
-    }
-    for (const entry of this.entries) this.fill(this.defined.get(entry.get("name") as string) as Schema, entry.get("schema") as Definition);
-    return new Map(this.defined);
-  }
-
-  private named(name: string): Schema {
-    const found = this.defined.get(name);
-    if (found !== undefined) return found;
-    try {
-      return this.store.registered(name);
-    } catch {
-      throw new LookupError(`no schema named ${repr(name)} in the module or the store`); // registered throws only LookupError
-    }
-  }
-
-  type(definition: Definition): Schemas.Type {
-    const [kind, body] = contentsOf(definition);
-    if (kind !== "named") return this.fill((BLANK[kind] as () => Schema)(), definition) as Schemas.Type;
-    const schema = this.named(body.get("name") as string);
-    if (schema instanceof Schemas.OfRelation.Data) throw new TypeError(`${repr(body.get("name"))} is a relation, not a type`);
-    return schema;
-  }
-
-  private relation(definition: Definition): Schemas.OfRelation.Data {
-    const [kind, body] = contentsOf(definition);
-    if (kind !== "named") return this.fill(new Schemas.OfRelation.Data(), definition) as Schemas.OfRelation.Data;
-    const schema = this.named(body.get("name") as string);
-    if (!(schema instanceof Schemas.OfRelation.Data)) throw new TypeError(`${repr(body.get("name"))} is not a relation`);
-    return schema;
-  }
-
-  /** Properties, branches, parts or parameters (`what`), as `make` builds them from their name, type and description. */
-  private members<M>(members: PlainData | undefined, what: string, make: (fields: { name: string; type: Schemas.Type | null;
-    description: string | null }) => M): M[] {
-    once((members as PlainMap[] | undefined) ?? [], what);
-    return ((members as PlainMap[] | undefined) ?? []).map((m) => make({ name: m.get("name") as string,
-      type: m.has("type") ? this.type(m.get("type") as Definition) : null,
-      description: (m.get("description") as string | undefined) ?? null }));
-  }
-
-  /** The term a plain form describes: a form, or what `make` makes of it. */
-  private term(plain: PlainMap): unknown {
-    const form = this.form(plain);
-    return this.make === null ? form : this.make(form);
-  }
-
-  private form(plain: PlainMap): Schemas.Form.Data {
-    once((plain.get("attributes") as PlainMap[] | undefined) ?? [], "attribute");
-    const attributes = ((plain.get("attributes") as PlainMap[] | undefined) ?? [])
-      .map((a) => [a.get("name") as string, nativeOf(a.get("value") as PlainMap)] as [string, Native]);
-    return new Schemas.Form.Data(plain.get("kind") as string, new Map(attributes),
-      ((plain.get("arguments") as PlainMap[] | undefined) ?? []).map((argument) => this.form(argument.get("term") as PlainMap)),
-      (plain.get("dialect") as string | undefined) ?? null);
-  }
-
-  /** A width: its int, or the term `terms` holds for it. */
-  slot(body: PlainMap, slot: string): unknown {
-    const terms = (body.get("terms") as PlainMap | undefined) ?? new Map();
-    return terms.has(slot) ? this.term(terms.get(slot) as PlainMap) : body.get(slot) ?? null;
-  }
-
-  /** Writes the contents of `definition` into `schema`, a blank schema of its kind, and returns it. */
-  private fill(schema: Schema, definition: Definition): Schema {
-    const [, body] = contentsOf(definition);
-    const list = (key: string) => (body.get(key) as PlainData[] | undefined) ?? [];
-    schema.description = (body.get("description") as string | undefined) ?? null;
-    schema.parameters = new Map(this.members(body.get("parameters"), "parameter", (f) => new Schemas.OfParameter.Data(f))
-      .map((p) => [p.name, p]));
-    const properties = () => new Map(this.members(body.get("properties"), "property", (f) => new Schemas.OfProperty.Data(f))
-      .map((p) => [p.name, p]));
-    if (!(schema instanceof Schemas.OfRelation.Data)) {
-      schema.specializes = (list("specializes") as PlainMap[]).map((entry) => new Schemas.Specializes.Data({ specific: schema,
-        general: this.type(entry.get("general") as Definition), description: (entry.get("description") as string | undefined) ?? null }));
-    }
-    if (schema instanceof Schemas.OfNative.Data) {
-      schema.token = new Schemas.OfNative.Token(body.get("format") as string, body.get("token") as string);
-      schema.bits = this.slot(body, "bits");
-      schema.bytes = this.slot(body, "bytes");
-    } else if (schema instanceof Schemas.OfObject.Data) {
-      schema.properties = properties();
-      once(list("adjacencies") as PlainMap[], "adjacency");
-      schema.adjacencies = new Map((list("adjacencies") as PlainMap[]).map((a) => [a.get("name") as string,
-        new Schemas.OfAdjacency.Data({ name: a.get("name") as string, relation: this.relation(a.get("relation") as Definition),
-          me: a.get("me") as string, description: (a.get("description") as string | undefined) ?? null })]));
-      schema.singleton = (body.get("singleton") as string | undefined) ?? null;
-      schema.ref = (body.get("ref") as boolean | undefined) ?? false;
-    } else if (schema instanceof Schemas.OfRelation.Data) {
-      once(list("links") as PlainMap[], "link");
-      schema.links = (list("links") as PlainMap[]).map((link) => link.get("name") as string);
-      schema.properties = properties();
-      schema.uniques = (list("uniques") as PlainMap[]).map((unique) => new Set(
-        (((unique.get("clause") as PlainMap).get("names") as PlainMap[] | undefined) ?? []).map((name) => name.get("name") as string)));
-    } else if (schema instanceof Schemas.OfUnion.Data) {
-      schema.branches = this.members(body.get("branches"), "branch", (f) => new Schemas.OfUnion.Branch(f));
-      schema.flat = (body.get("flat") as boolean | undefined) ?? false;
-    } else if (schema instanceof Schemas.OfIntersection.Data) {
-      schema.parts = this.members(body.get("parts"), "part", (f) => new Schemas.OfIntersection.Part(f));
-      schema.flat = (body.get("flat") as boolean | undefined) ?? false;
+      schema.bits = form(schema.bits);
+      schema.bytes = form(schema.bytes);
     } else if (schema instanceof Schemas.OfApply.Data) {
-      schema.of = this.type(body.get("of") as Definition);
-      schema.arguments = this.arguments(list("arguments") as PlainMap[]);
+      schema.arguments = new Map([...schema.arguments].map(([name, value]) => [name, form(value)]));
     }
-    return schema instanceof Schemas.OfRelation.Data ? schema : Schemas._join(schema);
+    pending.push(...Reflection._referred(schema));
   }
-
-  /** The arguments a plain form describes, by name: native values, or terms. */
-  arguments(plain: readonly PlainMap[]): Map<string, unknown> {
-    once(plain, "argument");
-    return new Map(plain.map((a) => [a.get("name") as string,
-      a.has("term") ? this.term(a.get("term") as PlainMap) : nativeOf(a.get("value") as PlainMap)]));
-  }
-}
-
-/** Refuses a list of a schema's members that names one twice: a schema's lists are in declaration order, so nothing
- * but this keeps their names distinct. */
-function once(members: readonly PlainMap[], what: string): void {
-  const names = members.map((member) => member.get("name"));
-  for (const name of names) {
-    if (names.indexOf(name) !== names.lastIndexOf(name)) throw new ValueError(`${what} ${repr(name)} is listed twice`);
-  }
-}
-
-/** The native value of a `Schemas.Form.Value`'s plain form, e.g. `{"int": 3}`. */
-function nativeOf(plain: PlainMap): Native {
-  const [[name, value]] = [...plain] as [[string, PlainData]];
-  return new Schemas.OfNative.Data(new Schemas.OfNative.Token(Schemas.BASIC, name)).from_plain(value);
 }

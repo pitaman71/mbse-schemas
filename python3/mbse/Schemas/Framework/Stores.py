@@ -6,11 +6,11 @@ store's builders is transient: it lives only while the program holds it. `Store`
 meets;
 `Proxies.OfStore` (dynamic instances) and `Bindings.OfStore` (a program's own classes) implement it. Everything that
 looks a schema up by name takes a store: `Plain.ToPlain(store)`, `Plain.FromPlain(store)`, the JSON and YAML forms,
-`Validators.Validate(store)` and `Modules`. Stores are isolated from one another; objects move between them as
+`Validators.Validate(store)` and `Reflection.of(store)`. Stores are isolated from one another; objects move between them as
 snapshots. Selecting objects by a condition is an extension, in mbse-expressions.
 
 `Catalog` holds schemas by name and the roots, as every store does, with the messages every store gives, and computes
-extents from the roots; `META` holds the meta-schemas a store of proxies starts with.
+extents from the roots.
 
 A random source is given to whatever draws from it, such as mbse-patterns' generators, not held by a store, which is
 data access alone: `Generate(store, weights, PCG32(42))`. `Random` is the protocol: `next_u32()`, the next 32 random
@@ -28,10 +28,7 @@ from typing import Any, Protocol
 
 from . import Reachable, Schemas, Visitors
 
-__all__ = ["Store", "Catalog", "Combined", "META", "Random", "PCG32"]
-
-META = (Schemas.Module.Schema,)
-"""The meta-schemas a store of proxies starts with, each under its name, so that it can hold modules of schemas."""
+__all__ = ["Store", "Catalog", "Combined", "Random", "PCG32"]
 
 
 class Random(Protocol):

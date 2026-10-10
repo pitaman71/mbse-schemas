@@ -8,7 +8,7 @@
  * lockstep: same schemas, same names, same values, same order of statements.
  */
 
-import { Modules, Proxies, Schemas, Stores } from "../Framework/index.js";
+import { Modules, Proxies, Reflection, Schemas, Stores } from "../Framework/index.js";
 import type { Instance } from "../Framework/Proxies.js";
 
 export const CASES = ["address_book", "natives", "family", "enrollment", "yaml_strings", "embedded", "lists", "module"] as const;
@@ -272,7 +272,7 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
     Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,
     Word, Grid, Square, Tricky, Applied, Choice, Marked, Shape, Disc,
   ];
-  const module = Modules.module(store, schemas) as Instance;
+  const module = Modules.module(schemas);
 
   return new Map<string, [Schemas.OfObject.Data, Instance, Stores.Store]>([
     ["address_book", [Contact, alice, store]],
@@ -282,6 +282,6 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
     ["yaml_strings", [Notebook, notebook, store]],
     ["embedded", [Deck, deck, store]],
     ["lists", [Board, board, store]],
-    ["module", [Schemas.Module.Schema, module, store]],
+    ["module", [Schemas.OfModule.Schema, module, Reflection.of(store)]],
   ]);
 }

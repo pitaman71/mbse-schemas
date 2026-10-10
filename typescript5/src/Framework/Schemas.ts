@@ -19,7 +19,7 @@
  */
 
 import { fromBase64, toBase64 } from "./Bytes.js";
-import { DecodeError, ValueError } from "./Errors.js";
+import { DecodeError, KeyError, ValueError } from "./Errors.js";
 import type { PlainData } from "./Plain.js";
 import { isClassLike, NATIVE_NAMES, repr, sortedStrings, tokenName, Tuple, typeName } from "./Repr.js";
 import { PlainNumber } from "./Visitors.js";
@@ -128,6 +128,36 @@ abstract class NamedBuilder<D extends HasFields> extends Builder<D> {
       parameters.set(parameter.name, parameter);
     }
     return this;
+  }
+}
+
+/** A builder of a type, which may state what it specializes and what specializes it: entries of `Specializes`, held by
+ * both types they link once the builder is finalized. */
+abstract class TypeBuilder<D extends HasFields> extends NamedBuilder<D> {
+  /** Every value of this type is of each `general`: `.specializes((e) => e.general(Shape))`. */
+  specializes(...specs: ((builder: SpecializationBuilder) => SpecializationBuilder)[]): this {
+    this.state["specializes"] = [...(this.state["specializes"] as SpecializationData[] | undefined ?? []),
+      ...specs.map((spec) => resolveSpec(spec, isSpecializationData, () => new SpecializationBuilder()))];
+    return this;
+  }
+
+  /** Every value of each `specific` is of this type: `.specialized_by((e) => e.specific(Circle))`. */
+  specialized_by(...specs: ((builder: SpecializationBuilder) => SpecializationBuilder)[]): this {
+    this.state["specialized_by"] = [...(this.state["specialized_by"] as SpecializationData[] | undefined ?? []),
+      ...specs.map((spec) => resolveSpec(spec, isSpecializationData, () => new SpecializationBuilder()))];
+    return this;
+  }
+
+  override create(...args: unknown[]): D {
+    return _join(super.create(...args) as Type) as D;
+  }
+
+  override clone(...args: unknown[]): D {
+    return _join(super.clone(...args) as Type) as D;
+  }
+
+  override update(...args: unknown[]): D {
+    return _join(super.update(...args) as Type) as D;
   }
 }
 
@@ -346,6 +376,16 @@ function sameParameters(a: ReadonlyMap<string, ParameterData>, b: ReadonlyMap<st
   return a.size === b.size && [...a].every(([name, parameter]) => parameter.equals(b.get(name)));
 }
 
+/** Two natives' tokens are the same: a token by value, anything else by identity. */
+function sameToken(a: unknown, b: unknown): boolean {
+  return a instanceof TokenClass ? a.equals(b) : a === b;
+}
+
+/** Two lists of the same items, by identity, in order. */
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
 // --- OfNative ---
 
 const NON_FINITE: ReadonlyMap<string, number> = new Map([
@@ -394,11 +434,19 @@ class TokenClass {
   constructor(readonly format: string = BASIC, readonly name: string = "") {}
 
   equals(other: unknown): boolean {
-    return other instanceof TokenClass && other.format === this.format && other.name === this.name;
+    return other instanceof TokenClass && other.constructor === this.constructor && other.format === this.format
+      && other.name === this.name;
   }
 
   toString(): string {
     return `the ${this.format} type ${repr(this.name)}`;
+  }
+}
+
+/** The token of a name's values, held as plain data: a name gives them no type of its own. */
+class PlainToken extends TokenClass {
+  override toString(): string {
+    return `the name ${repr(this.name)}`;
   }
 }
 
@@ -409,6 +457,8 @@ export interface Widths {
   name?: string | null;
   description?: string | null;
   parameters?: Map<string, ParameterData>;
+  specializes?: readonly SpecializationData[];
+  specialized_by?: readonly SpecializationData[];
 }
 
 /** A native type: a token, and optionally a width in bits or in bytes, an int or a term. A host type given in place of
@@ -420,6 +470,8 @@ class NativeData extends Reflected {
   name: string | null;
   description: string | null;
   parameters: Map<string, ParameterData>;
+  specializes: readonly SpecializationData[];
+  specialized_by: readonly SpecializationData[];
 
   constructor(token: unknown = null, widths: Widths = {}) {
     super();
@@ -429,6 +481,8 @@ class NativeData extends Reflected {
     this.name = widths.name ?? null;
     this.description = widths.description ?? null;
     this.parameters = widths.parameters ?? new Map();
+    this.specializes = widths.specializes ?? [];
+    this.specialized_by = widths.specialized_by ?? [];
   }
 
   /** The host type the token maps to, or null when this implementation cannot read the token. */
@@ -448,7 +502,7 @@ class NativeData extends Reflected {
   equals(other: unknown): boolean {
     return other instanceof NativeData && sameValue(this.bits, other.bits) && sameValue(this.bytes, other.bytes)
       && other.name === this.name && other.description === this.description && sameParameters(this.parameters, other.parameters)
-      && (this.token instanceof TokenClass ? this.token.equals(other.token) : other.token === this.token);
+      && sameToken(this.token, other.token) && sameItems(this.specializes, other.specializes) && sameItems(this.specialized_by, other.specialized_by);
   }
 
   validate(): string[] {
@@ -467,7 +521,7 @@ class NativeData extends Reflected {
       }
     }
     if (this.bits !== null && this.bytes !== null) problems.push("a width is in bits or in bytes, not both");
-    return problems;
+    return [...problems, ...typeProblems(this)];
   }
 
   /** Converts a native value to plain data that every text encoding can hold: `bytes` become base64 text, and
@@ -513,11 +567,13 @@ class NativeData extends Reflected {
   }
 }
 
-class NativeBuilder extends NamedBuilder<NativeData> {
+class NativeBuilder extends TypeBuilder<NativeData> {
   protected make(fields: Record<string, unknown>): NativeData {
     return new NativeData(fields["token"] ?? null, { bits: fields["bits"], bytes: fields["bytes"],
       name: fields["name"] as string | null, description: fields["description"] as string | null,
-      parameters: fields["parameters"] as Map<string, ParameterData> | undefined });
+      parameters: fields["parameters"] as Map<string, ParameterData> | undefined,
+      specializes: fields["specializes"] as SpecializationData[] | undefined,
+      specialized_by: fields["specialized_by"] as SpecializationData[] | undefined });
   }
 
   /** A host type: shorthand for the `basic` token of the same name. */
@@ -829,9 +885,12 @@ class ObjectData extends Reflected {
   name: string | null;
   description: string | null;
   parameters: Map<string, ParameterData>;
+  specializes: readonly SpecializationData[];
+  specialized_by: readonly SpecializationData[];
 
   constructor(fields: { properties?: Map<string, PropertyData>; adjacencies?: Map<string, AdjacencyData>; singleton?: string | null;
-    ref?: boolean; name?: string | null; description?: string | null; parameters?: Map<string, ParameterData> } = {}) {
+    ref?: boolean; name?: string | null; description?: string | null; parameters?: Map<string, ParameterData>;
+    specializes?: readonly SpecializationData[]; specialized_by?: readonly SpecializationData[] } = {}) {
     super();
     this.properties = fields.properties ?? new Map();
     this.adjacencies = fields.adjacencies ?? new Map();
@@ -840,6 +899,8 @@ class ObjectData extends Reflected {
     this.name = fields.name ?? null;
     this.description = fields.description ?? null;
     this.parameters = fields.parameters ?? new Map();
+    this.specializes = fields.specializes ?? [];
+    this.specialized_by = fields.specialized_by ?? [];
   }
 
 
@@ -872,11 +933,11 @@ class ObjectData extends Reflected {
         .map((p) => `property ${repr(name)}: ${p}`));
     }
     for (const adjacency of this.adjacencies.values()) problems.push(...adjacency.validate());
-    return problems;
+    return [...problems, ...typeProblems(this)];
   }
 }
 
-class ObjectBuilder extends NamedBuilder<ObjectData> {
+class ObjectBuilder extends TypeBuilder<ObjectData> {
   protected make(fields: Record<string, unknown>): ObjectData {
     return new ObjectData(fields as ConstructorParameters<typeof ObjectData>[0]);
   }
@@ -929,6 +990,254 @@ export namespace OfObject {
   }
 }
 
+// --- OfName, and Specializes: a name for a type, and what is stated about it ---
+
+/** An entry of the relation `Specializes`: every value of `specific` is of `general`. KerML's Specialization, it is a
+ * statement about `specific`; one entry is held by both types, as `specializes` and `specialized_by`. */
+class SpecializationData {
+  specific: AnyData | null;
+  general: AnyData | null;
+  description: string | null;
+
+  constructor(fields: { specific?: AnyData | null; general?: AnyData | null; description?: string | null } = {}) {
+    this.specific = fields.specific ?? null;
+    this.general = fields.general ?? null;
+    this.description = fields.description ?? null;
+  }
+
+  equals(other: unknown): boolean {
+    return other === this;
+  }
+}
+
+class SpecializationBuilder extends Builder<SpecializationData> {
+  protected make(fields: Record<string, unknown>): SpecializationData {
+    return new SpecializationData(fields as ConstructorParameters<typeof SpecializationData>[0]);
+  }
+
+  /** The type specialized by the other, given as itself. */
+  specific(type: Type): SpecializationBuilder {
+    this.state["specific"] = asType(type);
+    return this;
+  }
+
+  /** The type that specializes, given as itself. */
+  general(type: Type): SpecializationBuilder {
+    this.state["general"] = asType(type);
+    return this;
+  }
+}
+
+function isSpecializationData(value: unknown): value is SpecializationData {
+  return value instanceof SpecializationData;
+}
+
+type Ends = "specializes" | "specialized_by";
+
+/** Makes a finalized type's `Specializes` entries its own and held at their far end too. An entry its builder added
+ * links it; one copied from the schema it was cloned from is restated for it where it is the specific type, which the
+ * statement is about, and dropped where it is the general one, a statement about another type. */
+export function _join(schema: Type): Type {
+  const directions: [Ends, "specific" | "general", "specific" | "general", Ends, boolean][] = [
+    ["specializes", "specific", "general", "specialized_by", true], ["specialized_by", "general", "specific", "specializes", false]];
+  for (const [own, near, far, theirs, restate] of directions) {
+    const entries: SpecializationData[] = [];
+    for (let entry of schema[own]) {
+      if (entry[near] !== schema) {
+        if (entry[near] !== null && !restate) continue;
+        entry = new SpecializationData({ [near]: schema, [far]: entry[far], description: entry.description });
+      }
+      const other = entry[far];
+      if (isAnyData(other) && !other[theirs].includes(entry)) other[theirs] = [...other[theirs], entry];
+      entries.push(entry);
+    }
+    schema[own] = entries;
+  }
+  return schema;
+}
+
+/** An entry given as its links, each a type given as itself. */
+function entryOf(links: Readonly<Record<string, unknown>>): SpecializationData {
+  const unknown = Object.keys(links).filter((name) => name !== "specific" && name !== "general").sort();
+  if (unknown.length > 0) {
+    throw new KeyError(`Specializes has no link ${repr(unknown[0])}; its links are ['specific', 'general']`);
+  }
+  if (!("specific" in links) || !("general" in links)) {
+    throw new KeyError("an entry of Specializes links both 'specific' and 'general'");
+  }
+  return new SpecializationData({ specific: asType(links["specific"]), general: asType(links["general"]) });
+}
+
+/** Adds and removes entries of `Specializes`, each given as its links, `{ specific: Circle, general: Shape }`, updating
+ * both types. */
+class SpecializesMutator {
+  insert(...entries: Readonly<Record<string, unknown>>[]): SpecializesMutator {
+    for (const links of entries) {
+      const entry = entryOf(links);
+      const specific = entry.specific as Type;
+      if (!specific.specializes.some((e) => e.general === entry.general)) {
+        specific.specializes = [...specific.specializes, entry];
+        _join(specific);
+      }
+    }
+    return this;
+  }
+
+  remove(...entries: Readonly<Record<string, unknown>>[]): SpecializesMutator {
+    for (const links of entries) {
+      const entry = entryOf(links);
+      const [specific, general] = [entry.specific as Type, entry.general as Type];
+      specific.specializes = specific.specializes.filter((e) => e.general !== general);
+      general.specialized_by = general.specialized_by.filter((e) => e.specific !== specific);
+    }
+    return this;
+  }
+}
+
+/** The relation `Specializes(specific, general)`: every value of `specific` is of `general`. Its entries are added
+ * through either type's builder, `.specializes((e) => e.general(Shape))` or `.specialized_by((e) => e.specific(Circle))`,
+ * or through the relation, `new Specializes.Mutator()`, with the same effect. */
+export namespace Specializes {
+  export const Data = SpecializationData;
+  export type Data = SpecializationData;
+  export const Builder = SpecializationBuilder;
+  export type Builder = SpecializationBuilder;
+  export const Mutator = SpecializesMutator;
+  export type Mutator = SpecializesMutator;
+}
+
+/** A name for a type, and nothing else: its values have no structure of their own. What is stated about it
+ * (`Specializes`) gives it one; until then a value of it is held as its plain data. */
+class NameData extends Reflected {
+  name: string | null;
+  description: string | null;
+  parameters: Map<string, ParameterData>;
+  specializes: readonly SpecializationData[];
+  specialized_by: readonly SpecializationData[];
+
+  constructor(fields: { name?: string | null; description?: string | null; parameters?: Map<string, ParameterData>;
+    specializes?: readonly SpecializationData[]; specialized_by?: readonly SpecializationData[] } = {}) {
+    super();
+    this.name = fields.name ?? null;
+    this.description = fields.description ?? null;
+    this.parameters = fields.parameters ?? new Map();
+    this.specializes = fields.specializes ?? [];
+    this.specialized_by = fields.specialized_by ?? [];
+  }
+
+  equals(other: unknown): boolean {
+    return other === this;
+  }
+
+  validate(): string[] {
+    const problems = [...nameProblems(this.name), ...descriptionProblems(this.description), ...parameterProblems(this.parameters)];
+    if (this.name === null) problems.push("an OfName is a name, so it needs one");
+    return [...problems, ...typeProblems(this)];
+  }
+}
+
+class NameBuilder extends TypeBuilder<NameData> {
+  protected make(fields: Record<string, unknown>): NameData {
+    return new NameData(fields as ConstructorParameters<typeof NameData>[0]);
+  }
+}
+
+function isNameData(value: unknown): value is NameData {
+  return value instanceof NameData;
+}
+
+/** A name for a type, and nothing else: `new OfName.Builder().name("Shape").create()`. */
+export namespace OfName {
+  export const Data = NameData;
+  export type Data = NameData;
+  export const Builder = NameBuilder;
+  export type Builder = NameBuilder;
+  export type Spec = NameData | ((builder: NameBuilder) => NameBuilder);
+  export const Plain = PlainToken;
+  export type Plain = PlainToken;
+  export let Schema: ObjectData;
+
+  export function resolve(spec: Spec): NameData {
+    return resolveSpec(spec, isNameData, () => new NameBuilder());
+  }
+}
+
+/** The types `schema` specializes, directly or through others, nearest first, each once; not `schema` itself. */
+export function supertypes(schema: Type): Type[] {
+  return closure(schema, "specializes", "general");
+}
+
+/** The types that specialize `schema`, directly or through others, nearest first, each once; not `schema` itself. */
+export function subtypes(schema: Type): Type[] {
+  return closure(schema, "specialized_by", "specific");
+}
+
+function closure(schema: Type, own: Ends, far: "specific" | "general"): Type[] {
+  const seen = new Set<unknown>([schema]);
+  const found: Type[] = [];
+  const pending: Type[] = [schema];
+  while (pending.length > 0) {
+    for (const entry of (pending.shift() as Type)[own]) {
+      const other = entry[far];
+      if (isAnyData(other) && !seen.has(other)) {
+        seen.add(other);
+        found.push(other);
+        pending.push(other);
+      }
+    }
+  }
+  return found;
+}
+
+/** The properties stated for values of `schema`: its own, then each supertype's, nearest first. A property stated more
+ * than once has each statement, and a value's property is of every type stated for it. */
+export function properties(schema: Type): Map<string, PropertyData[]> {
+  const stated = new Map<string, PropertyData[]>();
+  for (const type of [schema, ...supertypes(schema)]) {
+    if (type instanceof ObjectData) {
+      for (const [name, prop] of type.properties) stated.set(name, [...stated.get(name) ?? [], prop]);
+    }
+  }
+  return stated;
+}
+
+/** A type, as a finding names it. */
+function label(schema: unknown): string {
+  const name = (schema as { name?: string | null }).name;
+  if (name !== null && name !== undefined) return repr(name);
+  return schema instanceof NativeData ? String(schema.token) : "an unnamed type";
+}
+
+/** Whether no value is of both types, as far as their kinds tell: two natives of different tokens, or a native and an
+ * object. A name, an application or a union may hold anything, as far as this knows. */
+function disjoint(a: unknown, b: unknown): boolean {
+  const [x, y] = [followed(a), followed(b)];
+  if (x instanceof NativeData && y instanceof NativeData) {
+    return !sameToken(x.token, y.token);
+  }
+  return (x instanceof NativeData && y instanceof ObjectData) || (x instanceof ObjectData && y instanceof NativeData);
+}
+
+/** A type's `Specializes` entries link types, and its properties, stated more than once, can be present: a property
+ * whose stated types share no value never is, which is a finding, not a refusal. */
+function typeProblems(schema: Type): string[] {
+  const problems = [
+    ...schema.specializes.filter((e) => !isAnyData(e.general)).map((e) => `specializes: not a type: ${repr(e.general)}`),
+    ...schema.specialized_by.filter((e) => !isAnyData(e.specific)).map((e) => `specialized by: not a type: ${repr(e.specific)}`)];
+  for (const entry of [...schema.specializes, ...schema.specialized_by]) {
+    problems.push(...descriptionProblems(entry.description, "a specialization: "));
+  }
+  for (const [name, stated] of properties(schema)) {
+    const types = stated.map((prop) => prop.type);
+    const pairs = types.flatMap((a, i) => types.slice(i + 1).filter((b) => disjoint(a, b)).map((b) => [a, b] as const));
+    if (pairs.length > 0) {
+      const [a, b] = pairs[0] as readonly [unknown, unknown];
+      problems.push(`property ${repr(name)} can never be present: no value is both ${label(a)} and ${label(b)}`);
+    }
+  }
+  return problems;
+}
+
 // --- OfUnion / OfIntersection ---
 
 /** A named member of a union (a branch) or of an intersection (a part). */
@@ -975,7 +1284,7 @@ function memberProblems(aKind: string, member: string, plural: string, members: 
   const kind = aKind.split(" ")[1];
   const problems = reserved(members.map((m) => m.name));
   if (members.length < 2) problems.push(`${aKind} needs at least two ${plural}`);
-  if (new Set(members.map((m) => kindOf(structure(m.type)))).size > 1) problems.push(`${kind} ${plural} must all be the same kind`);
+  if (new Set(members.map((m) => kindOf(followed(m.type)))).size > 1) problems.push(`${kind} ${plural} must all be the same kind`);
   const seen = new Set<string>();
   members.forEach((m, i) => {
     if (typeof m.name !== "string" || m.name === "") problems.push(`${member} ${i} has no name`);
@@ -988,7 +1297,7 @@ function memberProblems(aKind: string, member: string, plural: string, members: 
 
 /** What tells a value of `schema` apart at run time: a native's host type, or any other schema itself. */
 export function _runtime(schema: unknown): unknown {
-  const found = structure(schema);
+  const found = followed(schema);
   if (found instanceof NativeData) {
     const token = found.token as { format?: unknown; name?: unknown };
     return found.type ?? `token ${String(token.format)}:${String(token.name)}`;
@@ -1013,7 +1322,7 @@ function flatIntersectionProblems(parts: readonly MemberData[]): string[] {
   const problems: string[] = [];
   const seen = new Map<string, string>();
   for (const part of parts) {
-    const schema = structure(part.type);
+    const schema = followed(part.type);
     if (!(schema instanceof ObjectData)) {
       problems.push(`flat intersection: part ${repr(part.name)} is not an object schema`);
       continue;
@@ -1042,14 +1351,20 @@ class UnionData extends Reflected {
   /** Whether a value reads as its branch's value, told apart by type, rather than as an object of one branch. */
   flat: boolean;
 
+  specializes: readonly SpecializationData[];
+  specialized_by: readonly SpecializationData[];
+
   constructor(fields: { branches?: readonly MemberData[]; name?: string | null; description?: string | null;
-    parameters?: Map<string, ParameterData>; flat?: boolean } = {}) {
+    parameters?: Map<string, ParameterData>; flat?: boolean; specializes?: readonly SpecializationData[];
+    specialized_by?: readonly SpecializationData[] } = {}) {
     super();
     this.branches = fields.branches ?? [];
     this.name = fields.name ?? null;
     this.description = fields.description ?? null;
     this.parameters = fields.parameters ?? new Map();
     this.flat = fields.flat ?? false;
+    this.specializes = fields.specializes ?? [];
+    this.specialized_by = fields.specialized_by ?? [];
   }
 
   /** The branches by name: a union value is an object holding exactly one of them. */
@@ -1063,11 +1378,12 @@ class UnionData extends Reflected {
 
   validate(): string[] {
     return [...nameProblems(this.name), ...descriptionProblems(this.description), ...parameterProblems(this.parameters),
-      ...memberProblems("a union", "branch", "branches", this.branches), ...(this.flat ? flatUnionProblems(this.branches) : [])];
+      ...memberProblems("a union", "branch", "branches", this.branches), ...(this.flat ? flatUnionProblems(this.branches) : []),
+      ...typeProblems(this)];
   }
 }
 
-class UnionBuilder extends NamedBuilder<UnionData> {
+class UnionBuilder extends TypeBuilder<UnionData> {
   protected make(fields: Record<string, unknown>): UnionData {
     return new UnionData(fields as ConstructorParameters<typeof UnionData>[0]);
   }
@@ -1113,14 +1429,20 @@ class IntersectionData extends Reflected {
   /** Whether a value reads its parts' properties as its own, rather than as an object of its parts. */
   flat: boolean;
 
+  specializes: readonly SpecializationData[];
+  specialized_by: readonly SpecializationData[];
+
   constructor(fields: { parts?: readonly MemberData[]; name?: string | null; description?: string | null;
-    parameters?: Map<string, ParameterData>; flat?: boolean } = {}) {
+    parameters?: Map<string, ParameterData>; flat?: boolean; specializes?: readonly SpecializationData[];
+    specialized_by?: readonly SpecializationData[] } = {}) {
     super();
     this.parts = fields.parts ?? [];
     this.name = fields.name ?? null;
     this.description = fields.description ?? null;
     this.parameters = fields.parameters ?? new Map();
     this.flat = fields.flat ?? false;
+    this.specializes = fields.specializes ?? [];
+    this.specialized_by = fields.specialized_by ?? [];
   }
 
   /** The parts by name: an intersection value is an object holding every one of them. */
@@ -1134,11 +1456,12 @@ class IntersectionData extends Reflected {
 
   validate(): string[] {
     return [...nameProblems(this.name), ...descriptionProblems(this.description), ...parameterProblems(this.parameters),
-      ...memberProblems("an intersection", "part", "parts", this.parts), ...(this.flat ? flatIntersectionProblems(this.parts) : [])];
+      ...memberProblems("an intersection", "part", "parts", this.parts), ...(this.flat ? flatIntersectionProblems(this.parts) : []),
+      ...typeProblems(this)];
   }
 }
 
-class IntersectionBuilder extends NamedBuilder<IntersectionData> {
+class IntersectionBuilder extends TypeBuilder<IntersectionData> {
   protected make(fields: Record<string, unknown>): IntersectionData {
     return new IntersectionData(fields as ConstructorParameters<typeof IntersectionData>[0]);
   }
@@ -1187,14 +1510,20 @@ class ApplyData extends Reflected {
   description: string | null;
   parameters: Map<string, ParameterData>;
 
+  specializes: readonly SpecializationData[];
+  specialized_by: readonly SpecializationData[];
+
   constructor(fields: { of?: AnyData | null; arguments?: Map<string, unknown>; name?: string | null; description?: string | null;
-    parameters?: Map<string, ParameterData> } = {}) {
+    parameters?: Map<string, ParameterData>; specializes?: readonly SpecializationData[];
+    specialized_by?: readonly SpecializationData[] } = {}) {
     super();
     this.of = fields.of ?? null;
     this.arguments = fields.arguments ?? new Map();
     this.name = fields.name ?? null;
     this.description = fields.description ?? null;
     this.parameters = fields.parameters ?? new Map();
+    this.specializes = fields.specializes ?? [];
+    this.specialized_by = fields.specialized_by ?? [];
   }
 
   equals(other: unknown): boolean {
@@ -1204,13 +1533,13 @@ class ApplyData extends Reflected {
   validate(): string[] {
     const problems = [...nameProblems(this.name), ...descriptionProblems(this.description), ...parameterProblems(this.parameters)];
     if (!isAnyData(this.of)) return [...problems, `an application applies a schema, got ${repr(this.of)}`];
-    if (structure(this) === null) return [...problems, "an application cannot apply itself"];
+    if (followed(this) === null) return [...problems, "an application cannot apply itself"];
     for (const [name, value] of this.arguments) {
       const parameter = this.of.parameters.get(name);
       if (parameter === undefined) problems.push(`the applied schema has no parameter ${repr(name)}`);
       else problems.push(...argumentProblems(parameter, value).map((p) => `argument ${repr(name)}: ${p}`));
     }
-    return [...problems, ...validateSchema(this.of).map((problem) => `of: ${problem}`)];
+    return [...problems, ...validateSchema(this.of).map((problem) => `of: ${problem}`), ...typeProblems(this)];
   }
 }
 
@@ -1224,8 +1553,23 @@ function argumentProblems(parameter: ParameterData, value: unknown): string[] {
 
 /** The schema that gives a type its structure: an application's applied schema (followed through applications), else
  * the schema itself; null for an application that applies itself. Data of an application is data of its applied
- * schema. */
+ * schema. A name gives its values none: they are held as plain data, as a native's of a token this implementation
+ * cannot read, so its structure is such a native, whose token is the name (`OfName.Plain`). */
 export function structure<T>(schema: T): T | AnyData | null {
+  const found = followed(schema);
+  if (!(found instanceof NameData)) return found;
+  let plain = PLAIN.get(found);
+  if (plain === undefined) {
+    plain = new NativeData(new PlainToken("name", found.name as string));
+    PLAIN.set(found, plain);
+  }
+  return plain;
+}
+
+const PLAIN = new WeakMap<NameData, NativeData>();
+
+/** `structure`, leaving a name as it is. */
+function followed<T>(schema: T): T | AnyData | null {
   const seen = new Set<unknown>();
   let current: unknown = schema;
   while (current instanceof ApplyData) {
@@ -1278,7 +1622,7 @@ export function equivalent(a: unknown, b: unknown, evaluate: Evaluate | null = n
   return pairs.some((pair) => pair.includes(UNKNOWN)) ? null : true;
 }
 
-class ApplyBuilder extends NamedBuilder<ApplyData> {
+class ApplyBuilder extends TypeBuilder<ApplyData> {
   protected make(fields: Record<string, unknown>): ApplyData {
     return new ApplyData(fields as ConstructorParameters<typeof ApplyData>[0]);
   }
@@ -1323,10 +1667,10 @@ export namespace OfApply {
 
 // --- Types ---
 
-type AnyData = NativeData | ObjectData | UnionData | IntersectionData | ApplyData;
+type AnyData = NativeData | ObjectData | NameData | UnionData | IntersectionData | ApplyData;
 
 function isAnyData(value: unknown): value is AnyData {
-  return value instanceof NativeData || value instanceof ObjectData || value instanceof UnionData ||
+  return value instanceof NativeData || value instanceof ObjectData || value instanceof NameData || value instanceof UnionData ||
     value instanceof IntersectionData || value instanceof ApplyData;
 }
 
@@ -1342,7 +1686,7 @@ function validateSchema(schema: unknown): string[] {
 /** The schemas of the values a value of `schema` holds: a value object's properties, a union's branches, an
  * intersection's parts, through applications. */
 function membersOf(type: unknown): unknown[] {
-  const schema = structure(type);
+  const schema = followed(type);
   return schema instanceof ObjectData || schema instanceof UnionData || schema instanceof IntersectionData
     ? [...schema.properties.values()].map((member) => member.type) : [];
 }
@@ -1351,7 +1695,7 @@ function membersOf(type: unknown): unknown[] {
  * not a reference object schema; nor are the schemas of the objects a union or an intersection holds. `seen` holds the
  * schemas on the way, so that one that holds itself is checked once. */
 function embeddedProblems(type: unknown, seen: ReadonlySet<unknown> = new Set()): string[] {
-  const schema = structure(type);
+  const schema = followed(type);
   if (schema instanceof ObjectData) return schema.ref ? ["a reference object schema cannot be a property's type"] : [];
   if (seen.has(schema)) return [];
   const inner = new Set([...seen, schema]);
@@ -1404,9 +1748,12 @@ const FormSchema = new ObjectBuilder().properties(namedText("dialect"), namedTex
 new ObjectBuilder(FormSchema).relations(listing("arguments", [["term", FormSchema]])).update();
 const WidthTerms = new ObjectBuilder().properties((p) => p.name("bits").of(FormSchema), (p) => p.name("bytes").of(FormSchema))
   .create();
+const SpecializesListing = listing("specializes", [["general", AnySchema], ["description", Text]]);
 const NativeSchema = new ObjectBuilder().name("Schemas.Native").properties(
   namedText("name"), namedText("format"), namedText("token"), (p) => p.name("bits").of(Int), (p) => p.name("bytes").of(Int),
-  (p) => p.name("terms").of(WidthTerms), namedText("description")).relations(Parameters).create();
+  (p) => p.name("terms").of(WidthTerms), namedText("description")).relations(Parameters, SpecializesListing).create();
+const NameSchema = new ObjectBuilder().name("Schemas.Name").properties(namedText("name"), namedText("description"))
+  .relations(Parameters, SpecializesListing).create();
 const ClauseSchema = new ObjectBuilder().relations(listing("names", [["name", Text]])).create();
 const RelationSchema = new ObjectBuilder().name("Schemas.Relation").properties(namedText("name"), namedText("description"))
   .relations(Parameters, listing("links", [["name", Text]]), listing("properties", MEMBER),
@@ -1415,17 +1762,18 @@ const RelationRef = new UnionBuilder().branches((b) => b.name("relation").of(Rel
   (b) => b.name("named").of(NamedSchema)).create();
 const ObjectSchema = new ObjectBuilder().name("Schemas.Object").properties(
   namedText("name"), namedText("singleton"), (p) => p.name("ref").of(Bool), namedText("description"))
-  .relations(Parameters, listing("properties", MEMBER),
+  .relations(Parameters, SpecializesListing, listing("properties", MEMBER),
     listing("adjacencies", [["name", Text], ["relation", RelationRef], ["me", Text], ["description", Text]])).create();
 const Flat = (p: PropertyBuilder) => p.name("flat").of(Bool);
 const UnionSchema = new ObjectBuilder().name("Schemas.Union").properties(namedText("name"), Flat, namedText("description"))
-  .relations(Parameters, listing("branches", MEMBER)).create();
+  .relations(Parameters, SpecializesListing, listing("branches", MEMBER)).create();
 const IntersectionSchema = new ObjectBuilder().name("Schemas.Intersection").properties(
-  namedText("name"), Flat, namedText("description")).relations(Parameters, listing("parts", MEMBER)).create();
+  namedText("name"), Flat, namedText("description")).relations(Parameters, SpecializesListing, listing("parts", MEMBER)).create();
 const ApplySchema = new ObjectBuilder().name("Schemas.Apply").properties(
   namedText("name"), (p) => p.name("of").of(AnySchema), namedText("description")).relations(
-  Parameters, listing("arguments", [["name", Text], ["value", NativeValue], ["term", FormSchema]])).create();
-const KIND_SCHEMAS: [string, ObjectData][] = [["native", NativeSchema], ["object", ObjectSchema], ["union", UnionSchema],
+  Parameters, SpecializesListing, listing("arguments", [["name", Text], ["value", NativeValue], ["term", FormSchema]])).create();
+const KIND_SCHEMAS: [string, ObjectData][] = [["native", NativeSchema], ["object", ObjectSchema], ["name", NameSchema],
+  ["union", UnionSchema],
   ["intersection", IntersectionSchema], ["apply", ApplySchema]];
 const kindBranches = KIND_SCHEMAS.map(([name, schema]) => (b: MemberBuilder) => b.name(name).of(schema));
 new UnionBuilder(AnySchema).branches(...kindBranches, (b) => b.name("named").of(NamedSchema)).update();
@@ -1435,12 +1783,13 @@ OfNative.Schema = NativeSchema;
 OfRelation.Schema = RelationSchema;
 OfRelation.Ref = RelationRef;
 OfObject.Schema = ObjectSchema;
+OfName.Schema = NameSchema;
 OfUnion.Schema = UnionSchema;
 OfIntersection.Schema = IntersectionSchema;
 OfApply.Schema = ApplySchema;
 Form.Schema = FormSchema;
 Form.Value = NativeValue;
-const KIND_NAMES = new Map<unknown, string>([[NativeData, "Schemas.Native"], [ObjectData, "Schemas.Object"],
+const KIND_NAMES = new Map<unknown, string>([[NativeData, "Schemas.Native"], [ObjectData, "Schemas.Object"], [NameData, "Schemas.Name"],
   [UnionData, "Schemas.Union"], [IntersectionData, "Schemas.Intersection"],
   [ApplyData, "Schemas.Apply"], [RelationData, "Schemas.Relation"]]);
 

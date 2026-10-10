@@ -104,32 +104,36 @@ class _Writer:
 
     def _contents(self, schema: Any) -> Definition:
         parameters = self._members(schema.parameters.values()) if hasattr(schema, "parameters") else []
+        specializes = [_present(general=self.reference(entry.general), description=entry.description)
+                       for entry in getattr(schema, "specializes", ())]
         if isinstance(schema, Schemas.OfNative.Data):
             if not isinstance(schema.token, Schemas.OfNative.Token):
                 raise TypeError(f"unsupported native type {schema.token!r}")
-            return _kind_of("native", parameters=parameters, format=schema.token.format, token=schema.token.name,
+            return _kind_of("native", parameters=parameters, specializes=specializes, format=schema.token.format, token=schema.token.name,
                             bits=_literal(schema.bits), bytes=_literal(schema.bytes),
                             terms=_terms(bits=schema.bits, bytes=schema.bytes), description=schema.description)
         if isinstance(schema, Schemas.OfObject.Data):
             adjacencies = [_present(name=name, relation=self.reference(adjacency.relation), me=adjacency.me,
                                     description=adjacency.description)
                            for name, adjacency in schema.adjacencies.items()]
-            return _kind_of("object", parameters=parameters, properties=self._members(schema.properties.values()),
+            return _kind_of("object", parameters=parameters, specializes=specializes, properties=self._members(schema.properties.values()),
                             adjacencies=adjacencies,
                             singleton=schema.singleton, ref=schema.ref, description=schema.description)
+        if isinstance(schema, Schemas.OfName.Data):
+            return _kind_of("name", parameters=parameters, specializes=specializes, description=schema.description)
         if isinstance(schema, Schemas.OfRelation.Data):
             return _kind_of("relation", parameters=parameters, links=[{"name": link} for link in schema.links],
                             properties=self._members(schema.properties.values()),
                             uniques=[{"clause": _present(names=[{"name": name} for name in sorted(unique)])}
                                      for unique in schema.uniques], description=schema.description)
         if isinstance(schema, Schemas.OfUnion.Data):
-            return _kind_of("union", parameters=parameters, branches=self._members(schema.branches),
+            return _kind_of("union", parameters=parameters, specializes=specializes, branches=self._members(schema.branches),
                             flat=schema.flat or None, description=schema.description)
         if isinstance(schema, Schemas.OfIntersection.Data):
-            return _kind_of("intersection", parameters=parameters, parts=self._members(schema.parts),
+            return _kind_of("intersection", parameters=parameters, specializes=specializes, parts=self._members(schema.parts),
                             flat=schema.flat or None, description=schema.description)
         if isinstance(schema, Schemas.OfApply.Data):
-            return _kind_of("apply", parameters=parameters, of=self.reference(schema.of),
+            return _kind_of("apply", parameters=parameters, specializes=specializes, of=self.reference(schema.of),
                             arguments=_arguments(schema.arguments), description=schema.description)
         raise TypeError(f"not a schema: {schema!r}")
 
@@ -186,7 +190,8 @@ def _present(**contents: Any) -> dict[str, Any]:
 # --- Plain data to schemas ---
 
 
-_BLANK = {"native": Schemas.OfNative.Data, "object": Schemas.OfObject.Data, "relation": Schemas.OfRelation.Data,
+_BLANK = {"native": Schemas.OfNative.Data, "object": Schemas.OfObject.Data, "name": Schemas.OfName.Data,
+          "relation": Schemas.OfRelation.Data,
           "union": Schemas.OfUnion.Data, "intersection": Schemas.OfIntersection.Data, "apply": Schemas.OfApply.Data}
 
 
@@ -268,6 +273,9 @@ class _Reader:
         schema.description = body.get("description")
         schema.parameters = {p.name: p for p in self._members(body.get("parameters", []), Schemas.OfParameter.Data, "parameter")}
         properties = self._members(body.get("properties", []), Schemas.OfProperty.Data, "property")
+        if kind != "relation":
+            schema.specializes = tuple(Schemas.Specializes.Data(schema, self.type(entry["general"]), entry.get("description"))
+                                       for entry in body.get("specializes", []))
         if kind == "native":
             schema.token = Schemas.OfNative.Token(body["format"], body["token"])
             schema.bits, schema.bytes = self._slot(body, "bits"), self._slot(body, "bytes")
@@ -290,10 +298,10 @@ class _Reader:
         elif kind == "intersection":
             schema.parts = tuple(self._members(body.get("parts", []), Schemas.OfIntersection.Part, "part"))
             schema.flat = body.get("flat", False)
-        else:
+        elif kind == "apply":
             schema.of = self.type(body["of"])
             schema.arguments = self.arguments(body.get("arguments", []))
-        return schema
+        return schema if kind == "relation" else Schemas._join(schema)
 
     def arguments(self, plain: list[dict[str, Any]]) -> dict[str, Any]:
         """The arguments a plain form describes, by name: native values, or terms."""

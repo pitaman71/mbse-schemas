@@ -19,6 +19,8 @@ How to express an interface or data model with the schema elements. The same mod
 | Dictionary, associative array, sparse tensor (values by key) | the same with a key property and `unique` over the value: `.properties(text("key"), text("value")).unique("value")`; the key may be a native or a value object (e.g. `{row, col}`), and several properties (`i`, `j`) key a matrix |
 | Fixed-size array, dense tensor dimension | a list keyed by an integer property; its bounds are a constraint on that property's type, which is planned |
 | Ordered list of shared objects | relation with an index property: `.links("owner", "item").properties(index).unique("owner", "index")` |
+| A type named before it is defined, an abstract type, a placeholder refined later | `OfName`: a name and nothing else (`S.OfName.Builder().name("Shape")`); what specializes it gives it shape. A value of it is held as its plain data for now |
+| Generalization, specialization, inheritance (SysML `:>`, UML generalization) | `Specializes`, stated on the specific type: `.specializes(lambda e: e.general(Vehicle))`, seen from the general one as `specialized_by`; `S.properties(Car)` are its own and its supertypes', and validation reports a property whose stated types share no value. Data read and written through supertypes is not yet |
 | Tagged union, variant, `oneOf`, `xsd:choice` | `OfUnion`: named, same-kind branches; a value holds exactly one |
 | Mixin, aspect, `allOf` | `OfIntersection`: named, same-kind parts; a value holds every one. Supported for property values. Objects with identity composed from aspects are not yet |
 | Singleton, global registry | `OfObject.Builder().singleton("Name")`, usually with a directory relation |

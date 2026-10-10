@@ -495,6 +495,20 @@ objects:
               named:
                 name: Holding
             me: deck
+    - name: Disc
+      schema:
+        object:
+          specializes:
+          - general:
+              named:
+                name: Shape
+            description: A round one
+          properties:
+          - name: r
+            type:
+              native:
+                format: basic
+                token: float
     - name: Grid
       schema:
         object:
@@ -650,6 +664,10 @@ objects:
               named:
                 name: Mentorship
             me: mentee
+    - name: Shape
+      schema:
+        name:
+          description: Anything with an outline
     - name: Size
       schema:
         native:

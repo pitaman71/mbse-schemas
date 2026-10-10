@@ -278,10 +278,13 @@ def build():
     Marked = S.OfIntersection.Builder().name("Marked").parts(
         lambda b: b.name("when").of(S.OfObject.Builder().properties(_text("at", int)).create()),
         lambda b: b.name("who").of(S.OfObject.Builder().properties(_text("by")).create())).flat().create()
+    Shape = S.OfName.Builder().name("Shape").description("Anything with an outline").create()
+    Disc = S.OfObject.Builder().name("Disc").specializes(lambda e: e.general(Shape).description("A round one")).properties(
+        _text("r", float)).create()
     schemas = [S.OfNative.resolve(lambda n: n.name("Int32").type(int).bits(32)),
                S.OfNative.resolve(lambda n: n.name("Size").token("ccpp", "size_t").bytes(8)),
                Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,
-               Word, Grid, Square, Tricky, Applied, Choice, Marked]
+               Word, Grid, Square, Tricky, Applied, Choice, Marked, Shape, Disc]
     module = Modules.module(store, schemas)
 
     return {

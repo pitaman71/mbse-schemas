@@ -26,6 +26,13 @@ The schema elements include:
                reference objects. An `OfObject` schema may declare
                a singleton global name; that single instance is created implicitly, must always exist, and is referenced
                by its global name. Properties are optional: nothing is mandatory except as specified by a constraint.
+- `OfName` : a name for a type, and nothing else. What specializes it gives it shape; until then a value of it is held as
+             its plain data.
+- `Specializes` : the relation `Specializes(specific, general)`, every value of `specific` is of `general` (KerML's
+                  Specialization). An entry is stated on either type's builder (`.specializes(lambda e:
+                  e.general(Shape))`, `.specialized_by(lambda e: e.specific(Circle))`) or through
+                  `Specializes.Mutator()`, and held by both. `Schemas.properties(t)` are a type's own and its
+                  supertypes'; validation reports a property whose stated types share no value.
 - `OfRelation` : describes a relationship between objects (must be objects not values)
                  with a named link for each linked object. No particular cardinality
                  is assumed unless declared by `unique` clauses (see Cardinality below). Relations completely subsume maps/dictionaries and pointers: since entries

@@ -33,6 +33,11 @@ from .Visitors import Native, Number
 
 __all__ = [
     "Type",
+    "OfName",
+    "Specializes",
+    "supertypes",
+    "subtypes",
+    "properties",
     "OfNative",
     "OfProperty",
     "OfObject",
@@ -114,6 +119,32 @@ class _NamedBuilder(_Builder[D]):
             parameter = _resolve(spec, _ParameterData, _ParameterBuilder)
             parameters[parameter.name] = parameter
         return self
+
+
+class _TypeBuilder(_NamedBuilder[D]):
+    """A builder of a type, which may state what it specializes and what specializes it: entries of `Specializes`,
+    held by both types they link once the builder is finalized."""
+
+    def specializes(self, *specs: Callable[[_SpecializationBuilder], _SpecializationBuilder]) -> Any:
+        """Every value of this type is of each `general`: `.specializes(lambda e: e.general(Shape))`."""
+        self._fields["specializes"] = (*self._fields.get("specializes", ()),
+                                       *(_resolve(spec, _SpecializationData, _SpecializationBuilder) for spec in specs))
+        return self
+
+    def specialized_by(self, *specs: Callable[[_SpecializationBuilder], _SpecializationBuilder]) -> Any:
+        """Every value of each `specific` is of this type: `.specialized_by(lambda e: e.specific(Circle))`."""
+        self._fields["specialized_by"] = (*self._fields.get("specialized_by", ()),
+                                          *(_resolve(spec, _SpecializationData, _SpecializationBuilder) for spec in specs))
+        return self
+
+    def create(self) -> D:
+        return _join(super().create())
+
+    def clone(self) -> D:
+        return _join(super().clone())
+
+    def update(self) -> D:
+        return _join(super().update())
 
 
 _DOTTED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
@@ -295,6 +326,14 @@ class _Token:
         return f"the {self.format} type {self.name!r}"
 
 
+@dataclass(frozen=True)
+class _Plain(_Token):
+    """The token of a name's values, held as plain data: a name gives them no type of its own."""
+
+    def __str__(self) -> str:
+        return f"the name {self.name!r}"
+
+
 _HOSTS = {_Token(fmt, name): host for host, name in _BASIC_NAMES.items() for fmt in (BASIC, PYTHON3)}
 """The host types of the tokens this implementation reads: the `basic` ones, and its own format's."""
 
@@ -310,12 +349,16 @@ class _NativeData(_Reflected):
     name: str | None
     description: str | None
     parameters: dict[str, _ParameterData]
+    specializes: tuple[_SpecializationData, ...]
+    specialized_by: tuple[_SpecializationData, ...]
 
     def __init__(self, token: Any = None, bits: Any = None, bytes: Any = None, name: str | None = None,
-                 description: str | None = None, parameters: dict[str, _ParameterData] | None = None):
+                 description: str | None = None, parameters: dict[str, _ParameterData] | None = None,
+                 specializes: tuple[_SpecializationData, ...] = (), specialized_by: tuple[_SpecializationData, ...] = ()):
         self.token = _Token(BASIC, _BASIC_NAMES[token]) if isinstance(token, type) and token in _BASIC_NAMES else token
         self.bits, self.bytes, self.name, self.description = bits, bytes, name, description
         self.parameters = {} if parameters is None else parameters
+        self.specializes, self.specialized_by = specializes, specialized_by
 
     @property
     def type(self) -> type[Native] | None:
@@ -344,7 +387,7 @@ class _NativeData(_Reflected):
                 problems.append(f"a width in {unit} must be a positive int or a term, got {width!r}")
         if self.bits is not None and self.bytes is not None:
             problems.append("a width is in bits or in bytes, not both")
-        return problems
+        return problems + _type_problems(self)
 
     def to_plain(self, value: Native) -> Any:
         """Converts a native value to plain data that every text encoding can hold: `bytes` become base64 text, and
@@ -402,7 +445,7 @@ def is_plain(value: Any) -> bool:
     return value is None or type(value) in (bool, int, float, str, Number)
 
 
-class _NativeBuilder(_NamedBuilder[_NativeData]):
+class _NativeBuilder(_TypeBuilder[_NativeData]):
     _data = _NativeData
 
     def type(self, native: type[Native]) -> _NativeBuilder:
@@ -633,6 +676,8 @@ class _ObjectData(_Reflected):
     name: str | None = None
     description: str | None = None
     parameters: dict[str, _ParameterData] = field(default_factory=dict)
+    specializes: tuple[_SpecializationData, ...] = ()
+    specialized_by: tuple[_SpecializationData, ...] = ()
 
     def validate(self) -> list[str]:
         """The schema's problems. A value object schema may hold itself, through a property or an entry: its problems
@@ -658,10 +703,10 @@ class _ObjectData(_Reflected):
                          + _description_problems(prop.description)]
         for adjacency in self.adjacencies.values():
             problems += adjacency.validate()
-        return problems
+        return problems + _type_problems(self)
 
 
-class _ObjectBuilder(_NamedBuilder[_ObjectData]):
+class _ObjectBuilder(_TypeBuilder[_ObjectData]):
     _data = _ObjectData
 
     def properties(self, *specs: OfProperty.Spec) -> _ObjectBuilder:
@@ -697,6 +742,193 @@ class OfObject:
     @staticmethod
     def resolve(spec: OfObject.Spec) -> _ObjectData:
         return _resolve(spec, _ObjectData, _ObjectBuilder)
+
+
+# --- OfName, and Specializes: a name for a type, and what is stated about it ---
+
+
+@dataclass(eq=False)
+class _SpecializationData:
+    """An entry of the relation `Specializes`: every value of `specific` is of `general`. KerML's Specialization, it is
+    a statement about `specific`; one entry is held by both types, as `specializes` and `specialized_by`."""
+
+    specific: Any = None  # Type
+    general: Any = None  # Type
+    description: str | None = None
+
+
+class _SpecializationBuilder(_Builder[_SpecializationData]):
+    _data = _SpecializationData
+
+    def specific(self, type: Type) -> _SpecializationBuilder:
+        """The type specialized by the other, given as itself."""
+        self._fields["specific"] = _type(type)
+        return self
+
+    def general(self, type: Type) -> _SpecializationBuilder:
+        """The type that specializes, given as itself."""
+        self._fields["general"] = _type(type)
+        return self
+
+
+def _join(schema: Any) -> Any:
+    """Makes a finalized type's `Specializes` entries its own and held at their far end too. An entry its builder added
+    links it; one copied from the schema it was cloned from is restated for it where it is the specific type, which
+    the statement is about, and dropped where it is the general one, a statement about another type."""
+    for own, near, far, theirs, restate in (("specializes", "specific", "general", "specialized_by", True),
+                                            ("specialized_by", "general", "specific", "specializes", False)):
+        entries = []
+        for entry in getattr(schema, own):
+            if getattr(entry, near) is not schema:
+                if getattr(entry, near) is not None and not restate:
+                    continue
+                entry = _SpecializationData(**{near: schema, far: getattr(entry, far)}, description=entry.description)
+            other = getattr(entry, far)
+            if isinstance(other, _KINDS) and not any(e is entry for e in getattr(other, theirs)):
+                setattr(other, theirs, (*getattr(other, theirs), entry))
+            entries.append(entry)
+        setattr(schema, own, tuple(entries))
+    return schema
+
+
+class Specializes:
+    """The relation `Specializes(specific, general)`: every value of `specific` is of `general`. Its entries are added
+    through either type's builder, `.specializes(lambda e: e.general(Shape))` or `.specialized_by(lambda e:
+    e.specific(Circle))`, or through the relation, `Specializes.Mutator()`, with the same effect."""
+
+    Data = _SpecializationData
+    Builder = _SpecializationBuilder
+
+    class Mutator:
+        """Adds and removes entries of `Specializes`, each given as its links, `{'specific': Circle, 'general': Shape}`,
+        updating both types."""
+
+        def insert(self, *entries: Mapping[str, Any]) -> Specializes.Mutator:
+            for links in entries:
+                entry = _entry(links)
+                if not any(e.general is entry.general for e in entry.specific.specializes):
+                    entry.specific.specializes = (*entry.specific.specializes, entry)
+                    _join(entry.specific)
+            return self
+
+        def remove(self, *entries: Mapping[str, Any]) -> Specializes.Mutator:
+            for links in entries:
+                entry = _entry(links)
+                entry.specific.specializes = tuple(e for e in entry.specific.specializes if e.general is not entry.general)
+                entry.general.specialized_by = tuple(e for e in entry.general.specialized_by
+                                                     if e.specific is not entry.specific)
+            return self
+
+
+def _entry(links: Mapping[str, Any]) -> _SpecializationData:
+    """An entry given as its links, each a type given as itself."""
+    unknown = sorted(set(links) - {"specific", "general"})
+    if unknown:
+        raise KeyError(f"Specializes has no link {unknown[0]!r}; its links are ['specific', 'general']")
+    if set(links) != {"specific", "general"}:
+        raise KeyError("an entry of Specializes links both 'specific' and 'general'")
+    return _SpecializationData(_type(links["specific"]), _type(links["general"]))
+
+
+@dataclass(eq=False)
+class _NameData(_Reflected):
+    """A name for a type, and nothing else: its values have no structure of their own. What is stated about it
+    (`Specializes`) gives it one; until then a value of it is held as its plain data."""
+
+    name: str | None = None
+    description: str | None = None
+    parameters: dict[str, _ParameterData] = field(default_factory=dict)
+    specializes: tuple[_SpecializationData, ...] = ()
+    specialized_by: tuple[_SpecializationData, ...] = ()
+
+    def validate(self) -> list[str]:
+        problems = _name_problems(self.name) + _description_problems(self.description) + _parameter_problems(self.parameters)
+        if self.name is None:
+            problems.append("an OfName is a name, so it needs one")
+        return problems + _type_problems(self)
+
+
+class _NameBuilder(_TypeBuilder[_NameData]):
+    _data = _NameData
+
+
+class OfName:
+    """A name for a type, and nothing else: `OfName.Builder().name('Shape').create()`."""
+
+    Data = _NameData
+    Builder = _NameBuilder
+    Spec = _NameData | Callable[[_NameBuilder], _NameBuilder]
+    Plain = _Plain
+
+    @staticmethod
+    def resolve(spec: OfName.Spec) -> _NameData:
+        return _resolve(spec, _NameData, _NameBuilder)
+
+
+def supertypes(schema: Any) -> list[Any]:
+    """The types `schema` specializes, directly or through others, nearest first, each once; not `schema` itself."""
+    return _closure(schema, "specializes", "general")
+
+
+def subtypes(schema: Any) -> list[Any]:
+    """The types that specialize `schema`, directly or through others, nearest first, each once; not `schema` itself."""
+    return _closure(schema, "specialized_by", "specific")
+
+
+def _closure(schema: Any, own: str, far: str) -> list[Any]:
+    seen, found, pending = {id(schema)}, [], [schema]
+    while pending:
+        for entry in getattr(pending.pop(0), own):
+            other = getattr(entry, far)
+            if isinstance(other, _KINDS) and id(other) not in seen:
+                seen.add(id(other))
+                found.append(other)
+                pending.append(other)
+    return found
+
+
+def properties(schema: Any) -> dict[str, tuple[Any, ...]]:
+    """The properties stated for values of `schema`: its own, then each supertype's, nearest first. A property stated
+    more than once has each statement, and a value's property is of every type stated for it."""
+    stated: dict[str, tuple[Any, ...]] = {}
+    for type_ in [schema, *supertypes(schema)]:
+        if isinstance(type_, _ObjectData):
+            for name, prop in type_.properties.items():
+                stated[name] = (*stated.get(name, ()), prop)
+    return stated
+
+
+def _label(schema: Any) -> str:
+    """A type, as a finding names it."""
+    if getattr(schema, "name", None) is not None:
+        return repr(schema.name)
+    return str(schema.token) if isinstance(schema, _NativeData) else "an unnamed type"
+
+
+def _disjoint(a: Any, b: Any) -> bool:
+    """Whether no value is of both types, as far as their kinds tell: two natives of different tokens, or a native and
+    an object. A name, an application or a union may hold anything, as far as this knows."""
+    a, b = _structure(a), _structure(b)
+    if isinstance(a, _NativeData) and isinstance(b, _NativeData):
+        return a.token != b.token
+    return isinstance(a, _NativeData) and isinstance(b, _ObjectData) or isinstance(a, _ObjectData) and isinstance(b, _NativeData)
+
+
+def _type_problems(schema: Any) -> list[str]:
+    """A type's `Specializes` entries link types, and its properties, stated more than once, can be present: a
+    property whose stated types share no value never is, which is a finding, not a refusal."""
+    problems = [f"specializes: not a type: {e.general!r}" for e in schema.specializes if not isinstance(e.general, _KINDS)]
+    problems += [f"specialized by: not a type: {e.specific!r}" for e in schema.specialized_by
+                 if not isinstance(e.specific, _KINDS)]
+    for entry in (*schema.specializes, *schema.specialized_by):
+        problems += _description_problems(entry.description, "a specialization: ")
+    for name, stated in properties(schema).items():
+        types = [prop.type for prop in stated]
+        pairs = [(a, b) for i, a in enumerate(types) for b in types[i + 1:] if _disjoint(a, b)]
+        if pairs:
+            a, b = pairs[0]
+            problems.append(f"property {name!r} can never be present: no value is both {_label(a)} and {_label(b)}")
+    return problems
 
 
 # --- OfUnion / OfIntersection ---
@@ -791,6 +1023,8 @@ class _UnionData(_Reflected):
     parameters: dict[str, _ParameterData] = field(default_factory=dict)
     flat: bool = False
     """Whether a value reads as its branch's value, told apart by type, rather than as an object of one branch."""
+    specializes: tuple[_SpecializationData, ...] = ()
+    specialized_by: tuple[_SpecializationData, ...] = ()
 
     @property
     def properties(self) -> dict[str, _MemberData]:
@@ -800,10 +1034,10 @@ class _UnionData(_Reflected):
     def validate(self) -> list[str]:
         return (_name_problems(self.name) + _description_problems(self.description) + _parameter_problems(self.parameters)
                 + _member_problems("a union", "branch", "branches", self.branches)
-                + (_flat_union_problems(self.branches) if self.flat else []))
+                + (_flat_union_problems(self.branches) if self.flat else []) + _type_problems(self))
 
 
-class _UnionBuilder(_NamedBuilder[_UnionData]):
+class _UnionBuilder(_TypeBuilder[_UnionData]):
     _data = _UnionData
 
     def branches(self, *specs: Callable[[_MemberBuilder], _MemberBuilder]) -> _UnionBuilder:
@@ -836,6 +1070,8 @@ class _IntersectionData(_Reflected):
     parameters: dict[str, _ParameterData] = field(default_factory=dict)
     flat: bool = False
     """Whether a value reads its parts' properties as its own, rather than as an object of its parts."""
+    specializes: tuple[_SpecializationData, ...] = ()
+    specialized_by: tuple[_SpecializationData, ...] = ()
 
     @property
     def properties(self) -> dict[str, _MemberData]:
@@ -845,10 +1081,10 @@ class _IntersectionData(_Reflected):
     def validate(self) -> list[str]:
         return (_name_problems(self.name) + _description_problems(self.description) + _parameter_problems(self.parameters)
                 + _member_problems("an intersection", "part", "parts", self.parts)
-                + (_flat_intersection_problems(self.parts) if self.flat else []))
+                + (_flat_intersection_problems(self.parts) if self.flat else []) + _type_problems(self))
 
 
-class _IntersectionBuilder(_NamedBuilder[_IntersectionData]):
+class _IntersectionBuilder(_TypeBuilder[_IntersectionData]):
     _data = _IntersectionData
 
     def parts(self, *specs: Callable[[_MemberBuilder], _MemberBuilder]) -> _IntersectionBuilder:
@@ -886,6 +1122,8 @@ class _ApplyData(_Reflected):
     name: str | None = None
     description: str | None = None
     parameters: dict[str, _ParameterData] = field(default_factory=dict)
+    specializes: tuple[_SpecializationData, ...] = ()
+    specialized_by: tuple[_SpecializationData, ...] = ()
 
     def validate(self) -> list[str]:
         problems = _name_problems(self.name) + _description_problems(self.description) + _parameter_problems(self.parameters)
@@ -899,7 +1137,7 @@ class _ApplyData(_Reflected):
                 problems.append(f"the applied schema has no parameter {name!r}")
             else:
                 problems += [f"argument {name!r}: {p}" for p in _argument_problems(parameter, value)]
-        return problems + [f"of: {problem}" for problem in _validate(self.of)]
+        return problems + [f"of: {problem}" for problem in _validate(self.of)] + _type_problems(self)
 
 
 def _argument_problems(parameter: _ParameterData, value: Any) -> list[str]:
@@ -926,8 +1164,15 @@ def _structure(schema: Any) -> Any:
 
 def structure(schema: Any) -> Any:
     """The schema that gives a type its structure: an application's applied schema (followed through applications),
-    else the schema itself. Data of an application is data of its applied schema."""
-    return _structure(schema)
+    else the schema itself. Data of an application is data of its applied schema. A name gives its values none: they
+    are held as plain data, as a native's of a token this implementation cannot read, so its structure is such a
+    native, whose token is the name (`OfName.Plain`)."""
+    schema = _structure(schema)
+    if not isinstance(schema, _NameData):
+        return schema
+    if "_plain" not in vars(schema):
+        schema._plain = _NativeData(_Plain("name", schema.name))  # type: ignore[attr-defined]
+    return schema._plain  # type: ignore[attr-defined]
 
 
 Evaluate = Callable[[Any, Mapping[str, Any]], Any]
@@ -973,7 +1218,7 @@ def equivalent(a: Any, b: Any, evaluate: Evaluate | None = None) -> bool | None:
     return None if any(_UNKNOWN in pair for pair in pairs) else True
 
 
-class _ApplyBuilder(_NamedBuilder[_ApplyData]):
+class _ApplyBuilder(_TypeBuilder[_ApplyData]):
     _data = _ApplyData
 
     def of(self, type: Type) -> _ApplyBuilder:
@@ -1007,7 +1252,7 @@ class OfApply:
 
 # --- Types ---
 
-_KINDS = (_NativeData, _ObjectData, _UnionData, _IntersectionData, _ApplyData)
+_KINDS = (_NativeData, _ObjectData, _NameData, _UnionData, _IntersectionData, _ApplyData)
 
 
 def _validate(schema: Any) -> list[str]:
@@ -1036,7 +1281,7 @@ def _embedded_problems(schema: Any, seen: frozenset[int] = frozenset()) -> list[
     return sorted({problem for member in _members_of(schema) for problem in _embedded_problems(member, inner)})
 
 
-Type = _NativeData | _ObjectData | _UnionData | _IntersectionData | _ApplyData
+Type = _NativeData | _ObjectData | _NameData | _UnionData | _IntersectionData | _ApplyData
 """A type: the data of a schema of any kind but a relation."""
 
 
@@ -1088,10 +1333,13 @@ _FormSchema = OfObject.Builder().properties(_named_text("dialect"), _named_text(
 OfObject.Builder(_FormSchema).relations(_listing("arguments", {"term": _FormSchema})).update()
 _WidthTerms = OfObject.Builder().properties(lambda p: p.name("bits").of(_FormSchema),
                                             lambda p: p.name("bytes").of(_FormSchema)).create()
+_Specializes = _listing("specializes", {"general": _AnySchema, "description": _Text})
 _NativeSchema = OfObject.Builder().name("Schemas.Native").properties(
     _named_text("name"), _named_text("format"), _named_text("token"), lambda p: p.name("bits").of(_int),
     lambda p: p.name("bytes").of(_int), lambda p: p.name("terms").of(_WidthTerms), _named_text("description")).relations(
-    _Parameters).create()
+    _Parameters, _Specializes).create()
+_NameSchema = OfObject.Builder().name("Schemas.Name").properties(_named_text("name"), _named_text("description")).relations(
+    _Parameters, _Specializes).create()
 _Clause = OfObject.Builder().relations(_listing("names", {"name": _Text})).create()
 _RelationSchema = OfObject.Builder().name("Schemas.Relation").properties(
     _named_text("name"), _named_text("description")).relations(
@@ -1102,17 +1350,19 @@ _RelationRef = OfUnion.Builder().branches(lambda b: b.name("relation").of(_Relat
 _ObjectSchema = OfObject.Builder().name("Schemas.Object").properties(
     _named_text("name"), _named_text("singleton"), lambda p: p.name("ref").of(_bool),
     _named_text("description")).relations(
-    _Parameters, _listing("properties", _MEMBER),
+    _Parameters, _Specializes, _listing("properties", _MEMBER),
     _listing("adjacencies", {"name": _Text, "relation": _RelationRef, "me": _Text, "description": _Text})).create()
 _Flat: OfProperty.Spec = lambda p: p.name("flat").of(_bool)  # noqa: E731
 _UnionSchema = OfObject.Builder().name("Schemas.Union").properties(
-    _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _listing("branches", _MEMBER)).create()
+    _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _Specializes,
+                                                                      _listing("branches", _MEMBER)).create()
 _IntersectionSchema = OfObject.Builder().name("Schemas.Intersection").properties(
-    _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _listing("parts", _MEMBER)).create()
+    _named_text("name"), _Flat, _named_text("description")).relations(_Parameters, _Specializes,
+                                                                      _listing("parts", _MEMBER)).create()
 _ApplySchema = OfObject.Builder().name("Schemas.Apply").properties(
     _named_text("name"), lambda p: p.name("of").of(_AnySchema), _named_text("description")).relations(
-    _Parameters, _listing("arguments", {"name": _Text, "value": _NativeValue, "term": _FormSchema})).create()
-_KIND_SCHEMAS = (("native", _NativeSchema), ("object", _ObjectSchema), ("union", _UnionSchema),
+    _Parameters, _Specializes, _listing("arguments", {"name": _Text, "value": _NativeValue, "term": _FormSchema})).create()
+_KIND_SCHEMAS = (("native", _NativeSchema), ("object", _ObjectSchema), ("name", _NameSchema), ("union", _UnionSchema),
                  ("intersection", _IntersectionSchema), ("apply", _ApplySchema))
 OfUnion.Builder(_AnySchema).branches(*[lambda b, n=n, s=s: b.name(n).of(s) for n, s in _KIND_SCHEMAS],
                                      lambda b: b.name("named").of(_Named)).update()
@@ -1123,13 +1373,14 @@ OfNative.Schema = _NativeSchema  # type: ignore[attr-defined]
 OfRelation.Schema = _RelationSchema  # type: ignore[attr-defined]
 OfRelation.Ref = _RelationRef  # type: ignore[attr-defined]
 OfObject.Schema = _ObjectSchema  # type: ignore[attr-defined]
+OfName.Schema = _NameSchema  # type: ignore[attr-defined]
 OfUnion.Schema = _UnionSchema  # type: ignore[attr-defined]
 OfIntersection.Schema = _IntersectionSchema  # type: ignore[attr-defined]
 OfApply.Schema = _ApplySchema  # type: ignore[attr-defined]
 Form.Schema = _FormSchema  # type: ignore[attr-defined]
 Form.Value = _NativeValue  # type: ignore[attr-defined]
 _KIND_NAMES: dict[type, str] = {
-    _NativeData: _NativeSchema.name, _ObjectData: _ObjectSchema.name, _UnionData: _UnionSchema.name,
+    _NativeData: _NativeSchema.name, _ObjectData: _ObjectSchema.name, _NameData: _NameSchema.name, _UnionData: _UnionSchema.name,
     _IntersectionData: _IntersectionSchema.name, _ApplyData: _ApplySchema.name,
     _RelationData: _RelationSchema.name}
 

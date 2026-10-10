@@ -2,7 +2,7 @@
  * Reflection: schemas as the objects predicates match.
  *
  * A schema is an object of its kind's meta-schema, the schema of its module form (`Schemas.OfObject.Schema`, named
- * 'Schemas.Object', and the like for natives, unions, intersections, applications and relations): it is a reference
+ * 'Schemas.Object', and the like for natives, names, unions, intersections, applications and relations): it is a reference
  * object identified by itself, and writes itself through `accept` as a module writes it, with its name (which a module
  * gives its entry), its properties, branches, parts and parameters as the entries of its adjacencies, and a named schema
  * it refers to by name (`{"named": {"name": ...}}`). Predicates (mbse-patterns) read it with `get` and quantify over its
@@ -26,7 +26,7 @@ type Schema = Schemas.Type | Schemas.OfRelation.Data;
 
 /** The meta-schemas of the kinds of named schemas. */
 export const META: readonly Schemas.OfObject.Data[] = [
-  Schemas.OfNative.Schema, Schemas.OfObject.Schema, Schemas.OfUnion.Schema, Schemas.OfIntersection.Schema,
+  Schemas.OfNative.Schema, Schemas.OfObject.Schema, Schemas.OfName.Schema, Schemas.OfUnion.Schema, Schemas.OfIntersection.Schema,
   Schemas.OfApply.Schema, Schemas.OfRelation.Schema];
 
 const BY_NAME = new Map(META.map((meta) => [meta.name as string, meta]));
@@ -45,6 +45,7 @@ Schemas._REFLECTION.accept = accept;
 /** The types and relations a schema refers to directly. */
 function referred(schema: Schema): unknown[] {
   const types: unknown[] = [...schema.parameters.values()].map((p) => p.type).filter((t) => t !== null);
+  if (!(schema instanceof Schemas.OfRelation.Data)) types.push(...schema.specializes.map((entry) => entry.general));
   if (schema instanceof Schemas.OfObject.Data || schema instanceof Schemas.OfRelation.Data) {
     types.push(...[...schema.properties.values()].map((p) => p.type));
   }

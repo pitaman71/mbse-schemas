@@ -263,11 +263,14 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const Marked = new S.OfIntersection.Builder().name("Marked").parts(
     (b) => b.name("when").of(new Schemas.OfObject.Builder().properties(text("at", BigInt)).create()),
     (b) => b.name("who").of(new Schemas.OfObject.Builder().properties(text("by")).create())).flat().create();
+  const Shape = new Schemas.OfName.Builder().name("Shape").description("Anything with an outline").create();
+  const Disc = new Schemas.OfObject.Builder().name("Disc").specializes((e) => e.general(Shape).description("A round one")).properties(
+    text("r", Number)).create();
   const schemas = [
     Schemas.OfNative.resolve((n) => n.name("Int32").type(BigInt).bits(32n)),
     Schemas.OfNative.resolve((n) => n.name("Size").token("ccpp", "size_t").bytes(8n)),
     Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,
-    Word, Grid, Square, Tricky, Applied, Choice, Marked,
+    Word, Grid, Square, Tricky, Applied, Choice, Marked, Shape, Disc,
   ];
   const module = Modules.module(store, schemas) as Instance;
 

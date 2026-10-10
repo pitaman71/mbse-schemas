@@ -113,17 +113,22 @@ export class _Writer {
   private contents(schema: unknown): Definition {
     const declared = (schema as { parameters?: unknown } | null)?.parameters;
     const parameters = declared instanceof Map ? this.members(declared.values()) : [];
+    const specializes = ((schema as { specializes?: readonly Schemas.Specializes.Data[] }).specializes ?? []).map((entry) =>
+      present([["general", this.reference(entry.general)], ["description", entry.description]]));
     if (schema instanceof Schemas.OfNative.Data) {
       if (!(schema.token instanceof Schemas.OfNative.Token)) throw new TypeError(`unsupported native type ${repr(schema.token)}`);
-      return kindOf("native", [["parameters", parameters], ["format", schema.token.format], ["token", schema.token.name],
+      return kindOf("native", [["parameters", parameters], ["specializes", specializes], ["format", schema.token.format], ["token", schema.token.name],
         ["bits", _literal(schema.bits)], ["bytes", _literal(schema.bytes)],
         ["terms", _terms([["bits", schema.bits], ["bytes", schema.bytes]])], ["description", schema.description]]);
     }
     if (schema instanceof Schemas.OfObject.Data) {
       const adjacencies = [...schema.adjacencies].map(([name, adjacency]) => present([["name", name],
         ["relation", this.reference(adjacency.relation)], ["me", adjacency.me], ["description", adjacency.description]]));
-      return kindOf("object", [["parameters", parameters], ["properties", this.members(schema.properties.values())],
+      return kindOf("object", [["parameters", parameters], ["specializes", specializes], ["properties", this.members(schema.properties.values())],
         ["adjacencies", adjacencies], ["singleton", schema.singleton], ["ref", schema.ref], ["description", schema.description]]);
+    }
+    if (schema instanceof Schemas.OfName.Data) {
+      return kindOf("name", [["parameters", parameters], ["specializes", specializes], ["description", schema.description]]);
     }
     if (schema instanceof Schemas.OfRelation.Data) {
       return kindOf("relation", [["parameters", parameters], ["links", schema.links.map((link) => new Map([["name", link]]))],
@@ -132,15 +137,15 @@ export class _Writer {
           sortedStrings(unique).map((name) => new Map([["name", name]]))]])]]))], ["description", schema.description]]);
     }
     if (schema instanceof Schemas.OfUnion.Data) {
-      return kindOf("union", [["parameters", parameters], ["branches", this.members(schema.branches)],
+      return kindOf("union", [["parameters", parameters], ["specializes", specializes], ["branches", this.members(schema.branches)],
         ["flat", schema.flat || null], ["description", schema.description]]);
     }
     if (schema instanceof Schemas.OfIntersection.Data) {
-      return kindOf("intersection", [["parameters", parameters], ["parts", this.members(schema.parts)],
+      return kindOf("intersection", [["parameters", parameters], ["specializes", specializes], ["parts", this.members(schema.parts)],
         ["flat", schema.flat || null], ["description", schema.description]]);
     }
     if (schema instanceof Schemas.OfApply.Data) {
-      return kindOf("apply", [["parameters", parameters], ["of", this.reference(schema.of)], ["arguments", _arguments(schema.arguments)],
+      return kindOf("apply", [["parameters", parameters], ["specializes", specializes], ["of", this.reference(schema.of)], ["arguments", _arguments(schema.arguments)],
         ["description", schema.description]]);
     }
     throw new TypeError(`not a schema: ${repr(schema)}`);
@@ -201,6 +206,7 @@ function present(contents: [string, PlainData][]): PlainMap {
 const BLANK: Record<string, () => Schema> = {
   native: () => new Schemas.OfNative.Data(),
   object: () => new Schemas.OfObject.Data(),
+  name: () => new Schemas.OfName.Data(),
   relation: () => new Schemas.OfRelation.Data(),
   union: () => new Schemas.OfUnion.Data(),
   intersection: () => new Schemas.OfIntersection.Data(),
@@ -296,6 +302,10 @@ class _Reader {
       .map((p) => [p.name, p]));
     const properties = () => new Map(this.members(body.get("properties"), "property", (f) => new Schemas.OfProperty.Data(f))
       .map((p) => [p.name, p]));
+    if (!(schema instanceof Schemas.OfRelation.Data)) {
+      schema.specializes = (list("specializes") as PlainMap[]).map((entry) => new Schemas.Specializes.Data({ specific: schema,
+        general: this.type(entry.get("general") as Definition), description: (entry.get("description") as string | undefined) ?? null }));
+    }
     if (schema instanceof Schemas.OfNative.Data) {
       schema.token = new Schemas.OfNative.Token(body.get("format") as string, body.get("token") as string);
       schema.bits = this.slot(body, "bits");
@@ -320,12 +330,11 @@ class _Reader {
     } else if (schema instanceof Schemas.OfIntersection.Data) {
       schema.parts = this.members(body.get("parts"), "part", (f) => new Schemas.OfIntersection.Part(f));
       schema.flat = (body.get("flat") as boolean | undefined) ?? false;
-    } else {
-      const apply = schema as Schemas.OfApply.Data;
-      apply.of = this.type(body.get("of") as Definition);
-      apply.arguments = this.arguments(list("arguments") as PlainMap[]);
+    } else if (schema instanceof Schemas.OfApply.Data) {
+      schema.of = this.type(body.get("of") as Definition);
+      schema.arguments = this.arguments(list("arguments") as PlainMap[]);
     }
-    return schema;
+    return schema instanceof Schemas.OfRelation.Data ? schema : Schemas._join(schema);
   }
 
   /** The arguments a plain form describes, by name: native values, or terms. */

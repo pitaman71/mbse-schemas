@@ -256,18 +256,18 @@ class OfObject:
         return self
 
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> OfObject:
-        for name in self._schema.adjacencies:
+        for name in Schemas.adjacencies(self._schema):
             self.adjacency(name, callback)
         return self
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> OfObject:
-        if name not in self._schema.adjacencies:
+        if name not in Schemas.adjacencies(self._schema):
             raise KeyError(f"unknown adjacency {name!r}")
         callback(self._adjacency(name))
         return self
 
     def _adjacency(self, name: str) -> OfAdjacency:
-        return self._adjacencies.setdefault(name, OfAdjacency(name, self._schema.adjacencies[name], self._paths))
+        return self._adjacencies.setdefault(name, OfAdjacency(name, Schemas.adjacencies(self._schema)[name], self._paths))
 
     def identify(self, value: Visitors.Visitable) -> OfObject:
         self._paths.paths[value.identity()] = self._path
@@ -288,7 +288,7 @@ class OfObject:
             return None
         results = self._properties.compare(other._properties) + [_undeclared(self._undeclared, other._undeclared)]
         if self._value:
-            results += [self._adjacency(name).compare(other._adjacency(name)) for name in self._schema.adjacencies]
+            results += [self._adjacency(name).compare(other._adjacency(name)) for name in Schemas.adjacencies(self._schema)]
         return _all_equal(results)
 
 

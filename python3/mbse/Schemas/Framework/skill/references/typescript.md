@@ -68,7 +68,7 @@ new S.OfRelation.Builder().links("a", "b").properties(spec, ...).unique("a").cre
 S.OfNative.resolve((n) => n.token("ccpp", "int32_t").bits(32n));   // any format's token; a width in bits or bytes
 new S.OfName.Builder().name("Reach").create();                   // a name; what specializes it gives it shape
 new S.OfObject.Builder().name("Email").specializes((e) => e.general(Reach)); // every Email is a Reach
-S.supertypes(t); S.subtypes(t); S.properties(t);                  // through Specializes; a type's properties, its supertypes' too
+S.supertypes(t); S.subtypes(t); S.properties(t); S.adjacencies(t); // through Specializes: its supertypes' too
 r.name("tags").me("owner").of((rel) => rel.links("owner").properties(text("value")));   // a list: a one-link relation inline
 rel.links("owner").properties(text("key"), text("value")).unique("value");   // a dict, keyed by `key`; several keys: a matrix
 new S.OfObject.Builder().name("crm.Contact");                     // a name, identifiers separated by dots, on any kind

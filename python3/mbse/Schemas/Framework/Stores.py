@@ -112,8 +112,8 @@ class Store(Protocol):
         ...
 
     def extent(self, name: str) -> Iterable[Visitors.Visitable]:
-        """The store's reference objects of the schema `name`: those reachable from its singletons, in first-reference
-        order."""
+        """The store's reference objects of the schema `name`, or of a type that specializes it: those reachable from its
+        singletons, in first-reference order."""
         ...
 
 
@@ -162,21 +162,24 @@ class Catalog:
         return self._singletons[name]
 
     def extent(self, name: str) -> tuple[Visitors.Visitable, ...]:
-        self.schema(name)
+        if name not in self._schemas:
+            raise AttributeError(f"no schema registered as {name!r}")
+        schema = _typed(name, self._schemas[name])
         seen: set[Any] = set()
         found: list[Visitors.Visitable] = []
         for root in self._singletons.values():
             for value in Reachable.of(root):
                 if value.identity() not in seen:
                     seen.add(value.identity())
-                    if value.schema_name() == name:
+                    if _of(self, value, schema):
                         found.append(value)
         return tuple(found)
 
     def _filling(self, relation: Schemas.OfRelation.Data, link: str) -> list[str]:
-        """The names of the object schemas that declare an adjacency to `relation` via `link`."""
+        """The names of the object schemas that declare an adjacency to `relation` via `link`, or specialize one that
+        does."""
         return [name for name, schema in self._schemas.items() if isinstance(schema, Schemas.OfObject.Data)
-                and any(a.relation is relation and a.me == link for a in schema.adjacencies.values())]
+                and any(a.relation is relation and a.me == link for a in Schemas.adjacencies(schema).values())]
 
 
 class Combined:
@@ -232,18 +235,36 @@ class Combined:
         return roots[name]
 
     def extent(self, name: str) -> tuple[Visitors.Visitable, ...]:
-        """The owning store's extent, then the objects of the schema the other stores' singletons reach."""
+        """The owning store's extent, then the objects of the schema, or of a type that specializes it, that the other
+        stores' singletons reach."""
         owner = self._owner(name, AttributeError)
-        owner.schema(name)
+        schema = _typed(name, owner.registered(name))
         seen: set[Any] = set()
         found: list[Visitors.Visitable] = []
         reached = (value for root in self._singletons.values() for value in Reachable.of(root))
         for value in (*owner.extent(name), *reached):
             if value.identity() not in seen:
                 seen.add(value.identity())
-                if value.schema_name() == name:
+                if _of(self, value, schema):
                     found.append(value)
         return tuple(found)
+
+
+def _typed(name: str, schema: Any) -> Any:
+    """The type whose extent is asked for, by `name`: a relation has none."""
+    if isinstance(schema, Schemas.OfRelation.Data):
+        raise TypeError(f"{name!r} is a relation; it has no extent")
+    return schema
+
+
+def _of(store: Any, value: Visitors.Visitable, schema: Any) -> bool:
+    """Whether `value` is of `schema`: its own schema, registered in `store` under the name it gives, is `schema` or
+    specializes it. A value object whose schema is not registered is of none."""
+    name = value.schema_name()
+    if name not in store.names():
+        return False
+    own = store.registered(name)
+    return own is schema or any(general is schema for general in Schemas.supertypes(own))
 
 
 def _roots(store: Any) -> dict[str, Visitors.Visitable]:

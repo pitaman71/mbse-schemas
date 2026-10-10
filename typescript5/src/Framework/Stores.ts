@@ -95,8 +95,8 @@ export interface Store {
   member(instance: unknown, name: string): unknown;
   /** The one instance of the singleton schema whose global name is `name`; `LookupError` if there is none. */
   singleton(name: string): Visitable;
-  /** The store's reference objects of the schema `name`: those reachable from its singletons, in first-reference
-   * order. */
+  /** The store's reference objects of the schema `name`, or of a type that specializes it: those reachable from its
+   * singletons, in first-reference order. */
   extent(name: string): readonly Visitable[];
 }
 
@@ -143,24 +143,27 @@ export class Catalog {
   }
 
   extent(name: string): readonly Visitable[] {
-    this.schema(name);
+    const registered = this._schemas.get(name);
+    if (registered === undefined) throw new AttributeError(`no schema registered as ${repr(name)}`);
+    const schema = typed(name, registered);
     const seen = new Set<unknown>();
     const found: Visitable[] = [];
     for (const root of this._singletons.values()) {
       for (const value of Reachable.of(root)) {
         if (!seen.has(value.identity())) {
           seen.add(value.identity());
-          if (value.schema_name() === name) found.push(value);
+          if (isOf(this, value, schema)) found.push(value);
         }
       }
     }
     return found;
   }
 
-  /** The names of the object schemas that declare an adjacency to `relation` via `link`. */
+  /** The names of the object schemas that declare an adjacency to `relation` via `link`, or specialize one that does. */
   _filling(relation: RelationSchema, link: string): string[] {
     return [...this._schemas]
-      .filter(([, s]) => s instanceof Schemas.OfObject.Data && [...s.adjacencies.values()].some((a) => a.relation === relation && a.me === link))
+      .filter(([, s]) => s instanceof Schemas.OfObject.Data
+        && [...Schemas.adjacencies(s).values()].some((a) => a.relation === relation && a.me === link))
       .map(([name]) => name);
   }
 }
@@ -227,20 +230,37 @@ export class Combined implements Store {
   }
 
   /** The owning store's extent, then the objects of the schema the other stores' singletons reach. */
+  /** The owning store's extent, then the objects of the schema, or of a type that specializes it, that the other
+   * stores' singletons reach. */
   extent(name: string): readonly Visitable[] {
     const owner = this.owner(name, AttributeError);
-    owner.schema(name);
+    const schema = typed(name, owner.registered(name));
     const seen = new Set<unknown>();
     const found: Visitable[] = [];
     const reached = [...this._singletons.values()].flatMap((root) => Reachable.of(root));
     for (const value of [...owner.extent(name), ...reached]) {
       if (!seen.has(value.identity())) {
         seen.add(value.identity());
-        if (value.schema_name() === name) found.push(value);
+        if (isOf(this, value, schema)) found.push(value);
       }
     }
     return found;
   }
+}
+
+/** The type whose extent is asked for, by `name`: a relation has none. */
+function typed(name: string, schema: Registered): Schemas.Type {
+  if (schema instanceof Schemas.OfRelation.Data) throw new TypeError(`${repr(name)} is a relation; it has no extent`);
+  return schema;
+}
+
+/** Whether `value` is of `schema`: its own schema, registered in `store` under the name it gives, is `schema` or
+ * specializes it. A value object whose schema is not registered is of none. */
+function isOf(store: Pick<Store, "names" | "registered">, value: Visitable, schema: Schemas.Type): boolean {
+  const name = value.schema_name();
+  if (![...store.names()].includes(name)) return false;
+  const own = store.registered(name) as Schemas.Type;
+  return own === schema || Schemas.supertypes(own).includes(schema);
 }
 
 /** A store's singletons, by global name: a catalog's or a combined store's, or none. */

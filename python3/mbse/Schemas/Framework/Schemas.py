@@ -44,6 +44,7 @@ __all__ = [
     "OfAdjacency",
     "OfRelation",
     "declared",
+    "adjacencies",
     "OfParameter",
     "OfApply",
     "OfModule",
@@ -585,7 +586,7 @@ def _entry_value_problems(schema: Any, seen: frozenset[int] = frozenset()) -> li
     way, so that a schema that holds itself is checked once."""
     if id(schema) in seen:
         return []
-    if isinstance(schema, _ObjectData) and schema.adjacencies:
+    if isinstance(schema, _ObjectData) and adjacencies(schema):
         return ["a value object held by an entry cannot have adjacencies"]
     inner = seen | {id(schema)}
     return sorted({problem for member in _members_of(schema) for problem in _entry_value_problems(member, inner)})
@@ -703,7 +704,7 @@ class _ObjectData(_Reflected):
                     + _parameter_problems(self.parameters) + _reserved([*self.properties, *self.adjacencies]))
         if self.singleton is not None and not self.ref:
             problems.append("a singleton's schema must be a reference object schema")
-        clashes = set(self.properties) & set(self.adjacencies)
+        clashes = set(declared(self)) & set(adjacencies(self))  # its own, or through what it specializes
         if clashes:
             problems.append(f"names used as both property and adjacency: {sorted(clashes)}")
         for name, prop in self.properties.items():
@@ -901,6 +902,22 @@ def declared(schema: Any) -> dict[str, Any]:
     return {name: stated[0] for name, stated in properties(schema).items()}
 
 
+def adjacencies(schema: Any) -> dict[str, Any]:
+    """The adjacencies of an object of `schema`: its own and its supertypes', each by its nearest statement (its own
+    first). An object fills a relation's link where its type, or a type it specializes, declares an adjacency via it."""
+    return {name: stated[0][1] for name, stated in _adjacency_statements(schema).items()}
+
+
+def _adjacency_statements(schema: Any) -> dict[str, list[tuple[Any, Any]]]:
+    """Each adjacency stated for objects of `schema`, with the type that states it: its own, then each supertype's."""
+    stated: dict[str, list[tuple[Any, Any]]] = {}
+    for type_ in [schema, *supertypes(schema)]:
+        if isinstance(type_, _ObjectData):
+            for name, adjacency in type_.adjacencies.items():
+                stated.setdefault(name, []).append((type_, adjacency))
+    return stated
+
+
 def properties(schema: Any) -> dict[str, tuple[Any, ...]]:
     """The properties stated for values of `schema`: its own, then each supertype's, nearest first. A property stated
     more than once has each statement, and a value's property is of every type stated for it."""
@@ -958,6 +975,11 @@ def _type_problems(schema: Any) -> list[str]:
         if pairs:
             a, b = pairs[0]
             problems.append(f"property {name!r} can never be present: no value is both {_label(a)} and {_label(b)}")
+    for name, stated in _adjacency_statements(schema).items():
+        (near, adjacency), *rest = stated
+        far = next((type_ for type_, other in rest if (other.relation, other.me) != (adjacency.relation, adjacency.me)), None)
+        if far is not None:
+            problems.append(f"adjacency {name!r} is stated differently by {_label(near)} and {_label(far)}")
     return problems
 
 

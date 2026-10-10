@@ -59,7 +59,7 @@ S.OfObject.Builder(existing).relations(...).update()        # add adjacencies on
 S.OfRelation.Builder().links("a", "b").properties(spec, ...).unique("a").create()
 S.OfName.Builder().name("Reach").create()                    # a name; what specializes it gives it shape
 S.OfObject.Builder().name("Email").specializes(lambda e: e.general(Reach))   # every Email is a Reach
-S.supertypes(t); S.subtypes(t); S.properties(t)               # through Specializes; a type's properties, its supertypes' too
+S.supertypes(t); S.subtypes(t); S.properties(t); S.adjacencies(t)   # through Specializes: its supertypes' too
 r.name("tags").me("owner").of(lambda rel: rel.links("owner").properties(text("value")))   # a list: a one-link relation inline
 rel.links("owner").properties(text("key"), text("value")).unique("value")   # a dict, keyed by `key`; several keys: a matrix
 schema.validate()                                           # the schema's own problems, [] when valid

@@ -254,8 +254,9 @@ def _native_unknown(schema: Schemas.OfNative.Data) -> str | None:
 
 def _filling(relation: Schemas.OfRelation.Data, name: str, target: Visitors.Visitable,
              schema: Schemas.OfObject.Data) -> str | None:
-    """Whether `target`, of `schema`, may fill link `name` of `relation`: its schema must declare an adjacency via it."""
-    if any(a.relation is relation and a.me == name for a in schema.adjacencies.values()):
+    """Whether `target`, of `schema`, may fill link `name` of `relation`: its schema, or a type it specializes, must
+    declare an adjacency via it."""
+    if any(a.relation is relation and a.me == name for a in Schemas.adjacencies(schema).values()):
         return None
     what = f"a {target.schema_name()!r}" if target.schema_name() else "a value object"
     return f"{what} cannot fill link {name!r}; its schema declares no adjacency to this relation via {name!r}"
@@ -328,10 +329,10 @@ class _Check:
             self.problems += self._stated_problems(f"{label}.{name}", stated[name], item)
         self._undeclared(label, repr(value.schema_name()), record.undeclared_values)
         for name, entries in record.adjacency_entries.items():
-            if name not in schema.adjacencies:
+            if name not in Schemas.adjacencies(schema):
                 self.problems.append(f"{label}.{name}: not an adjacency of {value.schema_name()!r}")
                 continue
-            adjacency = schema.adjacencies[name]
+            adjacency = Schemas.adjacencies(schema)[name]
             for i, entry in enumerate(entries):
                 self.problems += self._entry(f"{label}.{name}[{i}]", adjacency, value, entry)
 
@@ -388,11 +389,11 @@ class _Check:
             self._value_schemas[item.target.identity()] = schema
         problems = []
         for name, entries in item.adjacency_entries.items():
-            if name not in schema.adjacencies:
+            if name not in Schemas.adjacencies(schema):
                 problems.append(f"{label}.{name}: not an adjacency of the value object")
                 continue
             for i, entry in enumerate(entries):
-                problems += self._entry(f"{label}.{name}[{i}]", schema.adjacencies[name], item.target, entry)
+                problems += self._entry(f"{label}.{name}[{i}]", Schemas.adjacencies(schema)[name], item.target, entry)
         return problems
 
     def _entry(

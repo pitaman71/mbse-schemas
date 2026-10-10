@@ -288,23 +288,23 @@ class _ObjectWriter:
         return self
 
     def _declared(self, name: str) -> bool:
-        return name in self._properties() or name in self._schema.adjacencies or name.startswith("$")
+        return name in self._properties() or name in Schemas.adjacencies(self._schema) or name.startswith("$")
 
     def undeclared(self, callback: Callable[[dict[str, PlainData]], Any]) -> _ObjectWriter:
         _undeclared(self._out, self._declared, callback)
         return self
 
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> _ObjectWriter:
-        for name in self._schema.adjacencies:
+        for name in Schemas.adjacencies(self._schema):
             self.adjacency(name, callback)
         return self
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> _ObjectWriter:
-        if name not in self._schema.adjacencies:
+        if name not in Schemas.adjacencies(self._schema):
             raise KeyError(f"unknown adjacency {name!r}")
         entries = self._out.setdefault(name, [])
         assert isinstance(entries, list)
-        callback(_AdjacencyWriter(entries, name, self._schema.adjacencies[name], self._ref, self._symbol))
+        callback(_AdjacencyWriter(entries, name, Schemas.adjacencies(self._schema)[name], self._ref, self._symbol))
         return self
 
 
@@ -389,7 +389,7 @@ def _sort_entries(schema: Any, plain: PlainData, lookup: Callable[[str], Any]) -
     for name, prop in Schemas.declared(schema).items():
         if name in plain:
             _sort_entries(prop.type, plain[name], lookup)
-    for name, adjacency in schema.adjacencies.items():
+    for name, adjacency in Schemas.adjacencies(schema).items():
         entries, names = plain.get(name), adjacency.relation.key(adjacency.me)
         if not isinstance(entries, list):
             continue
@@ -489,7 +489,7 @@ def _decode(schema: Schemas.Type, plain: PlainData, where: tuple, context: _Cont
             raise error.at(path(*where)) from None
     if not isinstance(plain, dict):
         raise DecodeError(f"a value object must be a mapping, got {type(plain).__name__}", path=path(*where))
-    adjacencies, declared = schema.adjacencies, Schemas.declared(schema)
+    adjacencies, declared = Schemas.adjacencies(schema), Schemas.declared(schema)
     values: dict[str, Any] = {}
     undeclared: dict[str, PlainData] = {}
     rows: Rows = {}
@@ -687,8 +687,8 @@ def _check(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData,
             where = ("objects", symbol)
             if key == SCHEMA:
                 continue
-            if key in object_schema.adjacencies:
-                adjacencies[key] = _decode_rows(object_schema.adjacencies[key], value, where, key, closed, context,
+            if key in Schemas.adjacencies(object_schema):
+                adjacencies[key] = _decode_rows(Schemas.adjacencies(object_schema)[key], value, where, key, closed, context,
                                                 lookup=store.registered)
             elif key in declared:
                 properties[key] = _decode(declared[key].type, value, (*where, key), context, (key,), closed,
@@ -729,7 +729,7 @@ def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainDat
         """The entries of an adjacency not already added through another: entries written under each object they
         link are one, by value where the relation has a `unique` clause, and, in an open relation, the k-th equal
         entry in one list is the k-th in another."""
-        adjacency = schema.adjacencies[key]
+        adjacency = Schemas.adjacencies(schema)[key]
         relation, counts, kept_rows = adjacency.relation, {}, []
         for row in rows:
             row_key = _row_key(relation, adjacency.me, owner, row)
@@ -750,7 +750,7 @@ def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainDat
         if undeclared:
             builder.undeclared(lambda held, undeclared=undeclared: held.update(undeclared))
         for key, rows in adjacencies.items():  # a one-link relation's entries are its owner's, as its properties are
-            if len(object_schema.adjacencies[key].relation.links) == 1:
+            if len(Schemas.adjacencies(object_schema)[key].relation.links) == 1:
                 for row in kept(object_schema, symbol, key, rows):
                     builder.adjacency(key, lambda a, r=row: a.add(lambda x: _fill(x, r, lambda symbol: None)))
         created[symbol] = builder.create() if global_name is None else builder.update()
@@ -786,7 +786,7 @@ def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainDat
         for found, rows, value_schema in sorted(nested.get(symbol, []), key=lambda held: len(held[0].steps)):
             owner = symbols.get((found.owner, found.steps), found)
             rows = {key: kept(value_schema, owner, key, listed) for key, listed in rows.items()
-                    if (len(value_schema.adjacencies[key].relation.links) == 1) == one_link}
+                    if (len(Schemas.adjacencies(value_schema)[key].relation.links) == 1) == one_link}
             if any(rows.values()):  # an edit with nothing to add would drop what another just added
                 _within(builder, found.steps, lambda v, rows=rows: _add_rows(v, rows, resolve))
                 added = True
@@ -801,7 +801,7 @@ def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainDat
         object_schema = store.schema(names[symbol])
         builder = store.builder(names[symbol], created[symbol])
         for key, rows in adjacencies.items():
-            if len(object_schema.adjacencies[key].relation.links) > 1:
+            if len(Schemas.adjacencies(object_schema)[key].relation.links) > 1:
                 for row in kept(object_schema, symbol, key, rows):
                     builder.adjacency(key, lambda a, r=row: a.add(lambda x: _fill(x, r, resolve)))
         add_nested(builder, symbol, one_link=False)

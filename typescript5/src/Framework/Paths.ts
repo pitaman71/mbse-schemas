@@ -22,7 +22,7 @@
 import { LookupError } from "./Errors.js";
 import * as Reflection from "./Reflection.js";
 import { repr } from "./Repr.js";
-import type * as Schemas from "./Schemas.js";
+import * as Schemas from "./Schemas.js";
 import * as Stores from "./Stores.js";
 import * as Validators from "./Validators.js";
 import type { Visitable } from "./Visitors.js";
@@ -84,7 +84,7 @@ export class Paths {
     if (entries.size === 0) return found;
     const schema = store.schema(value.schema_name());
     for (const [name, listed] of entries) {
-      const adjacency = schema.adjacencies.get(name) as Schemas.OfAdjacency.Data;
+      const adjacency = Schemas.adjacencies(schema).get(name) as Schemas.OfAdjacency.Data;
       const relation = adjacency.relation as Schemas.OfRelation.Data;
       const others = relation.links.filter((link) => link !== adjacency.me);
       listed.forEach((entry, position) => {

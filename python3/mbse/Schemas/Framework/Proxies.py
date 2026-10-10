@@ -255,7 +255,7 @@ def _checked_undeclared(held: dict[str, Any], declared: Callable[[str], bool]) -
 
 def _write_adjacencies(visitor: Any, target: Any, schema: ObjectSchema) -> None:
     """Writes the entries linking `target`, adjacency by adjacency; a value object not yet placed has none."""
-    for adjacency_name, adjacency in schema.adjacencies.items():
+    for adjacency_name, adjacency in Schemas.adjacencies(schema).items():
         for entry in _linking(adjacency.relation, adjacency.me, target):
             visitor.adjacency(
                 adjacency_name,
@@ -271,7 +271,7 @@ def _read(value: Any, name: str) -> Any:
         return values[name]
     if name in Schemas.declared(schema):
         return None  # not set: nothing is mandatory but by a constraint
-    adjacency = schema.adjacencies.get(name)
+    adjacency = Schemas.adjacencies(schema).get(name)
     if adjacency is not None:
         return _Adjacency(_linking(adjacency.relation, adjacency.me, value), adjacency)
     raise AttributeError(name)
@@ -426,7 +426,7 @@ def _finish(owner: Any, old: Any, new: Any, mapping: dict[int, Any]) -> Any:
 def _add_pending(record: _RecordData, mapping: dict[int, Any]) -> None:
     """Adds a value object's entries, linked to the value objects that take the place of those in `mapping`."""
     for name, builders in record._pending.items():
-        relation = record._schema.adjacencies[name].relation
+        relation = Schemas.adjacencies(record._schema)[name].relation
         for builder in builders:
             builder._place(record, mapping)
             builder._links = {link: mapping.get(id(target), target) for link, target in builder._links.items()}
@@ -442,7 +442,7 @@ def _merge(old: _RecordData, new: _RecordData, mapping: dict[int, Any]) -> None:
     object.__getattribute__(old, "_values").clear()
     object.__getattribute__(old, "_values").update(values)
     object.__setattr__(old, "_undeclared", dict(new._undeclared))
-    for adjacency in old._schema.adjacencies.values():
+    for adjacency in Schemas.adjacencies(old._schema).values():
         _discard_linking(adjacency.relation, adjacency.me, old)
     object.__setattr__(old, "_pending", new._pending)
     _add_pending(old, mapping)
@@ -459,7 +459,7 @@ def _held(owner: Any) -> list[Any]:
     relations, which hold values for it alone."""
     values = list(object.__getattribute__(owner, "_values").values())
     schema = object.__getattribute__(owner, "_schema")
-    for adjacency in schema.adjacencies.values() if isinstance(schema, ObjectSchema) else ():
+    for adjacency in Schemas.adjacencies(schema).values() if isinstance(schema, ObjectSchema) else ():
         if len(adjacency.relation.links) == 1:
             values += [value for entry in _linking(adjacency.relation, adjacency.me, owner) for value in entry._properties.values()]
     return values
@@ -675,14 +675,14 @@ class _RecordBuilder:
         return self
 
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> _RecordBuilder:
-        for name in self._known().adjacencies:
+        for name in Schemas.adjacencies(self._known()):
             callback(_AdjacencySlot(self, name))
         return self
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> _RecordBuilder:
-        if not self._known().adjacencies:
+        if not Schemas.adjacencies(self._known()):
             raise AttributeError(f"a value object has no adjacencies, got {name!r}")
-        if name not in self._schema.adjacencies:
+        if name not in Schemas.adjacencies(self._schema):
             raise AttributeError(f"{name!r} is not an adjacency of the value object")
         callback(_AdjacencySlot(self, name))
         return self
@@ -706,13 +706,13 @@ class _RecordBuilder:
         declared = self._declared()
         if name in declared:
             return _Setter(self, name, declared[name].type)
-        if name in self._schema.adjacencies:
+        if name in Schemas.adjacencies(self._schema):
             return _adder(self, name)
         raise AttributeError(f"{name!r} is not a property of the value object")
 
     def build(self) -> _RecordData:
         schema = self._known()
-        undeclared = _checked_undeclared(self._undeclared, lambda n: n in Schemas.declared(schema) or n in schema.adjacencies)
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in Schemas.declared(schema) or n in Schemas.adjacencies(schema))
         return _RecordData(schema, self._values, self._entries, self._source, self._copy_of, undeclared)
 
 
@@ -730,7 +730,7 @@ def _adder(builder: Any, name: str) -> Callable[[Any], Any]:
 def _load_entries(entries: dict[str, list[_EntryBuilder]], schema: ObjectSchema, source: Any) -> None:
     """Loads the entries linking `source` into a builder, as entry builders, so that an update rewrites them."""
     store = _store_of(source)
-    for name, adjacency in schema.adjacencies.items():
+    for name, adjacency in Schemas.adjacencies(schema).items():
         for entry in _linking(adjacency.relation, adjacency.me, source):
             builder = _EntryBuilder(adjacency.relation, adjacency.me, store)
             builder._links = {link: target for link, target in entry._links.items() if link != adjacency.me}
@@ -891,7 +891,7 @@ class _AdjacencySlot:
 
     def __init__(self, builder: _ObjectBuilder, name: str):
         self._builder, self._name = builder, name
-        self._schema = builder._schema.adjacencies[name]
+        self._schema = Schemas.adjacencies(builder._schema)[name]
 
     def name(self) -> str:
         return self._name
@@ -958,12 +958,12 @@ class _ObjectBuilder:
         return self
 
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> _ObjectBuilder:
-        for name in self._schema.adjacencies:
+        for name in Schemas.adjacencies(self._schema):
             callback(_AdjacencySlot(self, name))
         return self
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> _ObjectBuilder:
-        if name not in self._schema.adjacencies:
+        if name not in Schemas.adjacencies(self._schema):
             raise AttributeError(f"{name!r} is not an adjacency of {self._schema_name!r}")
         callback(_AdjacencySlot(self, name))
         return self
@@ -981,7 +981,7 @@ class _ObjectBuilder:
         declared = Schemas.declared(self._schema)
         if name in declared:
             return _Setter(self, name, declared[name].type)
-        if name in self._schema.adjacencies:
+        if name in Schemas.adjacencies(self._schema):
             return _adder(self, name)
         raise AttributeError(f"{name!r} is not a property or adjacency of {self._schema_name!r}")
 
@@ -1001,7 +1001,7 @@ class _ObjectBuilder:
         if self._source is None:
             raise ValueError("update() is only valid with a source instance")
         before = _held(self._source)
-        for adjacency in self._schema.adjacencies.values():
+        for adjacency in Schemas.adjacencies(self._schema).values():
             _discard_linking(adjacency.relation, adjacency.me, self._source)
         return self._write(self._source, before)
 
@@ -1014,7 +1014,7 @@ class _ObjectBuilder:
         """Writes the builder into `target`. Every value object it holds, its entries' too, is staged before any is
         placed, so that the entries among them link the right ones; those held `before` and no longer are removed."""
         schema = self._schema
-        undeclared = _checked_undeclared(self._undeclared, lambda n: n in Schemas.declared(schema) or n in schema.adjacencies)
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in Schemas.declared(schema) or n in Schemas.adjacencies(schema))
         object.__setattr__(target, "_undeclared", undeclared)
         mapping: dict[int, Any] = {}
         if self._source is not None and target is not self._source:  # a clone: its value objects link it, not the source
@@ -1032,7 +1032,7 @@ class _ObjectBuilder:
         target._values.clear()
         target._values.update(values)
         for name, entries in self._entries.items():
-            relation = self._schema.adjacencies[name].relation
+            relation = Schemas.adjacencies(self._schema)[name].relation
             for entry in entries:
                 entry._links = {link: mapping.get(id(t), t) for link, t in entry._links.items()}
                 if _first_copy(relation, entry, target, mapping):

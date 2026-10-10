@@ -74,7 +74,7 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
    and on the wire, a value naming its type only where the data would not show it; properties of a type through its
    supertypes, their stated types intersected; subsumption. In two parts (FRAMEWORK.md,
    Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`, as amended there by `Specializes`): 4a for values, in steps (done: links built with a schema given as itself, `.of`; `OfAny` removed; `OfName` and `Specializes`; every schema a reference object and every reference to one a link, modules as snapshots; `OfUnion` and `OfIntersection` removed, values classified);
-   4b subsumption between reference objects.
+   4b subsumption between reference objects (done).
 5. **`OfNative` removed**: a scalar type is an `OfName`; values held plain unless a loaded dialect declares how they
    are held, encoded and compared, through an interface mbse-schemas defines and knows nothing behind.
 6. **`OfParameter` and `uses`**, with `OfApply` kept.

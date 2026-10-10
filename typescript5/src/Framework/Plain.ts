@@ -336,7 +336,7 @@ export class _ObjectWriter implements OfObject {
   }
 
   private declared(name: string): boolean {
-    return this.declaredProperties().has(name) || this.schema.adjacencies.has(name) || name.startsWith("$");
+    return this.declaredProperties().has(name) || Schemas.adjacencies(this.schema).has(name) || name.startsWith("$");
   }
 
   undeclared(callback: (held: Map<string, unknown>) => unknown): _ObjectWriter {
@@ -345,12 +345,12 @@ export class _ObjectWriter implements OfObject {
   }
 
   adjacencies(callback: Callback<OfAdjacency>): _ObjectWriter {
-    for (const name of this.schema.adjacencies.keys()) this.adjacency(name, callback);
+    for (const name of Schemas.adjacencies(this.schema).keys()) this.adjacency(name, callback);
     return this;
   }
 
   adjacency(name: string, callback: Callback<OfAdjacency>): _ObjectWriter {
-    const adjacency = this.schema.adjacencies.get(name);
+    const adjacency = Schemas.adjacencies(this.schema).get(name);
     if (adjacency === undefined) throw new KeyError(`unknown adjacency ${repr(name)}`);
     let list = this.out.get(name) as PlainMap[] | undefined;
     if (list === undefined) this.out.set(name, (list = []));
@@ -442,7 +442,7 @@ function sortEntries(type: unknown, plain: PlainData | undefined, lookup: Lookup
   if (!(schema instanceof Schemas.OfObject.Data)) return;
   const record = plain as PlainMap;
   for (const [name, prop] of Schemas.declared(schema)) if (record.has(name)) sortEntries(prop.type, record.get(name), lookup);
-  for (const [name, adjacency] of schema.adjacencies) {
+  for (const [name, adjacency] of Schemas.adjacencies(schema)) {
     const relation = adjacency.relation as Schemas.OfRelation.Data;
     const [entries, names] = [record.get(name), relation.key(adjacency.me)];
     if (!Array.isArray(entries)) continue;
@@ -550,7 +550,7 @@ function decode(type: Schemas.Type, plain: unknown, where: Where, context: Conte
     throw new DecodeError(`a value object must be a mapping, got ${typeName(plain)}`, { path: path(...where) });
   }
   const record = schema as Schemas.OfObject.Data;
-  const [adjacencies, declared] = [record.adjacencies, Schemas.declared(record)];
+  const [adjacencies, declared] = [Schemas.adjacencies(record), Schemas.declared(record)];
   const values = new Map<string, unknown>();
   const undeclared = new Map<string, PlainData>();
   const rows: Rows = new Map();
@@ -756,7 +756,7 @@ function check(store: Stores.Store, schema: unknown, plain: unknown, closed: boo
     for (const [key, value] of obj) {
       if (key === SCHEMA) continue;
       const where: Where = ["objects", symbol];
-      const adjacency = objectSchema.adjacencies.get(key);
+      const adjacency = Schemas.adjacencies(objectSchema).get(key);
       const propertyType = declared.get(key)?.type as Schemas.Type | undefined;
       const lookup = (name: string) => store.registered(name);
       if (adjacency !== undefined) {
@@ -817,7 +817,7 @@ function restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: unkn
    * one, by value where the relation has a `unique` clause, and, in an open relation, the k-th equal entry in one list
    * is the k-th in another. */
   const kept = (schema: Schemas.OfObject.Data, owner: string, key: string, rows: Map<string, unknown>[]): Map<string, unknown>[] => {
-    const adjacency = schema.adjacencies.get(key) as Schemas.OfAdjacency.Data;
+    const adjacency = Schemas.adjacencies(schema).get(key) as Schemas.OfAdjacency.Data;
     const relation = adjacency.relation as Schemas.OfRelation.Data;
     const counts = new Map<string, number>();
     return rows.filter((row) => {
@@ -831,7 +831,7 @@ function restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: unkn
     });
   };
   const oneLink = (schema: Schemas.OfObject.Data, key: string): boolean =>
-    ((schema.adjacencies.get(key) as Schemas.OfAdjacency.Data).relation as Schemas.OfRelation.Data).links.length === 1;
+    ((Schemas.adjacencies(schema).get(key) as Schemas.OfAdjacency.Data).relation as Schemas.OfRelation.Data).links.length === 1;
 
   const created = new Map<string, unknown>();
   for (const [symbol, [properties, adjacencies, undeclared]] of decoded) {

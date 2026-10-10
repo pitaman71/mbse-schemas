@@ -342,7 +342,7 @@ function checkedUndeclared(held: Map<string, unknown>, declared: (name: string) 
 }
 /** Writes the entries linking `target`, adjacency by adjacency; a value object not yet placed has none. */
 function writeAdjacencies(visitor: ObjectVisitor, target: Visitable, schema: ObjectSchema): void {
-  for (const [adjacencyName, adjacency] of schema.adjacencies) {
+  for (const [adjacencyName, adjacency] of Schemas.adjacencies(schema)) {
     for (const entry of linking(adjacency.relation as RelationSchema, adjacency.me, target)) {
       visitor.adjacency(adjacencyName, (a) => a.add((e) => writeEntry(e, entry, adjacency)));
     }
@@ -362,7 +362,7 @@ function makeInstance(store: OfStore, schema: ObjectSchema, schemaName: string):
     },
     has(t, prop) {
       if (typeof prop === "symbol") return Reflect.has(t, prop);
-      return INSTANCE_METHODS.has(prop) || t.values.has(prop) || Schemas.declared(t.schema).has(prop) || t.schema.adjacencies.has(prop)
+      return INSTANCE_METHODS.has(prop) || t.values.has(prop) || Schemas.declared(t.schema).has(prop) || Schemas.adjacencies(t.schema).has(prop)
         || (_probes.has(prop) && Reflect.has(t, prop)); // as Python's hasattr: what reads without error
     },
     set: readOnly,
@@ -379,7 +379,7 @@ function makeInstance(store: OfStore, schema: ObjectSchema, schemaName: string):
 function read(t: { values: Map<string, unknown>; schema: ObjectSchema }, prop: string, receiver: unknown): unknown {
   if (t.values.has(prop)) return t.values.get(prop);
   if (Schemas.declared(t.schema).has(prop)) return null; // not set: nothing is mandatory but by a constraint
-  const adjacency = t.schema.adjacencies.get(prop);
+  const adjacency = Schemas.adjacencies(t.schema).get(prop);
   if (adjacency !== undefined) {
     return new Adjacency(linking(adjacency.relation as RelationSchema, adjacency.me, receiver as Visitable).map((entry) => entry.view), adjacency);
   }
@@ -585,7 +585,7 @@ function finish(owner: Visitable, old: unknown, value: unknown, mapping: Mapping
 function addPending(record: ValueObject, mapping: Mapping): void {
   const state = stateOf(record);
   for (const [name, builders] of state.pending) {
-    const adjacency = state.schema.adjacencies.get(name) as AdjacencySchema;
+    const adjacency = Schemas.adjacencies(state.schema).get(name) as AdjacencySchema;
     const relation = adjacency.relation as RelationSchema;
     for (const builder of builders) {
       entryOf(builder).place(record, mapping);
@@ -606,7 +606,7 @@ function merge(old: ValueObject, edit: ValueObject, mapping: Mapping): void {
   target.values.clear();
   for (const [name, value] of values) target.values.set(name, value);
   target.undeclared = new Map(stateOf(edit).undeclared);
-  for (const adjacency of target.schema.adjacencies.values()) {
+  for (const adjacency of Schemas.adjacencies(target.schema).values()) {
     discardLinking(adjacency.relation as RelationSchema, adjacency.me, old);
   }
   target.pending = stateOf(edit).pending;
@@ -624,7 +624,7 @@ function records(values: readonly unknown[]): ValueObject[] {
 function heldBy(owner: Visitable): unknown[] {
   const state = (instanceTargets.get(owner) ?? recordTargets.get(owner)) as ObjectTarget | RecordTarget;
   const values = [...state.values.values()];
-  for (const adjacency of state.schema.adjacencies.values()) {
+  for (const adjacency of Schemas.adjacencies(state.schema).values()) {
     const relation = adjacency.relation as RelationSchema;
     if (relation.links.length === 1) {
       for (const entry of linking(relation, adjacency.me, owner)) values.push(...entry.properties.values());
@@ -874,12 +874,12 @@ export class RecordBuilderTarget implements ObjectVisitor {
   }
 
   adjacencies(callback: Callback<AdjacencyVisitor>): ObjectVisitor {
-    for (const name of this.known().adjacencies.keys()) callback(new _AdjacencySlot(this, name));
+    for (const name of Schemas.adjacencies(this.known()).keys()) callback(new _AdjacencySlot(this, name));
     return this.proxy;
   }
 
   adjacency(name: string, callback: Callback<AdjacencyVisitor>): ObjectVisitor {
-    const adjacencies = this.known().adjacencies;
+    const adjacencies = Schemas.adjacencies(this.known());
     if (adjacencies.size === 0) throw new AttributeError(`a value object has no adjacencies, got ${repr(name)}`);
     if (!adjacencies.has(name)) throw new AttributeError(`${repr(name)} is not an adjacency of the value object`);
     callback(new _AdjacencySlot(this, name));
@@ -904,7 +904,7 @@ export class RecordBuilderTarget implements ObjectVisitor {
 
   build(): ValueObject {
     const schema = this.known();
-    const undeclared = checkedUndeclared(this.held, (name) => Schemas.declared(schema).has(name) || schema.adjacencies.has(name));
+    const undeclared = checkedUndeclared(this.held, (name) => Schemas.declared(schema).has(name) || Schemas.adjacencies(schema).has(name));
     return makeRecord(schema, this.values, this.entries, this.source, this.copyOf, undeclared);
   }
 }
@@ -920,7 +920,7 @@ function adder(builder: { adjacency(name: string, callback: Callback<AdjacencyVi
 /** Loads the entries linking `source` into a builder, as entry builders, so that an update rewrites them. */
 function loadEntries(entries: Map<string, _EntryBuilder[]>, schema: ObjectSchema, source: Visitable): void {
   const store = storeOf(source);
-  for (const [name, adjacency] of schema.adjacencies) {
+  for (const [name, adjacency] of Schemas.adjacencies(schema)) {
     for (const entry of linking(adjacency.relation as RelationSchema, adjacency.me, source)) {
       const builder = makeEntryBuilder(adjacency.relation as RelationSchema, adjacency.me, store);
       const state = entryOf(builder);
@@ -946,7 +946,7 @@ function makeRecordBuilder(schema: ObjectSchema | null, source?: ValueObject, st
       if (t.schema === null && _probes.has(prop)) return Reflect.get(t, prop, receiver); // a value of a name, its type not given
       const schema = t.declared().get(prop)?.type;
       if (schema !== undefined) return setter(t, t.proxy, prop, schema);
-      if ((t.schema as ObjectSchema).adjacencies.has(prop)) return adder(t, prop);
+      if (Schemas.adjacencies((t.schema as ObjectSchema)).has(prop)) return adder(t, prop);
       if (_probes.has(prop)) return Reflect.get(t, prop, receiver);
       throw new AttributeError(`${repr(prop)} is not a property of the value object`);
     },
@@ -1148,7 +1148,7 @@ export class _AdjacencySlot implements AdjacencyVisitor {
   private readonly schema: AdjacencySchema;
 
   constructor(private readonly builder: ObjectBuilderTarget | RecordBuilderTarget, private readonly adjacencyName: string) {
-    this.schema = (builder.schema as ObjectSchema).adjacencies.get(adjacencyName) as AdjacencySchema;
+    this.schema = Schemas.adjacencies((builder.schema as ObjectSchema)).get(adjacencyName) as AdjacencySchema;
   }
 
   name(): string {
@@ -1218,12 +1218,12 @@ export class ObjectBuilderTarget implements ObjectVisitor {
   }
 
   adjacencies(callback: Callback<AdjacencyVisitor>): DynamicBuilder {
-    for (const name of this.schema.adjacencies.keys()) callback(new _AdjacencySlot(this, name));
+    for (const name of Schemas.adjacencies(this.schema).keys()) callback(new _AdjacencySlot(this, name));
     return this.proxy;
   }
 
   adjacency(name: string, callback: Callback<AdjacencyVisitor>): DynamicBuilder {
-    if (!this.schema.adjacencies.has(name)) throw new AttributeError(`${repr(name)} is not an adjacency of ${repr(this.schemaName)}`);
+    if (!Schemas.adjacencies(this.schema).has(name)) throw new AttributeError(`${repr(name)} is not an adjacency of ${repr(this.schemaName)}`);
     callback(new _AdjacencySlot(this, name));
     return this.proxy;
   }
@@ -1241,7 +1241,7 @@ export class ObjectBuilderTarget implements ObjectVisitor {
     if (name.startsWith("_")) throw new AttributeError(name);
     const declared = Schemas.declared(this.schema);
     if (declared.has(name)) return setter(this, this.proxy, name, (declared.get(name) as Schemas.OfProperty.Data).type);
-    if (this.schema.adjacencies.has(name)) return adder(this, name);
+    if (Schemas.adjacencies(this.schema).has(name)) return adder(this, name);
     return undefined;
   }
 
@@ -1265,7 +1265,7 @@ export class ObjectBuilderTarget implements ObjectVisitor {
     noArguments("update", args);
     if (this.source === undefined) throw new ValueError("update() is only valid with a source instance");
     const before = heldBy(this.source);
-    for (const adjacency of this.schema.adjacencies.values()) {
+    for (const adjacency of Schemas.adjacencies(this.schema).values()) {
       discardLinking(adjacency.relation as RelationSchema, adjacency.me, this.source);
     }
     return this.write(this.source, before);
@@ -1283,7 +1283,7 @@ export class ObjectBuilderTarget implements ObjectVisitor {
   private write(target: Instance, before: unknown[] = []): Instance {
     const state = instanceTargets.get(target) as ObjectTarget;
     const schema = this.schema;
-    state.undeclared = checkedUndeclared(this.held, (name) => Schemas.declared(schema).has(name) || schema.adjacencies.has(name));
+    state.undeclared = checkedUndeclared(this.held, (name) => Schemas.declared(schema).has(name) || Schemas.adjacencies(schema).has(name));
     const mapping: Mapping = new Map();
     if (this.source !== undefined && target !== this.source) mapping.set(this.source, target); // a clone: its value objects link it
     const old = new Map(state.values);
@@ -1295,7 +1295,7 @@ export class ObjectBuilderTarget implements ObjectVisitor {
     state.values.clear();
     for (const [name, value] of values) state.values.set(name, value);
     for (const [name, entries] of this.entries) {
-      const relation = (this.schema.adjacencies.get(name) as AdjacencySchema).relation as RelationSchema;
+      const relation = (Schemas.adjacencies(this.schema).get(name) as AdjacencySchema).relation as RelationSchema;
       for (const entry of entries) {
         const links = entryOf(entry).linkValues;
         for (const [link, linked] of [...links]) if (mapping.has(linked)) links.set(link, mapping.get(linked) as LinkValue);

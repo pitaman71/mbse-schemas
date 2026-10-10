@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import Reflection, Stores, Validators, Visitors
+from . import Reflection, Schemas, Stores, Validators, Visitors
 
 __all__ = ["Paths", "of"]
 
@@ -82,7 +82,7 @@ class Paths:
             return found
         schema = store.schema(value.schema_name())
         for name, listed in entries.items():
-            adjacency = schema.adjacencies[name]
+            adjacency = Schemas.adjacencies(schema)[name]
             others = [link for link in adjacency.relation.links if link != adjacency.me]
             for position, entry in enumerate(listed):
                 key = _key(adjacency.relation, adjacency.me, entry.values, position)

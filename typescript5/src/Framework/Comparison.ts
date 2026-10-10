@@ -290,12 +290,12 @@ export class OfObject implements Visitors.OfObject {
   }
 
   adjacencies(callback: Callback<Visitors.OfAdjacency>): OfObject {
-    for (const name of (this.schema as Schemas.OfObject.Data).adjacencies.keys()) this.adjacency(name, callback);
+    for (const name of Schemas.adjacencies((this.schema as Schemas.OfObject.Data)).keys()) this.adjacency(name, callback);
     return this;
   }
 
   adjacency(name: string, callback: Callback<Visitors.OfAdjacency>): OfObject {
-    const schema = (this.schema as Schemas.OfObject.Data).adjacencies.get(name);
+    const schema = Schemas.adjacencies((this.schema as Schemas.OfObject.Data)).get(name);
     if (schema === undefined) throw new KeyError(`unknown adjacency ${repr(name)}`);
     callback(this.adjacencyOf(name, schema));
     return this;
@@ -327,7 +327,7 @@ export class OfObject implements Visitors.OfObject {
     if (this.schema !== other.schema) return null;
     const results = [...this.recorded.compare(other.recorded), undeclaredEqual(this.held, other.held)];
     if (this.isValue) {
-      for (const [name, schema] of (this.schema as Schemas.OfObject.Data).adjacencies) {
+      for (const [name, schema] of Schemas.adjacencies((this.schema as Schemas.OfObject.Data))) {
         results.push(this.adjacencyOf(name, schema).compare(other.adjacencyOf(name, schema)));
       }
     }

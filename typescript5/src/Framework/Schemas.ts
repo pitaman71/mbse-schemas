@@ -770,7 +770,7 @@ class RelationData extends Reflected {
  * so that a schema that holds itself is checked once. */
 function entryValueProblems(schema: unknown, seen: ReadonlySet<unknown> = new Set()): string[] {
   if (seen.has(schema)) return [];
-  if (schema instanceof ObjectData && schema.adjacencies.size > 0) return ["a value object held by an entry cannot have adjacencies"];
+  if (schema instanceof ObjectData && adjacencies(schema).size > 0) return ["a value object held by an entry cannot have adjacencies"];
   const inner = new Set([...seen, schema]);
   return sortedStrings(new Set(membersOf(schema).flatMap((member) => entryValueProblems(member, inner))));
 }
@@ -937,7 +937,8 @@ class ObjectData extends Reflected {
     const problems = [...nameProblems(this.name), ...descriptionProblems(this.description),
       ...parameterProblems(this.parameters), ...reserved([...this.properties.keys(), ...this.adjacencies.keys()])];
     if (this.singleton !== null && !this.ref) problems.push("a singleton's schema must be a reference object schema");
-    const clashes = [...this.properties.keys()].filter((name) => this.adjacencies.has(name));
+    const all = adjacencies(this);
+    const clashes = [...declared(this).keys()].filter((name) => all.has(name)); // its own, or through what it specializes
     if (clashes.length > 0) {
       problems.push(`names used as both property and adjacency: ${repr(sortedStrings(clashes))}`);
     }
@@ -1202,6 +1203,23 @@ function closure(schema: Type, own: Ends, far: "specific" | "general"): Type[] {
   return found;
 }
 
+/** The adjacencies of an object of `schema`: its own and its supertypes', each by its nearest statement (its own
+ * first). An object fills a relation's link where its type, or a type it specializes, declares an adjacency via it. */
+export function adjacencies(schema: Type): Map<string, AdjacencyData> {
+  return new Map([...adjacencyStatements(schema)].map(([name, stated]) => [name, (stated[0] as [Type, AdjacencyData])[1]]));
+}
+
+/** Each adjacency stated for objects of `schema`, with the type that states it: its own, then each supertype's. */
+function adjacencyStatements(schema: Type): Map<string, [Type, AdjacencyData][]> {
+  const stated = new Map<string, [Type, AdjacencyData][]>();
+  for (const type of [schema, ...supertypes(schema)]) {
+    if (type instanceof ObjectData) {
+      for (const [name, adjacency] of type.adjacencies) stated.set(name, [...stated.get(name) ?? [], [type, adjacency]]);
+    }
+  }
+  return stated;
+}
+
 /** The properties stated for values of `schema`: its own, then each supertype's, nearest first. A property stated more
  * than once has each statement, and a value's property is of every type stated for it. */
 export function properties(schema: Type): Map<string, PropertyData[]> {
@@ -1269,6 +1287,10 @@ function typeProblems(schema: Type): string[] {
       const [a, b] = pairs[0] as readonly [unknown, unknown];
       problems.push(`property ${repr(name)} can never be present: no value is both ${label(a)} and ${label(b)}`);
     }
+  }
+  for (const [name, [[near, adjacency], ...rest]] of adjacencyStatements(schema) as Map<string, [[Type, AdjacencyData], ...[Type, AdjacencyData][]]>) {
+    const far = rest.find(([, other]) => other.relation !== adjacency.relation || other.me !== adjacency.me);
+    if (far !== undefined) problems.push(`adjacency ${repr(name)} is stated differently by ${label(near)} and ${label(far[0])}`);
   }
   return problems;
 }

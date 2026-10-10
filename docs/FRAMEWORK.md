@@ -276,8 +276,8 @@ in-memory cache slices.
     data).
   - `singleton(name)`: the one instance of the singleton schema whose global name is `name` (`LookupError` if there is
     none).
-  - `extent(name)`: the store's reference objects of the schema `name`: those reachable from its singletons, in
-    first-reference order.
+  - `extent(name)`: the store's reference objects of the schema `name`, or of a type that specializes it (`name` may
+    be a name, an `OfName`): those reachable from its singletons, in first-reference order. A relation has none.
 - **Stores combine.** `Stores.Combined(*stores)` is one store of several: each name belongs to the one store that
   registers it (a name two register is refused), which gives its schema, builds its objects and reads their members;
   its singletons are all of theirs, and an extent is the owning store's and what every store's singletons reach, so the
@@ -523,6 +523,13 @@ Values are classified).
 - **A value of a name is a value object of a type that specializes it, or plain data.** One that names no schema is held
   as it is, as a value of a type this implementation cannot read is, and compared by wire value; validation reports it
   as unknown, not as a problem.
+- **A type's adjacencies are its own and its supertypes'** (`Schemas.adjacencies(t)`, each by its nearest statement), so
+  a reference object of a type that specializes another fills the links its supertypes' adjacencies do: a `Car`
+  where `Vehicle` declares `drivers` via `vehicle` holds those entries as its own (`car.drivers`), fills `vehicle`
+  (`.vehicle(car)`, `.vehicle.of(Car, spec)`), and is in `store.extent("Vehicle")`. A link's reference names the
+  object's own schema (`{"$ref": "s1", "$schema": "Car"}`), as it always has. `validate()` reports, as findings, an
+  adjacency that a type and a supertype state differently ("adjacency 'drivers' is stated differently by 'Bus' and
+  'Vehicle'"), and a name that is a property of one and an adjacency of another.
 - **Proxies and builders** read and set a type's properties as its own (`car.mass`, `.mass(1200)`), and build a value
   of a type that specializes the property's with that type given as itself, `.reach.of(Email, spec)`.
 - **Packed forms are the bindings'.** A generated binding may represent a value of a name the way its language does
@@ -1240,6 +1247,20 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   This supersedes Unions and intersections by name (now Names and specialization), flat unions and intersections
   (0.9, below), a union value without a branch being no value, and, in Reading open-world data, a union value kept with
   no branch selected.
+
+- **Reference objects are subsumed** (slice 4b, [Schema vocabulary](VOCABULARY.md)): "a `Car` filling `Vehicle`'s
+  links, with its adjacencies, in `store.extent("Vehicle")`" (above), built as follows, where the user has not
+  decided otherwise:
+  - a type's adjacencies are its own and its supertypes', each by its nearest statement (`Schemas.adjacencies`), as
+    its properties are (`Schemas.declared`); every reader and writer of an object's adjacencies takes them so;
+  - a type fills a relation's link where it, or a type it specializes, declares an adjacency via it, in proxies
+    (`store._filling`, `.link.of(Type, spec)`) and in validation;
+  - `extent(name)` holds the objects of `name` and of the types that specialize it, and `name` may be an `OfName`;
+  - an adjacency stated by a type and a supertype differently (another relation, or another link) is a finding, the
+    nearest statement the one that applies, as a property whose stated types share no value is; a name used as a
+    property by one and an adjacency by another is the finding a type's own such name always was;
+  - a reference object schema and a value object schema may specialize each other's types: nothing refuses it, since
+    a property's value must still be a value object schema (`_classified`) and a link may already target either.
 
 - **Scalars are placeholders; `OfNative` goes away entirely**, as the user decided: "schemas model scalars as type
   placeholders. There is no OfNative", "Only Schemas.OfAny", which "makes it open world and refineable later". And:

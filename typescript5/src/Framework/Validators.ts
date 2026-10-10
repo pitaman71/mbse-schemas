@@ -268,9 +268,10 @@ function nativeUnknown(schema: Schemas.OfNative.Data): string | null {
 const ABSENT = "absent";
 
 /** One relation entry with all its links, from whichever end it was seen. */
-/** Whether `target`, of `schema`, may fill link `name` of `relation`: its schema must declare an adjacency via it. */
+/** Whether `target`, of `schema`, may fill link `name` of `relation`: its schema, or a type it specializes, must declare
+ * an adjacency via it. */
 function filling(relation: Schemas.OfRelation.Data, name: string, target: Visitable, schema: Schemas.OfObject.Data): string | null {
-  if ([...schema.adjacencies.values()].some((a) => a.relation === relation && a.me === name)) return null;
+  if ([...Schemas.adjacencies(schema).values()].some((a) => a.relation === relation && a.me === name)) return null;
   const what = target.schema_name() ? `a ${repr(target.schema_name())}` : "a value object";
   return `${what} cannot fill link ${repr(name)}; its schema declares no adjacency to this relation via ${repr(name)}`;
 }
@@ -377,7 +378,7 @@ class Checker {
     if (item.target !== null) this.valueSchemas.set(item.target.identity(), schema);
     const problems: string[] = [];
     for (const [name, list] of item.adjacencyEntries) {
-      const adjacency = schema.adjacencies.get(name);
+      const adjacency = Schemas.adjacencies(schema).get(name);
       if (adjacency === undefined) {
         problems.push(`${label}.${name}: not an adjacency of the value object`);
         continue;
@@ -406,7 +407,7 @@ class Checker {
     }
     this.undeclared(label, repr(value.schema_name()), record.undeclaredValues);
     for (const [name, list] of record.adjacencyEntries) {
-      const adjacency = schema.adjacencies.get(name);
+      const adjacency = Schemas.adjacencies(schema).get(name);
       if (adjacency === undefined) {
         this.problems.push(`${label}.${name}: not an adjacency of ${repr(value.schema_name())}`);
         continue;

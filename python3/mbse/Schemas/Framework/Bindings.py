@@ -88,7 +88,7 @@ def accept(binding: Binding, instance: Any, visitor: Visitors.OfObject) -> None:
         value = binding.fixed[name] if name in binding.fixed else state.values.get(name)
         if value is not None:
             visitor.property(name, lambda p, s=schema, v=value: p.value(lambda a: _write_value(a, s, v)))
-    for name, adjacency in binding.schema.adjacencies.items():
+    for name, adjacency in Schemas.adjacencies(binding.schema).items():
         for entry in state.entries.get(name, []):
             visitor.adjacency(name, lambda a, e=entry, r=adjacency.relation: a.add(lambda x: _fill(x, r, e)))
     if state.undeclared:
@@ -341,15 +341,15 @@ class Builder:
         return self
 
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> Builder:
-        for name in self.binding.schema.adjacencies:
+        for name in Schemas.adjacencies(self.binding.schema):
             self.adjacency(name, callback)
         return self
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> Builder:
-        if name not in self.binding.schema.adjacencies:
+        if name not in Schemas.adjacencies(self.binding.schema):
             raise KeyError(f"unknown adjacency {name!r}")
         entries = None if name in self.binding.implied else self.state.entries.setdefault(name, [])
-        callback(_AdjacencySlot(name, self.binding.schema.adjacencies[name], entries))
+        callback(_AdjacencySlot(name, Schemas.adjacencies(self.binding.schema)[name], entries))
         return self
 
     def identify(self, value: Visitors.Visitable) -> Builder:

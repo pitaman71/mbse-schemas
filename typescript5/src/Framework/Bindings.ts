@@ -89,7 +89,7 @@ export function accept(binding: Binding, instance: unknown, visitor: OfObject): 
     const value = binding.fixed.has(name) ? binding.fixed.get(name) : state.values.get(name);
     if (value !== null && value !== undefined) visitor.property(name, (p) => p.value((a) => writeValue(a, schema, value)));
   }
-  for (const [name, adjacency] of binding.schema.adjacencies) {
+  for (const [name, adjacency] of Schemas.adjacencies(binding.schema)) {
     for (const entry of state.entries.get(name) ?? []) {
       visitor.adjacency(name, (a) => a.add((x) => fill(x, adjacency.relation as Schemas.OfRelation.Data, entry)));
     }
@@ -372,12 +372,12 @@ export class Builder implements OfObject {
   }
 
   adjacencies(callback: Callback<OfAdjacency>): this {
-    for (const name of this.binding.schema.adjacencies.keys()) this.adjacency(name, callback);
+    for (const name of Schemas.adjacencies(this.binding.schema).keys()) this.adjacency(name, callback);
     return this;
   }
 
   adjacency(name: string, callback: Callback<OfAdjacency>): this {
-    const adjacency = this.binding.schema.adjacencies.get(name);
+    const adjacency = Schemas.adjacencies(this.binding.schema).get(name);
     if (adjacency === undefined) throw new KeyError(`unknown adjacency ${repr(name)}`);
     let list: Entry[] | null = null;
     if (!this.binding.implied.has(name)) {

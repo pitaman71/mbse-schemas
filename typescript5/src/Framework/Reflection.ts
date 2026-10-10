@@ -33,12 +33,12 @@ type Schema = Schemas.Type | Schemas.OfRelation.Data | Schemas.OfParameter.Data;
 
 /** The meta-schemas of the kinds of named schemas. */
 export const META: readonly Schemas.OfObject.Data[] = [
-  Schemas.OfNative.Schema, Schemas.OfObject.Schema, Schemas.OfName.Schema, Schemas.OfUnion.Schema, Schemas.OfIntersection.Schema,
-  Schemas.OfApply.Schema, Schemas.OfRelation.Schema];
+  Schemas.OfNative.Schema, Schemas.OfObject.Schema, Schemas.OfName.Schema, Schemas.OfApply.Schema,
+  Schemas.OfRelation.Schema];
 
 // --- Terms and native values, in their plain form ---
 
-/** A native value's plain form, as a `Schemas.Form.Value`: its basic type's branch, e.g. `{"int": 3}`. */
+/** A native value's plain form, as a `Schemas.Form.Value`: its basic type's name and its value, e.g. `{"int": 3}`. */
 export function native_plain(value: unknown, what: string): PlainMap {
   const host = Schemas.NATIVE_TYPES.find((token) => Schemas.isNativeOf(token, value));
   if (host === undefined) throw new TypeError(`${what} is not a native value: ${repr(value)}`);
@@ -89,8 +89,8 @@ function once(members: readonly ReadonlyMap<string, unknown>[], what: string): v
 
 /** A schema a link targets: one of any kind, a relation included. */
 function linked(schema: unknown): unknown {
-  const kinds = [Schemas.OfNative.Data, Schemas.OfObject.Data, Schemas.OfName.Data, Schemas.OfUnion.Data, Schemas.OfIntersection.Data,
-    Schemas.OfApply.Data, Schemas.OfRelation.Data];
+  const kinds = [Schemas.OfNative.Data, Schemas.OfObject.Data, Schemas.OfName.Data, Schemas.OfApply.Data,
+    Schemas.OfRelation.Data];
   if (!kinds.some((kind) => schema instanceof kind)) throw new TypeError(`not a schema: ${repr(schema)}`);
   return schema;
 }
@@ -99,7 +99,7 @@ function entry(links: [string, unknown][], properties: [string, unknown][] = [])
   return new Entry(new Map(links), new Map(properties));
 }
 
-/** Properties, branches or parts, as entries linking their types. */
+/** Properties, as entries linking their types. */
 function typed(members: Iterable<{ name: string; type: unknown; description: string | null }>): Entry[] {
   return [...members].map((m) => entry([["type", linked(m.type)]], [["name", m.name], ["description", m.description]]));
 }
@@ -134,12 +134,6 @@ function read(schema: Schema): State {
     entries.set("properties", typed(schema.properties.values()));
     entries.set("uniques", schema.uniques.map((unique) => entry([], [["clause", present([["names",
       sortedStrings(unique).map((name) => new Map([["name", name]]))]])]])));
-  } else if (schema instanceof Schemas.OfUnion.Data) {
-    values.set("flat", schema.flat || null);
-    entries.set("branches", typed(schema.branches));
-  } else if (schema instanceof Schemas.OfIntersection.Data) {
-    values.set("flat", schema.flat || null);
-    entries.set("parts", typed(schema.parts));
   } else if (schema instanceof Schemas.OfApply.Data) {
     entries.set("of", schema.of === null ? [] : [entry([["of", linked(schema.of)]])]);
     entries.set("arguments", [...schema.arguments].map(([name, value]) => entry([], Schemas.Form.is_term(value)
@@ -210,12 +204,6 @@ function assign(schema: Schema, state: State): Schema {
     schema.adjacencies = new Map(list("adjacencies").map((e) => [e.properties.get("name") as string, new Schemas.OfAdjacency.Data({
       name: e.properties.get("name") as string, relation: e.links.get("relation") as Schemas.OfRelation.Data,
       me: e.properties.get("me") as string, description: (e.properties.get("description") as string | undefined) ?? null })]));
-  } else if (schema instanceof Schemas.OfUnion.Data) {
-    schema.flat = (values.get("flat") as boolean | undefined) ?? false;
-    schema.branches = members(list("branches"), "branch", (f) => new Schemas.OfUnion.Branch(f));
-  } else if (schema instanceof Schemas.OfIntersection.Data) {
-    schema.flat = (values.get("flat") as boolean | undefined) ?? false;
-    schema.parts = members(list("parts"), "part", (f) => new Schemas.OfIntersection.Part(f));
   } else if (schema instanceof Schemas.OfApply.Data) {
     schema.of = (list("of")[0]?.links.get("of") as Schemas.Type | undefined) ?? null;
     once(list("arguments").map((e) => e.properties), "argument");
@@ -227,8 +215,7 @@ function assign(schema: Schema, state: State): Schema {
 
 const BLANK: readonly [Schemas.OfObject.Data, () => Schema][] = [
   [Schemas.OfNative.Schema, () => new Schemas.OfNative.Data()], [Schemas.OfObject.Schema, () => new Schemas.OfObject.Data()],
-  [Schemas.OfName.Schema, () => new Schemas.OfName.Data()], [Schemas.OfUnion.Schema, () => new Schemas.OfUnion.Data()],
-  [Schemas.OfIntersection.Schema, () => new Schemas.OfIntersection.Data()], [Schemas.OfApply.Schema, () => new Schemas.OfApply.Data()],
+  [Schemas.OfName.Schema, () => new Schemas.OfName.Data()], [Schemas.OfApply.Schema, () => new Schemas.OfApply.Data()],
   [Schemas.OfRelation.Schema, () => new Schemas.OfRelation.Data()], [Schemas.OfParameter.Schema, () => new Schemas.OfParameter.Data()]];
 
 /** A module's state: its definitions, in name order, as they are written. */
@@ -276,8 +263,6 @@ export function _referred(schema: Schema): unknown[] {
     types.push(...[...schema.properties.values()].map((p) => p.type));
   }
   if (schema instanceof Schemas.OfObject.Data) types.push(...[...schema.adjacencies.values()].map((a) => a.relation));
-  else if (schema instanceof Schemas.OfUnion.Data) types.push(...schema.branches.map((b) => b.type));
-  else if (schema instanceof Schemas.OfIntersection.Data) types.push(...schema.parts.map((p) => p.type));
   else if (schema instanceof Schemas.OfApply.Data) types.push(schema.of);
   return types;
 }

@@ -19,15 +19,15 @@ How to express an interface or data model with the schema elements. The same mod
 | Dictionary, associative array, sparse tensor (values by key) | the same with a key property and `unique` over the value: `.properties(text("key"), text("value")).unique("value")`; the key may be a native or a value object (e.g. `{row, col}`), and several properties (`i`, `j`) key a matrix |
 | Fixed-size array, dense tensor dimension | a list keyed by an integer property; its bounds are a constraint on that property's type, which is planned |
 | Ordered list of shared objects | relation with an index property: `.links("owner", "item").properties(index).unique("owner", "index")` |
-| A type named before it is defined, an abstract type, a placeholder refined later | `OfName`: a name and nothing else (`S.OfName.Builder().name("Shape")`); what specializes it gives it shape. A value of it is held as its plain data for now |
-| Generalization, specialization, inheritance (SysML `:>`, UML generalization) | `Specializes`, stated on the specific type: `.specializes(lambda e: e.general(Vehicle))`, seen from the general one as `specialized_by`; `S.properties(Car)` are its own and its supertypes', and validation reports a property whose stated types share no value. Data read and written through supertypes is not yet |
-| Tagged union, variant, `oneOf`, `xsd:choice` | `OfUnion`: named, same-kind branches; a value holds exactly one |
-| Mixin, aspect, `allOf` | `OfIntersection`: named, same-kind parts; a value holds every one. Supported for property values. Objects with identity composed from aspects are not yet |
+| A type named before it is defined, an abstract type, a placeholder refined later | `OfName`: a name and nothing else (`S.OfName.Builder().name("Shape")`); what specializes it gives it shape. A value of it is a value object of a type that specializes it, or plain data, held as it is |
+| Generalization, specialization, inheritance (SysML `:>`, UML generalization) | `Specializes`, stated on the specific type: `.specializes(lambda e: e.general(Vehicle))`, seen from the general one as `specialized_by`; `S.properties(Car)` are its own and its supertypes', set and read as its own (`.mass(1200)`, `car.mass`), and validation reports a property whose stated types share no value. A reference object filling a supertype's links is not yet |
+| Tagged union, variant, `oneOf`, `xsd:choice` | an `OfName` that each variant's type specializes; a property of it holds a value of one, built with `.reach.of(Email, spec)` and written naming it, `{"$schema": "Email", ...}`. Nothing closes the list |
+| Mixin, aspect, `allOf` | a type that specializes each: `.specializes(lambda e: e.general(Stamp), lambda e: e.general(Audit))`, their properties its own |
 | Singleton, global registry | `OfObject.Builder().singleton("Name")`, usually with a directory relation |
 | Port and connector | ports as value objects in a list of their component; connectors as a relation between ports, carrying the connection's properties |
 | Template, generic, parameterized block or type (UML/SysML template parameters, C++ templates, SystemVerilog `parameter`s) | `.parameters(...)` on the schema; a use of it with arguments is an `OfApply` (`S.OfApply.Builder().of(Matrix).arguments(rows=2, cols=3)`, by parameter name) |
 | Bit width given by a parameter | a term where the native's width stands: `.bits(w)`. An array's size or a tensor's shape is a constraint on its index properties' types, which is planned |
-| Documentation, comment, `description` | `.description(text)` on the element's builder: a schema, property, adjacency, branch or part |
+| Documentation, comment, `description` | `.description(text)` on the element's builder: a schema, property, adjacency or specialization |
 | Enumeration of literals | a native (e.g. `str`); restricting its values needs constraints, which are planned |
 
 ## Decisions
@@ -50,10 +50,10 @@ from the patterns in
 [FRAMEWORK.md, Cardinality](https://github.com/pitaman71/mbse-schemas/blob/main/docs/FRAMEWORK.md#cardinality):
 ownership, keyed ownership, directory, and global ID directory.
 
-**Union or intersection?** Both have named members, and their values are records keyed by those names. A union value
-holds exactly one branch (`{"phone": {"number": "1"}}`), and setting one clears the other; which branch it holds is
-data, so nothing evaluates predicates. An intersection value holds every part (`{"stamp": {...}, "audit": {...}}`).
-Parts do not merge: each keeps its own properties, so two parts may declare the same name.
+**Variants and mixins are specialization.** A variant's type specializes a name, and a value of it names its schema
+where the name is expected (`{"$schema": "Email", "address": "..."}`), so which variant a value is is data and nothing
+evaluates predicates. A mixed-in type is a supertype: its properties are the value's own, one mapping on the wire. A
+property two supertypes state is of both types; if they share no value, it can never be present.
 
 **Define in phases.** Objects and relations refer to each other, so first create the objects, then the relations,
 then add each object's adjacencies with `OfObject.Builder(existing).relations(...).update()`.
@@ -68,5 +68,5 @@ with a new type.
 | Relations instead of lists, adjacencies, entries as shared facts | [tutorial 2, An address book](https://github.com/pitaman71/mbse-schemas/blob/main/python3/tutorials/02_An_Address_Book.ipynb) |
 | Self-relations, cycles, links filled by several kinds | [tutorial 4, A family tree](https://github.com/pitaman71/mbse-schemas/blob/main/python3/tutorials/04_A_Family_Tree.ipynb) |
 | `unique(...)`, maps as relations | [tutorial 5, A price list](https://github.com/pitaman71/mbse-schemas/blob/main/python3/tutorials/05_A_Price_List.ipynb) |
-| Optional fields, versions, directories, unions and intersections | [tutorial 9, When requirements change](https://github.com/pitaman71/mbse-schemas/blob/main/python3/tutorials/09_When_Requirements_Change.ipynb) |
+| Optional fields, versions, directories, variants | [tutorial 9, When requirements change](https://github.com/pitaman71/mbse-schemas/blob/main/python3/tutorials/09_When_Requirements_Change.ipynb) |
 | Every element and decision | [FRAMEWORK.md, Elements](https://github.com/pitaman71/mbse-schemas/blob/main/docs/FRAMEWORK.md#elements) |

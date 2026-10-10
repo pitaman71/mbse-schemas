@@ -16,9 +16,10 @@
  *   declares an adjacency to that relation via that link;
  * - `unique(S)` clauses hold over the entries seen: entries that agree on everything outside `S` agree on `S`.
  *   Uniqueness is checked only over the entries reachable from what was validated.
- * - a value object's properties are declared by its schema and hold values of their types, recursively;
- * - a union value holds exactly one of the union's branches, with a value of that branch's type;
- * - an intersection value holds every one of the intersection's parts, each with a value of that part's type.
+ * - a value object's properties are declared by its schema or a type it specializes, and hold values of every type
+ *   stated for them, recursively;
+ * - a value object of a schema that is not the type expected, which it names (`identify`), is of a type that
+ *   specializes it, and is checked against that type.
  *
  * What a check cannot decide is an unknown, not a problem: a property no schema declares, kept from open-world data
  * ("x.foo: not declared by 'Contact'"), and a value of a native type this implementation cannot read, held as plain
@@ -32,13 +33,13 @@ import * as Reachable from "./Reachable.js";
 import { repr, sortedStrings, tokenName, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
 import type * as Stores from "./Stores.js";
-import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfIntersection, OfLink, OfNative,
-  OfObject, OfProperty, OfUnion, Visitable } from "./Visitors.js";
+import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfLink, OfNative, OfObject, OfProperty,
+  Visitable } from "./Visitors.js";
 
 // --- Recorders: Visitors that capture what an object writes into them ---
 
-/** `Visitors.OfProperty` / `OfAny` / `OfNative` recording one value into a map: a native, or a value object, a
- * union value or an intersection value (an `_ObjectRecord` of that kind). */
+/** `Visitors.OfProperty` / `OfAny` / `OfNative` recording one value into a map: a native, or a value object (an
+ * `_ObjectRecord`). */
 export class _Value implements OfProperty, OfAny, OfNative {
   constructor(private readonly values: Map<string, unknown>, private readonly slotName: string) {}
 
@@ -75,22 +76,8 @@ export class _Value implements OfProperty, OfAny, OfNative {
   }
 
   as_object(callback: Callback<OfObject>): _Value {
-    return this.record("object", callback);
-  }
-
-  as_union(callback: Callback<OfUnion>): _Value {
-    return this.record("union", callback as unknown as Callback<OfObject>);
-  }
-
-  as_intersection(callback: Callback<OfIntersection>): _Value {
-    return this.record("intersection", callback as unknown as Callback<OfObject>);
-  }
-
-  private record(recordKind: Kind, callback: Callback<OfObject>): _Value {
     let record = this.values.get(this.slotName);
-    if (!(record instanceof _ObjectRecord) || record.kind !== recordKind) {
-      this.values.set(this.slotName, (record = new _ObjectRecord(recordKind)));
-    }
+    if (!(record instanceof _ObjectRecord)) this.values.set(this.slotName, (record = new _ObjectRecord()));
     callback(record as _ObjectRecord);
     return this;
   }
@@ -192,19 +179,14 @@ export class _AdjacencyRecord implements OfAdjacency {
   }
 }
 
-type Kind = "object" | "union" | "intersection";
-
-/** `Visitors.OfObject` recording an object's property values and adjacency entries; also `Visitors.OfUnion` and
- * `Visitors.OfIntersection` recording a union or intersection value (its branches or parts are its properties). It
- * records every property written, so that a union value written with two branches can be reported. */
+/** `Visitors.OfObject` recording an object's property values and adjacency entries, and the value object it records,
+ * once that identifies itself. It records every property written, declared or not, so that each can be reported. */
 export class _ObjectRecord implements OfObject {
   /** The value object recorded, once it identifies itself. */
   target: Visitable | null = null;
   readonly values = new Map<string, unknown>();
   readonly undeclaredValues = new Map<string, unknown>();
   readonly adjacencyEntries = new Map<string, _EntryRecord[]>();
-
-  constructor(readonly kind: Kind = "object") {}
 
   identify(value: Visitable): _ObjectRecord {
     this.target = value;
@@ -258,11 +240,7 @@ export class _ObjectRecord implements OfObject {
 }
 
 function replay(visitor: OfAny, value: unknown): void {
-  if (value instanceof _ObjectRecord && value.kind === "union") {
-    visitor.as_union((u) => value.accept(u as unknown as OfObject));
-  } else if (value instanceof _ObjectRecord && value.kind === "intersection") {
-    visitor.as_intersection((i) => value.accept(i as unknown as OfObject));
-  } else if (value instanceof _ObjectRecord) {
+  if (value instanceof _ObjectRecord) {
     visitor.as_object((o) => value.accept(o));
   } else {
     visitor.as_native((n) => n.set(value as Native));
@@ -271,22 +249,8 @@ function replay(visitor: OfAny, value: unknown): void {
 
 // --- Checks ---
 
-/** For messages, per record kind: a value of it, its schema, and what its properties are. */
-const RECORDS: Record<Kind, [string, string, string]> = {
-  object: ["a value object", "the value object", "property"],
-  union: ["a union value", "the union", "branch"],
-  intersection: ["an intersection value", "the intersection", "part"],
-};
-
-function recordKind(schema: Schemas.Type): Kind {
-  if (schema instanceof Schemas.OfUnion.Data) return "union";
-  if (schema instanceof Schemas.OfIntersection.Data) return "intersection";
-  return "object";
-}
-
 export function _kind(value: unknown): string {
-  if (value instanceof _ObjectRecord) return RECORDS[value.kind][0];
-  return typeName(value);
+  return value instanceof _ObjectRecord ? "a value object" : typeName(value);
 }
 
 function nativeProblem(schema: Schemas.OfNative.Data, value: unknown): string | null {
@@ -358,35 +322,54 @@ class Checker {
     this.problems.push(...schema.validate().map((problem) => `schema ${label}: ${problem}`));
   }
 
-  /** Problems with a property's value: its kind and type, recursively, and that a union value holds one branch and an
-   * intersection value every part. An application's value is its applied schema's; one that applies itself, a problem
-   * its schema reports, has none. */
-  private valueProblems(label: string, type: Schemas.Type, item: unknown): string[] {
-    const schema = Schemas.structure(type) as Schemas.Type | null;
+  /** Problems with a property's value against every type stated for it, each type once. */
+  private statedProblems(label: string, stated: readonly Schemas.OfProperty.Data[], item: unknown): string[] {
+    const types = [...new Set(stated.map((prop) => prop.type as Schemas.Type))];
+    return types.flatMap((type) => this.valueProblems(label, type, item));
+  }
+
+  /** Problems with a property's value: its kind and type, recursively, a value object's against the type it names
+   * where it is not the one expected. An application's value is its applied schema's; one that applies itself, a
+   * problem its schema reports, has none. */
+  private valueProblems(label: string, expected: Schemas.Type, item: unknown): string[] {
+    const schema = Schemas.structure(expected) as Schemas.Type | null;
     if (schema === null) return [];
+    const named = Schemas._followed(expected) instanceof Schemas.OfName.Data;
+    if (item instanceof _ObjectRecord && (schema instanceof Schemas.OfObject.Data || named)) {
+      return this.recordProblems(label, expected, schema instanceof Schemas.OfObject.Data ? schema : null, item);
+    }
     if (schema instanceof Schemas.OfNative.Data) {
       const [problem, unknown] = [nativeProblem(schema, item), nativeUnknown(schema)];
       if (unknown !== null) this.unknowns.push(`${label}: ${unknown}`);
       return problem === null ? [] : [`${label}: ${problem}`];
     }
-    const expected = recordKind(schema);
-    const [what, owner, member] = RECORDS[expected];
-    if (!(item instanceof _ObjectRecord) || item.kind !== expected) return [`${label}: expected ${what}, got ${_kind(item)}`];
-    const record = schema as Schemas.OfObject.Data | Schemas.OfUnion.Data | Schemas.OfIntersection.Data;
+    return [`${label}: expected a value object, got ${_kind(item)}`];
+  }
+
+  /** Problems with a value object: of the type expected, or of the type it names, which specializes it. */
+  private recordProblems(label: string, expected: unknown, given: Schemas.OfObject.Data | null, item: _ObjectRecord): string[] {
+    let schema = given;
+    const name = item.target === null ? "" : item.target.schema_name();
+    if (name !== "" && name !== (schema?.name ?? null)) {
+      try {
+        schema = Schemas._classified(expected, name, this.store.registered(name));
+      } catch (error) { // a LookupError or a TypeError
+        return [`${label}: ${(error as Error).message}`];
+      }
+    }
+    if (schema === null) {
+      return [`${label}: a value object of ${Schemas._namedLabel(expected)} is of a named type that specializes it, `
+        + "which it names"];
+    }
+    const stated = Schemas.properties(schema);
     const problems: string[] = [];
-    for (const [name, value] of item.values) {
-      const type = record.properties.get(name)?.type as Schemas.Type | undefined;
-      if (type === undefined) problems.push(`${label}.${name}: not a ${member} of ${owner}`);
-      else problems.push(...this.valueProblems(`${label}.${name}`, type, value));
+    for (const [key, value] of item.values) {
+      const types = stated.get(key);
+      if (types === undefined) problems.push(`${label}.${key}: not a property of the value object`);
+      else problems.push(...this.statedProblems(`${label}.${key}`, types, value));
     }
-    this.undeclared(label, owner, item.undeclaredValues);
-    if (expected === "union" && item.values.size !== 1 && (item.values.size > 0 || item.undeclaredValues.size === 0)) {
-      problems.push(`${label}: a union value holds exactly one branch, got ${item.values.size}`);
-    }
-    const missing = expected === "intersection" ? [...record.properties.keys()].filter((name) => !item.values.has(name)) : [];
-    if (missing.length > 0) problems.push(`${label}: parts ${repr(missing)} are not set`);
-    if (expected === "object") problems.push(...this.valueEntries(label, schema as Schemas.OfObject.Data, item));
-    return problems;
+    this.undeclared(label, "the value object", item.undeclaredValues);
+    return [...problems, ...this.valueEntries(label, schema, item)];
   }
 
   /** Problems with a value object's entries, which are checked as a reference object's are. */
@@ -412,13 +395,14 @@ class Checker {
     this.schema(repr(value.schema_name()), schema);
     const record = new _ObjectRecord();
     value.accept(record);
+    const stated = Schemas.properties(schema);
     for (const [name, item] of record.values) {
-      const propertyType = schema.properties.get(name)?.type as Schemas.Type | undefined;
-      if (propertyType === undefined) {
+      const types = stated.get(name);
+      if (types === undefined) {
         this.problems.push(`${label}.${name}: not a property of ${repr(value.schema_name())}`);
         continue;
       }
-      this.problems.push(...this.valueProblems(`${label}.${name}`, propertyType, item));
+      this.problems.push(...this.statedProblems(`${label}.${name}`, types, item));
     }
     this.undeclared(label, repr(value.schema_name()), record.undeclaredValues);
     for (const [name, list] of record.adjacencyEntries) {

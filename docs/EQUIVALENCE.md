@@ -38,7 +38,7 @@
 
 The corpus (`python3/mbse/Schemas/Conformance/Corpus.py`, `typescript5/src/Conformance/Corpus.ts`) builds eight cases
 statement for statement: an address book, native edge values, a family with a cycle and a self-loop, a three-link
-relation, strings that YAML readers misread, value objects with union and intersection values, lists, and a module of
+relation, strings that YAML readers misread, value objects, values of names and of the types that specialize them, lists, and a module of
 the corpus's own schemas. See `conformance/README.md`.
 
 Run everything:

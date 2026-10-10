@@ -19,8 +19,8 @@ and TypeScript write byte-identical JSON, and each reads the other's.
   as references `{"$ref": symbol, "$schema": name}` and its own properties. The object's own link is implied.
 - A value object is a nested mapping, with its own adjacencies nested in it. One that something
   links to carries its symbol, `"home": {"$id": "s3", ...}`, and links to it are `{"$ref": "s3"}`, without a schema.
-  Union and intersection values are nested mappings keyed by branch or part name: a union value has exactly one key,
-  and an intersection value one per part. A list, a dict or a map is an adjacency's entries like any other,
+  A value object of a type that specializes the one expected names its schema, `{"$schema": "Email", "address":
+  "..."}`, which the store resolves; its properties are its own and its supertypes', in one mapping. A list, a dict or a map is an adjacency's entries like any other,
   `"tags": [{"value": "a"}, {"value": "b"}]`, sorted by the key its relation declares where that key's values are
   ordered, and in the order added otherwise; there are no compact forms. Names starting with `$` are reserved for the
   format.

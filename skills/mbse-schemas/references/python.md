@@ -57,15 +57,16 @@ S.OfObject.Builder().ref().properties(spec, ...).relations(spec, ...).create()  
 S.OfObject.Builder().properties(spec, ...).create()        # a value object schema, for a property's type
 S.OfObject.Builder(existing).relations(...).update()        # add adjacencies once the relations exist
 S.OfRelation.Builder().links("a", "b").properties(spec, ...).unique("a").create()
-S.OfUnion.Builder().branches(lambda b: b.name("phone").of(spec), ...).create()
-S.OfIntersection.Builder().parts(lambda p: p.name("stamp").of(spec), ...).create()
+S.OfName.Builder().name("Reach").create()                    # a name; what specializes it gives it shape
+S.OfObject.Builder().name("Email").specializes(lambda e: e.general(Reach))   # every Email is a Reach
+S.supertypes(t); S.subtypes(t); S.properties(t)               # through Specializes; a type's properties, its supertypes' too
 r.name("tags").me("owner").of(lambda rel: rel.links("owner").properties(text("value")))   # a list: a one-link relation inline
 rel.links("owner").properties(text("key"), text("value")).unique("value")   # a dict, keyed by `key`; several keys: a matrix
 schema.validate()                                           # the schema's own problems, [] when valid
 
 S.OfObject.Builder().name("crm.Contact")                    # a name, identifiers separated by dots, on any kind of schema
-S.OfObject.Builder().description("A person we know")        # documentation, on any element: schema, property, adjacency,
-schema.properties["home"].type                              # branch or part; a property is an element, its type inside
+S.OfObject.Builder().description("A person we know")        # documentation, on any element: schema, property,
+schema.properties["home"].type                              # adjacency; a property is an element, its type inside
 S.OfObject.Builder().parameters(lambda p: p.name("n").of(spec))  # parameters, on any kind of schema
 S.OfApply.Builder().of(Matrix).arguments(rows=2, cols=3)    # a type: a parametric schema applied, by name; .argument("n", 3)
 n.bits(S.Form.Data("variable", {"name": "n"}))              # a term where a width stands, or a dialect's
@@ -84,7 +85,7 @@ B.Name().adjacency_name(lambda e: e.link.of(Other, lambda o: o.prop(v)))   # a l
                                                             # every link the owner's own included; links and properties as attributes
 B.Name(obj).clear("prop").update()
 obj.prop                                                    # AttributeError when unset
-B.Name().union_prop(lambda u: u.phone(spec))                # a branch by name; obj.union_prop.phone reads it
+B.Name().reach.of(Email, lambda e: e.address("a@b"))         # a value of a type that specializes the property's, given as itself
 B.Name().tags(lambda e: e.value("a")).tags(lambda e: e.value("b"))   # a list's entries; obj.tags.project("value")
 B.Name().attrs(lambda e: e.key("gain").value(1.5))           # a keyed list: obj.attrs.at("gain").value
 obj.ports[0].port; obj.cells.at((1, 2))                      # an entry by position, or by a key of several values
@@ -92,7 +93,6 @@ B.Name(obj).property("p", lambda p: ...).adjacency("a", lambda a: a.entries(...)
 
 # Schemas as data: every schema a reference object, every reference to one a link; a module is a snapshot of them.
 Modules.read(store, Modules.write(store, [Contact]))         # named schemas to a module's snapshot, and back (by name)
-S.OfUnion.Builder().name("Code").branches(...).flat()      # flat: card.code is the branch's value, set by type
 Reflection.of(store).extent("Schemas.OfObject")               # a store's schemas as objects, to match and rewrite
 Paths.of(store).of(obj); Paths.of(store).find(path)          # names that survive changes elsewhere: "book.Directory/contacts[0]"
 Stores.Combined(schemas, trees)                             # stores of different implementations, as one
@@ -103,7 +103,7 @@ Plain.ToPlain(store)(schema, obj); Plain.ToPlain(store).Reachable(schema, root);
 JSON.ToJSON(store)(...), JSON.FromJSON(store)(...); YAML.ToYAML(store)(...), YAML.FromYAML(store)(...)   # as Plain
 Validators.Validate(store)(schema, obj); Validators.Validate(store).Reachable(schema, root)
 Validators.properties_of(obj)                               # {name: value} of the properties that are set
-Comparison.OfObject(schema, a).compare(Comparison.OfObject(schema, b))   # -1, 0, 1, or None if incomparable
+Comparison.OfObject(schema, a, store=store).compare(Comparison.OfObject(schema, b, store=store))   # -1, 0, 1, or None
 
 # Dataclasses: native fields are properties; list/dict of natives and set/list/dict of dataclasses are relations.
 # Defaults, mandatoriness and nesting are not translated.

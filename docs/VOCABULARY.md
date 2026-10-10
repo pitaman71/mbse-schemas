@@ -14,8 +14,8 @@ format, so every repository that reads schemas adapts.
 ## Why
 
 - **Open-world modeling.** A type may gain refinements its author never saw, from modules that do not own it
-  ([Open-world modeling](OPEN_WORLD.md)). Today a schema is closed when built: an intersection's parts and a union's
-  branches are lists inside it.
+  ([Open-world modeling](OPEN_WORLD.md)). A schema was closed when built: an intersection's parts and a union's
+  branches were lists inside it.
 - **Scalars.** Three type systems for scalars were unaware of each other: `OfNative`'s tokens, Basic's value domains,
   and each language's own types (`ccpp` `int32_t`). Modeled on ISO/IEC 11404 in one dialect, `uint32_t` and IEEE
   754's formats refine the same few datatypes.
@@ -73,7 +73,7 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
 4. **`OfName` and `Specializes`**: `OfUnion`, `OfIntersection` and `OfAny` removed; classification, flat in memory
    and on the wire, a value naming its type only where the data would not show it; properties of a type through its
    supertypes, their stated types intersected; subsumption. In two parts (FRAMEWORK.md,
-   Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`, as amended there by `Specializes`): 4a for values, in steps (done: links built with a schema given as itself, `.of`; `OfAny` removed; `OfName` and `Specializes`; every schema a reference object and every reference to one a link, modules as snapshots; next: `OfUnion` and `OfIntersection` removed, values classified);
+   Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`, as amended there by `Specializes`): 4a for values, in steps (done: links built with a schema given as itself, `.of`; `OfAny` removed; `OfName` and `Specializes`; every schema a reference object and every reference to one a link, modules as snapshots; `OfUnion` and `OfIntersection` removed, values classified);
    4b subsumption between reference objects.
 5. **`OfNative` removed**: a scalar type is an `OfName`; values held plain unless a loaded dialect declares how they
    are held, encoded and compared, through an interface mbse-schemas defines and knows nothing behind.

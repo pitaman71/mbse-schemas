@@ -119,43 +119,24 @@ for (const unsupported of [Array, Map, Uint16Array]) { // the JavaScript counter
 const Registry = new Schemas.OfObject.Builder().singleton("iso3166.Registry").create();
 assert(Registry.singleton === "iso3166.Registry" && Registry.validate().length === 0);
 
-// --- Unions and intersections (schema level) ---
+// --- Names and specializations (schema level) ---
 //
-// A union's branches and an intersection's parts are named: a union value holds exactly one branch, by name, and an
-// intersection value every part.
+// A name is a type and nothing else; what specializes it gives it shape. A type's properties are its own and those of
+// the types it specializes, and a property stated twice is of both types.
 
-const Phone = new Schemas.OfObject.Builder().properties((prop) => prop.name("number").of(Text)).create();
-const Email = new Schemas.OfObject.Builder().properties((prop) => prop.name("address").of(Text)).create();
-
-const ContactMethod = new Schemas.OfUnion.Builder()
-  .branches((b) => b.name("phone").of(Phone), (b) => b.name("email").of(Email))
+const ContactMethod = new Schemas.OfName.Builder().name("ContactMethod").create();
+const Email = new Schemas.OfObject.Builder().name("Email")
+  .specializes((e) => e.general(ContactMethod))
+  .properties((prop) => prop.name("address").of(Text))
   .create();
-assert(ContactMethod.validate().length === 0);
+assert(ContactMethod.validate().length === 0 && Email.validate().length === 0
+  && Schemas.subtypes(ContactMethod).length === 1 && Schemas.subtypes(ContactMethod)[0] === Email);
 
-const Unnamed = new Schemas.OfUnion.Builder().branches((b) => b.of(Phone), (b) => b.name("email").of(Email)).create();
-assert(Unnamed.validate().some((p) => p.includes("has no name")));
-
-const SameName = new Schemas.OfUnion.Builder().branches((b) => b.name("m").of(Phone), (b) => b.name("m").of(Email)).create();
-assert(SameName.validate().some((p) => p.includes("more than once")));
-
-const MixedKinds = new Schemas.OfUnion.Builder()
-  .branches((b) => b.name("phone").of(Phone), (b) => b.name("text").of(Text))
-  .create();
-assert(MixedKinds.validate().some((p) => p.includes("same kind")));
-
-const SingleBranch = new Schemas.OfUnion.Builder().branches((b) => b.name("phone").of(Phone)).create();
-assert(SingleBranch.validate().some((p) => p.includes("at least two")));
-
-// Intersections combine same-kind schemas as named parts. Each part keeps its own properties, so two parts may
-// declare the same property, even with different types.
 const Timestamped = new Schemas.OfObject.Builder().properties((prop) => prop.name("updated").of(Text)).create();
-const EpochStamped = new Schemas.OfObject.Builder().properties((prop) => prop.name("updated").of(new Schemas.OfNative.Data(BigInt))).create();
-const Stamps = new Schemas.OfIntersection.Builder()
-  .parts((p) => p.name("text").of(Timestamped), (p) => p.name("epoch").of(EpochStamped))
+const EpochStamped = new Schemas.OfObject.Builder()
+  .specializes((e) => e.general(Timestamped))
+  .properties((prop) => prop.name("updated").of(new Schemas.OfNative.Data(BigInt)))
   .create();
-assert(Stamps.validate().length === 0);
-
-assert(new Schemas.OfIntersection.Builder().parts(
-  (p) => p.name("stamp").of(Timestamped), (p) => p.name("text").of(Text)).create().validate().length > 0); // mixed kinds
+assert(EpochStamped.validate().some((p) => p.includes("can never be present"))); // no value is both text and an int
 
 console.log("SchemaBuilders: all checks passed");

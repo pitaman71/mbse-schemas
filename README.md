@@ -163,9 +163,9 @@ IDs, and both reach 100% code coverage (`uv run coverage ...` / `npm run coverag
 ## Status
 
 The core is implemented in both languages:
-- schemas: objects, relations, unions, intersections and lists;
+- schemas: objects, relations, names, specialization and lists;
 - schemas as data: meta-schemas, and modules of schemas written, read, validated and compared as objects;
-- value objects, union values and intersection values, keyed by branch and part names;
+- value objects, of the type expected or, naming their schema, of a type that specializes it;
 - stores: schemas and objects by name, isolated from one another (`Proxies.OfStore`, `Bindings.OfStore`);
 - dynamic proxies;
 - reachability;

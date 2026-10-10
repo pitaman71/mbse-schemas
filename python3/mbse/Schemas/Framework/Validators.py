@@ -15,9 +15,10 @@ The validator is a visitor: each object writes itself into a recorder through `V
   an adjacency to that relation via that link;
 - `unique(S)` clauses hold over the entries seen: entries that agree on everything outside `S` agree on `S`.
   Uniqueness is checked only over the entries reachable from what was validated.
-- a value object's properties are declared by its schema and hold values of their types, recursively;
-- a union value holds exactly one of the union's branches, with a value of that branch's type;
-- an intersection value holds every one of the intersection's parts, each with a value of that part's type.
+- a value object's properties are declared by its schema or a type it specializes, and hold values of every type
+  stated for them, recursively;
+- a value object of a schema that is not the type expected, which it names (`identify`), is of a type that
+  specializes it, and is checked against that type.
 
 What a check cannot decide is an unknown, not a problem: a property no schema declares, kept from open-world data
 ("x.foo: not declared by 'Contact'"), and a value of a native type this implementation cannot read, held as plain
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from . import Reachable, Schemas, Stores, Visitors
 from .Visitors import Native
@@ -40,8 +41,8 @@ __all__ = ["Validate", "Check", "Outcome", "properties_of", "entries_of", "Entry
 
 
 class _Value:
-    """`Visitors.OfProperty` / `OfAny` / `OfNative` recording one value into a dict: a native, or a value object, a
-    union value or an intersection value (an `_ObjectRecord` of that kind)."""
+    """`Visitors.OfProperty` / `OfAny` / `OfNative` recording one value into a dict: a native, or a value object (an
+    `_ObjectRecord`)."""
 
     def __init__(self, values: dict[str, Any], name: str):
         self._values, self._name = values, name
@@ -72,18 +73,9 @@ class _Value:
         return self
 
     def as_object(self, callback: Callable[[Visitors.OfObject], Any]) -> _Value:
-        return self._record("object", callback)
-
-    def as_union(self, callback: Callable[[Visitors.OfUnion], Any]) -> _Value:
-        return self._record("union", callback)
-
-    def as_intersection(self, callback: Callable[[Visitors.OfIntersection], Any]) -> _Value:
-        return self._record("intersection", callback)
-
-    def _record(self, kind: _Kind, callback: Callable[[Any], Any]) -> _Value:
         record = self._values.get(self._name)
-        if not isinstance(record, _ObjectRecord) or record.kind != kind:
-            record = self._values[self._name] = _ObjectRecord(kind)
+        if not isinstance(record, _ObjectRecord):
+            record = self._values[self._name] = _ObjectRecord()
         callback(record)
         return self
 
@@ -177,16 +169,11 @@ class _AdjacencyRecord:
         return self
 
 
-_Kind = Literal["object", "union", "intersection"]
-
-
 class _ObjectRecord:
-    """`Visitors.OfObject` recording an object's property values and adjacency entries; also `Visitors.OfUnion` and
-    `Visitors.OfIntersection` recording a union or intersection value (its branches or parts are its properties). It
-    records every property written, so that a union value written with two branches can be reported."""
+    """`Visitors.OfObject` recording an object's property values and adjacency entries, and the value object it records,
+    once that identifies itself. It records every property written, declared or not, so that each can be reported."""
 
-    def __init__(self, kind: _Kind = "object") -> None:
-        self.kind = kind
+    def __init__(self) -> None:
         self.target: Visitors.Visitable | None = None  # the value object recorded, once it identifies itself
         self.values: dict[str, Any] = {}
         self.undeclared_values: dict[str, Any] = {}
@@ -238,11 +225,7 @@ class _ObjectRecord:
 
 
 def _replay(visitor: Visitors.OfAny, value: Any) -> None:
-    if isinstance(value, _ObjectRecord) and value.kind == "union":
-        visitor.as_union(lambda u: value.accept(u))
-    elif isinstance(value, _ObjectRecord) and value.kind == "intersection":
-        visitor.as_intersection(lambda i: value.accept(i))
-    elif isinstance(value, _ObjectRecord):
+    if isinstance(value, _ObjectRecord):
         visitor.as_object(lambda o: value.accept(o))
     else:
         visitor.as_native(lambda n: n.set(value))
@@ -251,21 +234,8 @@ def _replay(visitor: Visitors.OfAny, value: Any) -> None:
 # --- Checks ---
 
 
-# For messages, per record kind: a value of it, its schema, and what its properties are.
-_RECORDS: dict[str, tuple[str, str, str]] = {
-    "object": ("a value object", "the value object", "property"),
-    "union": ("a union value", "the union", "branch"),
-    "intersection": ("an intersection value", "the intersection", "part"),
-}
-_KINDS: dict[type, _Kind] = {
-    Schemas.OfObject.Data: "object", Schemas.OfUnion.Data: "union", Schemas.OfIntersection.Data: "intersection",
-}
-
-
 def _kind(value: Any) -> str:
-    if isinstance(value, _ObjectRecord):
-        return _RECORDS[value.kind][0]
-    return type(value).__name__
+    return "a value object" if isinstance(value, _ObjectRecord) else type(value).__name__
 
 
 def _native_problem(schema: Schemas.OfNative.Data, value: Any) -> str | None:
@@ -298,6 +268,8 @@ def _value_key(value: Any) -> Hashable:
         entries = tuple((name, tuple(_entry_key(entry) for entry in listed))
                         for name, listed in sorted(value.adjacency_entries.items()) if listed)
         return ("object", tuple(sorted((name, _value_key(v)) for name, v in value.values.items())), entries)
+    if value is None or isinstance(value, (dict, Visitors.Number)):  # plain data, held for a type this cannot read
+        return ("plain", Visitors.wire_key(value))
     if isinstance(value, float):
         return ("float", value.hex())
     return (type(value).__name__, value)
@@ -348,11 +320,12 @@ class _Check:
         self._schema(repr(value.schema_name()), schema)
         record = _ObjectRecord()
         value.accept(record)
+        stated = Schemas.properties(schema)
         for name, item in record.values.items():
-            if name not in schema.properties:
+            if name not in stated:
                 self.problems.append(f"{label}.{name}: not a property of {value.schema_name()!r}")
                 continue
-            self.problems += self._value_problems(f"{label}.{name}", schema.properties[name].type, item)
+            self.problems += self._stated_problems(f"{label}.{name}", stated[name], item)
         self._undeclared(label, repr(value.schema_name()), record.undeclared_values)
         for name, entries in record.adjacency_entries.items():
             if name not in schema.adjacencies:
@@ -365,37 +338,49 @@ class _Check:
     def _undeclared(self, label: str, owner: str, held: dict[str, Any]) -> None:
         self.unknowns += [f"{label}.{name}: not declared by {owner}" for name in held]
 
+    def _stated_problems(self, label: str, stated: tuple[Any, ...], item: Any) -> list[str]:
+        """Problems with a property's value against every type stated for it, each type once."""
+        types = list({id(prop.type): prop.type for prop in stated}.values())
+        return [problem for type_ in types for problem in self._value_problems(label, type_, item)]
+
     def _value_problems(self, label: str, schema: Schemas.Type, item: Any) -> list[str]:
-        """Problems with a property's value: its kind and type, recursively, and that a union value holds one branch
-        and an intersection value every part. An application's value is its applied schema's; one that applies itself,
-        a problem its schema reports, has none."""
-        schema = Schemas.structure(schema)
+        """Problems with a property's value: its kind and type, recursively, a value object's against the type it names
+        where it is not the one expected. An application's value is its applied schema's; one that applies itself, a
+        problem its schema reports, has none."""
+        expected, schema = schema, Schemas.structure(schema)
         if schema is None:
             return []
+        named = isinstance(Schemas._structure(expected), Schemas.OfName.Data)
+        if isinstance(item, _ObjectRecord) and (isinstance(schema, Schemas.OfObject.Data) or named):
+            return self._record_problems(label, expected, schema if isinstance(schema, Schemas.OfObject.Data) else None,
+                                         item)
         if isinstance(schema, Schemas.OfNative.Data):
             problem, unknown = _native_problem(schema, item), _native_unknown(schema)
             if unknown:
                 self.unknowns.append(f"{label}: {unknown}")
             return [f"{label}: {problem}"] if problem else []
-        kind = _KINDS[type(schema)]
-        noun, owner, member = _RECORDS[kind]
-        if not isinstance(item, _ObjectRecord) or item.kind != kind:
-            return [f"{label}: expected {noun}, got {_kind(item)}"]
+        return [f"{label}: expected a value object, got {_kind(item)}"]
+
+    def _record_problems(self, label: str, expected: Any, schema: Any, item: _ObjectRecord) -> list[str]:
+        """Problems with a value object: of the type expected, or of the type it names, which specializes it."""
+        name = "" if item.target is None else item.target.schema_name()
+        if name and name != getattr(schema, "name", None):
+            try:
+                schema = Schemas._classified(expected, name, self._store.registered(name))
+            except (LookupError, TypeError) as error:
+                return [f"{label}: {error}"]
+        if schema is None:
+            return [f"{label}: a value object of {Schemas._named_label(expected)} is of a named type that specializes it, "
+                    "which it names"]
+        stated = Schemas.properties(schema)
         problems = []
-        for name, value in item.values.items():
-            if name not in schema.properties:
-                problems.append(f"{label}.{name}: not a {member} of {owner}")
+        for key, value in item.values.items():
+            if key not in stated:
+                problems.append(f"{label}.{key}: not a property of the value object")
             else:
-                problems += self._value_problems(f"{label}.{name}", schema.properties[name].type, value)
-        self._undeclared(label, owner, item.undeclared_values)
-        if kind == "union" and len(item.values) != 1 and (item.values or not item.undeclared_values):
-            problems.append(f"{label}: a union value holds exactly one branch, got {len(item.values)}")
-        missing = [name for name in schema.properties if name not in item.values] if kind == "intersection" else []
-        if missing:
-            problems.append(f"{label}: parts {missing} are not set")
-        if kind == "object":
-            problems += self._value_entries(label, schema, item)
-        return problems
+                problems += self._stated_problems(f"{label}.{key}", stated[key], value)
+        self._undeclared(label, "the value object", item.undeclared_values)
+        return problems + self._value_entries(label, schema, item)
 
     def _value_entries(self, label: str, schema: Schemas.OfObject.Data, item: _ObjectRecord) -> list[str]:
         """Problems with a value object's entries, which are checked as a reference object's are."""

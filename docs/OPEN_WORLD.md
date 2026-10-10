@@ -43,7 +43,7 @@ recognized as one. The three parts below provide it.
   another is an intersection with a part for each schema it inherits and a part for its own properties.
 - **Each part is a member.** Proxies and generated classes have a member for each union branch and each intersection
   part (`x.Vehicle.mass`), and the wire form is per part (see Unions and intersections by name in the framework
-  design). Parts do not merge. A flat intersection (0.9) reads its parts' properties as its own (`x.mass`), but it is
+  design, since replaced by Names and specialization). Parts do not merge. A flat intersection (0.9) reads its parts' properties as its own (`x.mass`), but it is
   held, written and compared per part all the same: flat is how code reads it, not what it is.
 - **Types fix shape; constraints narrow values.** Subtyping never narrows a property's type; a narrower property is a
   constraint on the part that holds it.

@@ -1,6 +1,6 @@
 ---
 name: mbse-schemas
-description: Model structured data and interfaces once, as a neutral, language-independent schema (objects, relations with properties, unions, intersections), then build, serialize (JSON/YAML), validate and compare instances in Python or TypeScript. Use when formalizing an interface or data model (MBSE/SysML blocks and associations, interface control documents, API or data-exchange models, types shared across languages), or when writing code that imports mbse.Schemas.Framework or @mbse/schemas/Framework.
+description: Model structured data and interfaces once, as a neutral, language-independent schema (objects, relations with properties, names and what specializes them), then build, serialize (JSON/YAML), validate and compare instances in Python or TypeScript. Use when formalizing an interface or data model (MBSE/SysML blocks and associations, interface control documents, API or data-exchange models, types shared across languages), or when writing code that imports mbse.Schemas.Framework or @mbse/schemas/Framework.
 ---
 
 # mbse-schemas

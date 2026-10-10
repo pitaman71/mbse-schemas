@@ -27,8 +27,7 @@ from .Bindings import Entry, State
 __all__ = ["META", "of", "OfStore", "form_plain", "form_of", "native_plain", "native_of"]
 
 META: tuple[Schemas.OfObject.Data, ...] = (
-    Schemas.OfNative.Schema, Schemas.OfObject.Schema, Schemas.OfName.Schema, Schemas.OfUnion.Schema,  # type: ignore[attr-defined]
-    Schemas.OfIntersection.Schema, Schemas.OfApply.Schema,  # type: ignore[attr-defined]
+    Schemas.OfNative.Schema, Schemas.OfObject.Schema, Schemas.OfName.Schema, Schemas.OfApply.Schema,  # type: ignore[attr-defined]
     Schemas.OfRelation.Schema)  # type: ignore[attr-defined]
 """The meta-schemas of the kinds of named schemas."""
 
@@ -37,7 +36,7 @@ META: tuple[Schemas.OfObject.Data, ...] = (
 
 
 def native_plain(value: Any, what: str) -> dict[str, Any]:
-    """A native value's plain form, as a `Schemas.Form.Value`: its basic type's branch, e.g. `{"int": 3}`."""
+    """A native value's plain form, as a `Schemas.Form.Value`: its basic type's name and its value, e.g. `{"int": 3}`."""
     if type(value) not in Schemas.NATIVE_TYPES:
         raise TypeError(f"{what} is not a native value: {value!r}")
     native = Schemas.OfNative.Data(type(value))
@@ -91,7 +90,7 @@ def _linked(schema: Any) -> Any:
 
 
 def _typed(members: Any) -> list[Entry]:
-    """Properties, branches or parts, as entries linking their types."""
+    """Properties, as entries linking their types."""
     return [Entry({"type": _linked(m.type)}, {"name": m.name, "description": m.description}) for m in members]
 
 
@@ -123,12 +122,6 @@ def _read(schema: Any) -> State:
         entries["properties"] = _typed(schema.properties.values())
         entries["uniques"] = [Entry(properties={"clause": _present(names=[{"name": n} for n in sorted(unique)])})
                               for unique in schema.uniques]
-    elif isinstance(schema, Schemas.OfUnion.Data):
-        values["flat"] = schema.flat or None
-        entries["branches"] = _typed(schema.branches)
-    elif isinstance(schema, Schemas.OfIntersection.Data):
-        values["flat"] = schema.flat or None
-        entries["parts"] = _typed(schema.parts)
     elif isinstance(schema, Schemas.OfApply.Data):
         entries["of"] = [] if schema.of is None else [Entry({"of": _linked(schema.of)})]
         entries["arguments"] = [Entry(properties={"name": name, "term": form_plain(value)} if Schemas.Form.is_term(value)
@@ -138,7 +131,7 @@ def _read(schema: Any) -> State:
 
 
 def _members(entries: list[Entry], data: type, what: str) -> list[Any]:
-    """Properties, branches or parts (`what`), as elements of `data`'s kind."""
+    """Properties (`what`), as elements of `data`'s kind."""
     _once([e.properties for e in entries], what)
     return [data(e.properties["name"], e.links["type"], e.properties.get("description")) for e in entries]
 
@@ -176,12 +169,6 @@ def _assign(schema: Any, state: State) -> Any:
         schema.adjacencies = {e.properties["name"]: Schemas.OfAdjacency.Data(
             e.properties["name"], e.links["relation"], e.properties["me"], e.properties.get("description"))
             for e in adjacencies}
-    elif isinstance(schema, Schemas.OfUnion.Data):
-        schema.flat = values.get("flat", False)
-        schema.branches = tuple(_members(entries.get("branches", []), Schemas.OfUnion.Branch, "branch"))
-    elif isinstance(schema, Schemas.OfIntersection.Data):
-        schema.flat = values.get("flat", False)
-        schema.parts = tuple(_members(entries.get("parts", []), Schemas.OfIntersection.Part, "part"))
     elif isinstance(schema, Schemas.OfApply.Data):
         schema.of = next((e.links["of"] for e in entries.get("of", [])), None)
         arguments = entries.get("arguments", [])
@@ -208,8 +195,7 @@ def _specializations(schema: Any, entries: list[Entry]) -> tuple[Any, ...]:
 
 _BLANK: dict[Schemas.OfObject.Data, Callable[[], Any]] = {
     Schemas.OfNative.Schema: Schemas.OfNative.Data, Schemas.OfObject.Schema: Schemas.OfObject.Data,  # type: ignore[attr-defined]
-    Schemas.OfName.Schema: Schemas.OfName.Data, Schemas.OfUnion.Schema: Schemas.OfUnion.Data,  # type: ignore[attr-defined]
-    Schemas.OfIntersection.Schema: Schemas.OfIntersection.Data, Schemas.OfApply.Schema: Schemas.OfApply.Data,  # type: ignore[attr-defined]
+    Schemas.OfName.Schema: Schemas.OfName.Data, Schemas.OfApply.Schema: Schemas.OfApply.Data,  # type: ignore[attr-defined]
     Schemas.OfRelation.Schema: Schemas.OfRelation.Data, Schemas.OfParameter.Schema: Schemas.OfParameter.Data}  # type: ignore[attr-defined]
 
 
@@ -259,10 +245,6 @@ def _referred(schema: Any) -> Iterator[Any]:
         yield from (p.type for p in schema.properties.values())
     if isinstance(schema, Schemas.OfObject.Data):
         yield from (a.relation for a in schema.adjacencies.values())
-    elif isinstance(schema, Schemas.OfUnion.Data):
-        yield from (b.type for b in schema.branches)
-    elif isinstance(schema, Schemas.OfIntersection.Data):
-        yield from (p.type for p in schema.parts)
     elif isinstance(schema, Schemas.OfApply.Data):
         yield schema.of
 

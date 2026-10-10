@@ -5,7 +5,8 @@
  * `a.compare(b)` compares two recordings and returns -1, 0 or 1 when `a` is less than, equal to or greater than `b`,
  * and `null` when they are incomparable. `new Comparison.OfNative(schema, value)` and
  * `new Comparison.OfObject(schema, instance)` record a value when constructed; an instance writes itself in through
- * `Visitable.accept`.
+ * `Visitable.accept`. A value object of a type that specializes the one expected names its schema (`identify`), which
+ * `store`, given to `OfObject`, resolves.
  *
  * - Absent compares equal to absent; absent and present are incomparable. So do values under different schemas.
  * - Properties no schema declares (`undeclared`) compare by wire value: equal when both hold the same names with equal
@@ -14,12 +15,10 @@
  *   plain data, equal by wire value or incomparable. `int`, `float`, `str` and `bytes` are ordered:
  *   strings by code point, bytes lexicographically, floats by value with `-0.0` before `0.0`. NaNs equal each other
  *   and are incomparable with other floats. Booleans are equal or incomparable.
- * - `OfObject`: equal when every property its schema declares is absent in both or equal in both; otherwise
- *   incomparable. A value object compares deeply: its adjacencies participate too, and so do those of the value
- *   objects it holds; a recorded object's own adjacencies do not.
+ * - `OfObject`: equal when both are of one schema and every property it declares, its own or a supertype's, is absent
+ *   in both or equal in both; otherwise incomparable. A value object compares deeply: its adjacencies participate too,
+ *   and so do those of the value objects it holds; a recorded object's own adjacencies do not.
  * - `OfProperty` and `OfAny` compare their values; values of different kinds are incomparable.
- * - `OfUnion`: equal when both hold the same branch with equal values; otherwise incomparable.
- * - `OfIntersection`: equal when every part is absent in both or equal in both; otherwise incomparable.
  * - `OfLink`: equal when both link the same object (by identity), or, within two recordings, value objects at the same
  *   path from their roots (`home`, `reach.phone`); otherwise incomparable.
  * - `OfEntry`: equal when every link and property is equal; otherwise incomparable.
@@ -34,6 +33,7 @@
 import { AttributeError, KeyError, ValueError } from "./Errors.js";
 import { compareStrings, repr, tokenName, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
+import type * as Stores from "./Stores.js";
 import type * as Visitors from "./Visitors.js";
 import { wireKey } from "./Visitors.js";
 import type { Callback, Native } from "./Visitors.js";
@@ -121,25 +121,27 @@ function undeclaredEqual(a: unknown, b: unknown): Result {
 type Path = readonly string[];
 
 /** Where the value objects recorded under one root are: the path from the root to each, by identity, so that links to
- * them compare by where they are rather than by which object they are. */
+ * them compare by where they are rather than by which object they are; and the store that resolves the schemas value
+ * objects name. */
 class Paths {
   readonly paths = new Map<unknown, string>();
+
+  constructor(readonly store: Stores.Store | null = null) {}
 }
 
 /** `Visitors.OfAny` recording a value of the kind its schema declares. */
 export class OfAny implements Visitors.OfAny {
-  private value: OfNative | OfObject | OfUnion | OfIntersection | null = null;
+  private value: OfNative | OfObject | null = null;
   private readonly schema: Schemas.Type;
 
-  constructor(schema: Schemas.Type, private readonly paths: Paths | null = null, private readonly path: Path = []) {
-    this.schema = Schemas.structure(schema) as Schemas.Type;
+  constructor(private readonly type: Schemas.Type, private readonly paths: Paths | null = null, private readonly path: Path = []) {
+    this.schema = Schemas.structure(type) as Schemas.Type;
   }
 
   /** @internal */
   absent(): boolean {
     if (this.value instanceof OfNative) return !this.value.has();
-    return this.value === null
-      || ((this.value instanceof OfUnion || this.value instanceof OfIntersection) && this.value.absent());
+    return this.value === null;
   }
 
   as_native(callback: Callback<Visitors.OfNative>): OfAny {
@@ -149,25 +151,14 @@ export class OfAny implements Visitors.OfAny {
     return this;
   }
 
+  /** Records a value object: of the type expected, or of one that specializes it, a name included. */
   as_object(callback: Callback<Visitors.OfObject>): OfAny {
-    if (!(this.schema instanceof Schemas.OfObject.Data)) throw new TypeError("the schema is not an object schema");
+    const named = Schemas._followed(this.type) instanceof Schemas.OfName.Data;
+    if (!(this.schema instanceof Schemas.OfObject.Data) && !named) throw new TypeError("the schema is not an object schema");
     if (!(this.value instanceof OfObject)) {
-      this.value = new OfObject(this.schema, undefined, { paths: this.paths, path: this.path, value: true });
+      this.value = new OfObject(this.schema instanceof Schemas.OfObject.Data ? this.schema : null, undefined,
+        { paths: this.paths, path: this.path, value: true, expected: this.type });
     }
-    callback(this.value);
-    return this;
-  }
-
-  as_union(callback: Callback<Visitors.OfUnion>): OfAny {
-    if (!(this.schema instanceof Schemas.OfUnion.Data)) throw new TypeError("the schema is not a union schema");
-    if (!(this.value instanceof OfUnion)) this.value = new OfUnion(this.schema, this.paths, this.path);
-    callback(this.value);
-    return this;
-  }
-
-  as_intersection(callback: Callback<Visitors.OfIntersection>): OfAny {
-    if (!(this.schema instanceof Schemas.OfIntersection.Data)) throw new TypeError("the schema is not an intersection schema");
-    if (!(this.value instanceof OfIntersection)) this.value = new OfIntersection(this.schema, this.paths, this.path);
     callback(this.value);
     return this;
   }
@@ -175,79 +166,7 @@ export class OfAny implements Visitors.OfAny {
   compare(other: OfAny): Result {
     if (this.absent() || other.absent()) return this.absent() && other.absent() ? 0 : null;
     if (this.value instanceof OfNative) return other.value instanceof OfNative ? this.value.compare(other.value) : null;
-    if (this.value instanceof OfUnion) return other.value instanceof OfUnion ? this.value.compare(other.value) : null;
-    if (this.value instanceof OfIntersection) {
-      return other.value instanceof OfIntersection ? this.value.compare(other.value) : null;
-    }
     return other.value instanceof OfObject ? (this.value as OfObject).compare(other.value) : null;
-  }
-}
-
-/** A union or intersection value, recorded as the `OfProperty`s of its branches or parts. */
-abstract class Members {
-  protected readonly recorded: Properties;
-
-  constructor(protected readonly schema: Schemas.OfUnion.Data | Schemas.OfIntersection.Data, paths: Paths | null = null,
-    path: Path = []) {
-    this.recorded = new Properties(schema.properties, paths, path);
-  }
-
-  /** @internal */
-  readonly held = new Map<string, unknown>();
-
-  properties(callback: Callback<Visitors.OfProperty>): this {
-    this.recorded.each(callback);
-    return this;
-  }
-
-  undeclared(callback: (held: Map<string, unknown>) => unknown): this {
-    callback(this.held);
-    return this;
-  }
-
-  has(name: string): boolean {
-    return this.recorded.has(name);
-  }
-
-  property(name: string, callback: Callback<Visitors.OfProperty>): this {
-    this.recorded.one(name, callback);
-    return this;
-  }
-
-  clear(name: string): this {
-    this.recorded.clear(name);
-    return this;
-  }
-
-  /** @internal */
-  absent(): boolean {
-    return ![...this.schema.properties.keys()].some((name) => this.recorded.has(name)) && this.held.size === 0;
-  }
-
-  compare(other: Members): Result {
-    if (this.schema !== other.schema) return null;
-    return allEqual([...this.recorded.compare(other.recorded), undeclaredEqual(this.held, other.held)]);
-  }
-}
-
-/** `Visitors.OfUnion` recording a union value: the branch it holds, and its value. Writing a branch clears any other. */
-export class OfUnion extends Members implements Visitors.OfUnion {
-  constructor(schema: Schemas.OfUnion.Data, paths: Paths | null = null, path: Path = []) {
-    super(schema, paths, path);
-  }
-
-  override property(name: string, callback: Callback<Visitors.OfProperty>): this {
-    const names = [...this.schema.properties.keys()];
-    if (names.includes(name)) for (const other of names) if (other !== name) this.recorded.clear(other);
-    this.recorded.one(name, callback);
-    return this;
-  }
-}
-
-/** `Visitors.OfIntersection` recording an intersection value: its parts, and their values. */
-export class OfIntersection extends Members implements Visitors.OfIntersection {
-  constructor(schema: Schemas.OfIntersection.Data, paths: Paths | null = null, path: Path = []) {
-    super(schema, paths, path);
   }
 }
 
@@ -326,24 +245,28 @@ class Properties {
   }
 }
 
-/** `Visitors.OfObject` recording an object's properties and adjacency entries. With `instance`, the instance writes
- * itself in through `accept`. */
+/** `Visitors.OfObject` recording an object's properties, its own and its supertypes', and adjacency entries. With
+ * `instance`, the instance writes itself in through `accept`. */
 export class OfObject implements Visitors.OfObject {
-  private readonly recorded: Properties;
+  private recorded: Properties;
   private readonly slots = new Map<string, OfAdjacency>();
   private readonly held = new Map<string, unknown>();
   private readonly paths: Paths;
   private readonly path: Path;
   private readonly isValue: boolean;
 
+  private readonly expected: unknown;
+
   /** With `instance`, the instance writes itself in through `accept`. A value object (`value`) compares its
-   * adjacencies too. */
-  constructor(private readonly schema: Schemas.OfObject.Data, instance?: Visitors.Visitable,
-    options: { paths?: Paths | null; path?: Path; value?: boolean } = {}) {
-    this.paths = options.paths ?? new Paths();
+   * adjacencies too, and one that names a schema other than the one `expected` is recorded under it, resolved in
+   * `store`. */
+  constructor(private schema: Schemas.OfObject.Data | null, instance?: Visitors.Visitable,
+    options: { store?: Stores.Store | null; paths?: Paths | null; path?: Path; value?: boolean; expected?: unknown } = {}) {
+    this.paths = options.paths ?? new Paths(options.store ?? null);
     this.path = options.path ?? [];
     this.isValue = options.value ?? false;
-    this.recorded = new Properties(schema.properties, this.paths, this.path);
+    this.expected = options.expected ?? null;
+    this.recorded = new Properties(schema === null ? new Map() : Schemas.declared(schema), this.paths, this.path);
     if (instance !== undefined) instance.accept(this);
   }
 
@@ -367,12 +290,12 @@ export class OfObject implements Visitors.OfObject {
   }
 
   adjacencies(callback: Callback<Visitors.OfAdjacency>): OfObject {
-    for (const name of this.schema.adjacencies.keys()) this.adjacency(name, callback);
+    for (const name of (this.schema as Schemas.OfObject.Data).adjacencies.keys()) this.adjacency(name, callback);
     return this;
   }
 
   adjacency(name: string, callback: Callback<Visitors.OfAdjacency>): OfObject {
-    const schema = this.schema.adjacencies.get(name);
+    const schema = (this.schema as Schemas.OfObject.Data).adjacencies.get(name);
     if (schema === undefined) throw new KeyError(`unknown adjacency ${repr(name)}`);
     callback(this.adjacencyOf(name, schema));
     return this;
@@ -386,6 +309,12 @@ export class OfObject implements Visitors.OfObject {
 
   identify(value: Visitors.Visitable): OfObject {
     this.paths.paths.set(value.identity(), JSON.stringify(this.path));
+    const name = value.schema_name();
+    if (this.expected !== null && name !== "" && name !== (this.schema?.name ?? null)) {
+      if (this.paths.store === null) throw new TypeError(`a value of ${repr(name)} is compared where a store gives its schema`);
+      this.schema = Schemas._classified(this.expected, name, this.paths.store.registered(name));
+      this.recorded = new Properties(Schemas.declared(this.schema), this.paths, this.path);
+    }
     return this;
   }
 
@@ -398,7 +327,7 @@ export class OfObject implements Visitors.OfObject {
     if (this.schema !== other.schema) return null;
     const results = [...this.recorded.compare(other.recorded), undeclaredEqual(this.held, other.held)];
     if (this.isValue) {
-      for (const [name, schema] of this.schema.adjacencies) {
+      for (const [name, schema] of (this.schema as Schemas.OfObject.Data).adjacencies) {
         results.push(this.adjacencyOf(name, schema).compare(other.adjacencyOf(name, schema)));
       }
     }

@@ -10,8 +10,8 @@
  */
 
 import { AttributeError, NotImplementedError } from "./Errors.js";
-import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfIntersection, OfLink, OfNative, OfObject,
-  OfProperty, OfUnion, Visitable } from "./Visitors.js";
+import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfLink, OfNative, OfObject,
+  OfProperty, Visitable } from "./Visitors.js";
 
 type Found = (target: Visitable) => void;
 
@@ -53,16 +53,6 @@ export class _Ignored implements OfNative, OfAny, OfProperty {
   /** A value object's entries are collected too. */
   as_object(callback: Callback<OfObject>): _Ignored {
     callback(new _Collector(this.found));
-    return this;
-  }
-
-  as_union(callback: Callback<OfUnion>): _Ignored {
-    callback(new _Collector(this.found) as unknown as OfUnion);
-    return this;
-  }
-
-  as_intersection(callback: Callback<OfIntersection>): _Ignored {
-    callback(new _Collector(this.found) as unknown as OfIntersection);
     return this;
   }
 }

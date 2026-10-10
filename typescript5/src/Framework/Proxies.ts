@@ -23,10 +23,10 @@
  *
  * A property whose schema is an `OfObject` holds a value object: a read-only record with no identity
  * (`Proxies.OfObject.Record`), read with attributes like an instance and set with a Spec, e.g.
- * `.reach((r) => r.number("+44"))`. Union and intersection values are records too, whose properties are the union's
- * branches or the intersection's parts, by name: `.reach((u) => u.phone((p) => p.number("+44")))` sets the branch
- * `phone`, read back as `card.reach.phone.number`, and setting one branch clears any other. An intersection value holds
- * each of its parts, set and read the same way (`card.meta.stamp.updated`).
+ * `.reach((r) => r.number("+44"))`. An object or a value object has its schema's properties and those of the types it
+ * specializes (`Schemas.declared`): `car.mass` where `Car` specializes `Vehicle`. A property may hold a value of a type
+ * that specializes its own, a name included, built with that type given as itself, `.shape.of(Circle, (c) =>
+ * c.radius(1))`, or set from such a value; a value of a name may also be plain data, held as it is.
  *
  * The properties of an object, a value object or an entry that its schema does not declare, kept when reading open-world
  * data, are read with `Proxies.undeclared(value)`, a read-only map from name to plain value, and set through a
@@ -41,8 +41,8 @@ import { repr, sortedStrings, Tuple, typeName } from "./Repr.js";
 import * as Schemas from "./Schemas.js";
 import * as Stores from "./Stores.js";
 import { _copyPlain, PlainNumber, wireKey } from "./Visitors.js";
-import type { Callback, Native, OfAdjacency as AdjacencyVisitor, OfAny, OfEntry as EntryVisitor, OfIntersection, OfLink, OfNative,
-  OfObject as ObjectVisitor, OfProperty, OfUnion, Visitable } from "./Visitors.js";
+import type { Callback, Native, OfAdjacency as AdjacencyVisitor, OfAny, OfEntry as EntryVisitor, OfLink, OfNative,
+  OfObject as ObjectVisitor, OfProperty, Visitable } from "./Visitors.js";
 
 type ObjectSchema = Schemas.OfObject.Data;
 type RelationSchema = Schemas.OfRelation.Data;
@@ -100,7 +100,7 @@ export class OfStore extends Stores.Catalog implements Stores.Store {
   }
 
   /** Registers a schema under `name`; a singleton schema's instance is created with it. */
-  override register(schema: ObjectSchema | RelationSchema): void {
+  override register(schema: Stores.Registered): void {
     const globalName = schema instanceof Schemas.OfObject.Data ? schema.singleton : null;
     if (globalName !== null && this._singletons.has(globalName)) {
       throw new ValueError(`singleton ${repr(globalName)} is already registered`);
@@ -191,7 +191,7 @@ class Entry {
       get(t, prop, receiver) {
         if (typeof prop === "symbol") return Reflect.get(t, prop, receiver);
         if (t.links.has(prop)) return t.links.get(prop);
-        if (t.properties.has(prop)) return view(t.properties.get(prop), (t.relation.properties.get(prop) as Schemas.OfProperty.Data).type);
+        if (t.properties.has(prop)) return t.properties.get(prop);
         if (t.relation.properties.has(prop)) return null; // not set: nothing is mandatory but by a constraint
         if (_probes.has(prop)) return undefined;
         throw new AttributeError(prop);
@@ -362,7 +362,7 @@ function makeInstance(store: OfStore, schema: ObjectSchema, schemaName: string):
     },
     has(t, prop) {
       if (typeof prop === "symbol") return Reflect.has(t, prop);
-      return INSTANCE_METHODS.has(prop) || t.values.has(prop) || t.schema.properties.has(prop) || t.schema.adjacencies.has(prop)
+      return INSTANCE_METHODS.has(prop) || t.values.has(prop) || Schemas.declared(t.schema).has(prop) || t.schema.adjacencies.has(prop)
         || (_probes.has(prop) && Reflect.has(t, prop)); // as Python's hasattr: what reads without error
     },
     set: readOnly,
@@ -375,14 +375,11 @@ function makeInstance(store: OfStore, schema: ObjectSchema, schemaName: string):
   return proxy;
 }
 
-/** A property of an instance or record, or an adjacency's entries, as an attribute; a flat intersection's parts'
- * properties too, as its own. */
-function read(t: { values: Map<string, unknown>; schema: RecordSchema }, prop: string, receiver: unknown): unknown {
-  if (t.values.has(prop)) return view(t.values.get(prop), (t.schema.properties.get(prop) as Schemas.OfProperty.Data).type);
-  if (t.schema.properties.has(prop)) return null; // not set: nothing is mandatory but by a constraint
-  const part = owningPart(t.schema, prop);
-  if (part !== null) return t.values.has(part) ? (t.values.get(part) as Record<string, unknown>)[prop] : null;
-  const adjacency = t.schema instanceof Schemas.OfObject.Data ? t.schema.adjacencies.get(prop) : undefined;
+/** A property of an instance or record, its own or a supertype's, or an adjacency's entries, as an attribute. */
+function read(t: { values: Map<string, unknown>; schema: ObjectSchema }, prop: string, receiver: unknown): unknown {
+  if (t.values.has(prop)) return t.values.get(prop);
+  if (Schemas.declared(t.schema).has(prop)) return null; // not set: nothing is mandatory but by a constraint
+  const adjacency = t.schema.adjacencies.get(prop);
   if (adjacency !== undefined) {
     return new Adjacency(linking(adjacency.relation as RelationSchema, adjacency.me, receiver as Visitable).map((entry) => entry.view), adjacency);
   }
@@ -435,45 +432,11 @@ class Adjacency extends Array<any> { // eslint-disable-line @typescript-eslint/n
   }
 }
 
-/** The part of a flat intersection whose object schema declares the property `prop`, if any. */
-function owningPart(schema: RecordSchema, prop: string): string | null {
-  if (!(schema instanceof Schemas.OfIntersection.Data && schema.flat)) return null;
-  const found = schema.parts.find((part) => (Schemas.structure(part.type) as { properties?: Map<string, unknown> }).properties?.has(prop));
-  return found === undefined ? null : found.name;
-}
-
-/** A value as code reads it: a flat union's value as its branch's value; one holding no branch it declares, only
- * undeclared properties, as itself. */
-function view(value: unknown, type: unknown): unknown {
-  const schema = Schemas.structure(type);
-  if (!(schema instanceof Schemas.OfUnion.Data && schema.flat) || (recordTargets.get(value as object) as RecordTarget).values.size === 0) {
-    return value;
-  }
-  const [[branch, held]] = [...(recordTargets.get(value as object) as RecordTarget).values] as [[string, unknown]];
-  return view(held, (schema.properties.get(branch) as Schemas.OfUnion.Branch).type);
-}
-
-/** What tells a value apart at run time, as `Schemas` tells a flat union's branches apart: a native's type, or a value
- * object's schema. */
-function runtime(value: unknown): unknown {
-  if (isRecord(value)) return (recordTargets.get(value) as RecordTarget).schema;
-  return Schemas.NATIVE_TYPES.find((host) => Schemas.isNativeOf(host, value));
-}
-
-/** The branch of a flat union whose type a value has. */
-function branchOf(name: string, schema: Schemas.OfUnion.Data, value: unknown): Schemas.OfUnion.Branch {
-  const found = schema.branches.find((branch) => Schemas._runtime(branch.type) === runtime(value));
-  if (found === undefined) {
-    throw new TypeError(`property ${repr(name)}: a ${typeName(value)} is not a value of any branch of the flat union`);
-  }
-  return found;
-}
-
 type PropertyHolder = { property(name: string, callback: Callback<OfProperty>): unknown };
 
-/** Writes the values that are set, in the schema's declared order. */
-function writeProperties(visitor: PropertyHolder, schema: RecordSchema, values: Map<string, unknown>): void {
-  for (const name of schema.properties.keys()) {
+/** Writes the values that are set, in the order the schema declares them, its own first. */
+function writeProperties(visitor: PropertyHolder, schema: ObjectSchema, values: Map<string, unknown>): void {
+  for (const name of Schemas.declared(schema).keys()) {
     if (values.has(name)) {
       const value = values.get(name);
       visitor.property(name, (p) => p.value((a) => writeValue(a, value)));
@@ -481,31 +444,10 @@ function writeProperties(visitor: PropertyHolder, schema: RecordSchema, values: 
   }
 }
 
-/** Writes a native, a value object, a union value or an intersection value into a `Visitors.OfAny`. */
+/** Writes a native or a value object into a `Visitors.OfAny`. */
 function writeValue(visitor: OfAny, value: unknown): void {
-  if (isRecord(value)) writeRecord(visitor, (recordTargets.get(value) as RecordTarget).schema, (r) => value.accept(r));
+  if (isRecord(value)) visitor.as_object((r) => value.accept(r));
   else visitor.as_native((n) => n.set(value as Native));
-}
-
-function writeRecord(visitor: OfAny, schema: RecordSchema, callback: Callback<ObjectVisitor>): void {
-  if (schema instanceof Schemas.OfUnion.Data) visitor.as_union(callback as unknown as Callback<OfUnion>);
-  else if (schema instanceof Schemas.OfIntersection.Data) visitor.as_intersection(callback as unknown as Callback<OfIntersection>);
-  else visitor.as_object(callback);
-}
-
-/** The schema of a record: a value object's, or a union's or intersection's, whose properties are its branches or
- * parts. */
-type RecordSchema = ObjectSchema | Schemas.OfUnion.Data | Schemas.OfIntersection.Data;
-
-/** What a record of `schema` is, for messages. */
-function noun(schema: RecordSchema): string {
-  if (schema instanceof Schemas.OfUnion.Data) return "union value";
-  if (schema instanceof Schemas.OfIntersection.Data) return "intersection value";
-  return "value object";
-}
-
-function withArticle(noun: string): string {
-  return noun === "intersection value" ? `an ${noun}` : `a ${noun}`;
 }
 
 /** A value object as seen by callers: `Visitable`, with properties readable by name. */
@@ -514,9 +456,8 @@ export type ValueObject = Visitable & { readonly [name: string]: any };
 
 const recordTargets = new WeakMap<object, RecordTarget>();
 
-/** The state behind a value object: the value of a property whose schema is an `OfObject`, which may have
- * adjacencies, or a union or intersection value, whose properties are the branches or parts. It belongs to one owner
- * and has an identity of its own; its properties are read-only attributes, and one that is not set reads as `null`.
+/** The state behind a value object: the value of a property whose schema is an `OfObject`, or a type it specializes,
+ * which may have adjacencies. It belongs to one owner and has an identity of its own; its properties are read-only attributes, and one that is not set reads as `null`.
  * Built but not yet placed in an owner, it holds its entries in `pending` until its owner is created
  * or updated. */
 class RecordTarget {
@@ -526,7 +467,7 @@ class RecordTarget {
   readonly adjacent = new Map<RelationSchema, Map<string, Entry>>();
   proxy!: ValueObject;
 
-  constructor(readonly schema: RecordSchema, readonly values: Map<string, unknown>,
+  constructor(readonly schema: ObjectSchema, readonly values: Map<string, unknown>,
     public pending: Map<string, _EntryBuilder[]> = new Map(), readonly source: ValueObject | null = null,
     readonly copyOf: Visitable | null = null, public undeclared: Map<string, unknown> = new Map()) {}
 
@@ -545,23 +486,23 @@ class RecordTarget {
     return this.holder;
   }
 
-  /** Identifies itself (an object's value object), then writes its properties in the schema's declared order and the
-   * entries linking it. */
+  /** Identifies itself, by which a visitor knows its schema, then writes its properties in the order its schema
+   * declares them and the entries linking it. */
   accept(visitor: ObjectVisitor): void {
-    if (this.schema instanceof Schemas.OfObject.Data) visitor.identify(this.proxy);
+    visitor.identify(this.proxy);
     writeProperties(visitor, this.schema, this.values);
-    if (this.schema instanceof Schemas.OfObject.Data) writeAdjacencies(visitor, this.proxy, this.schema);
+    writeAdjacencies(visitor, this.proxy, this.schema);
     writeUndeclared(visitor, this.undeclared);
   }
 }
 
 const RECORD_METHODS = new Set(["identity", "schema_name", "owner", "accept"]);
 
-function makeRecord(schema: RecordSchema, values: Map<string, unknown>, pending?: Map<string, _EntryBuilder[]>,
+function makeRecord(schema: ObjectSchema, values: Map<string, unknown>, pending?: Map<string, _EntryBuilder[]>,
   source: ValueObject | null = null, copyOf: Visitable | null = null, undeclared?: Map<string, unknown>): ValueObject {
   const target = new RecordTarget(schema, new Map(values), pending, source, copyOf, undeclared);
   const readOnly = (): never => {
-    throw new AttributeError(`${noun(schema)}s are read-only; use a builder`);
+    throw new AttributeError("value objects are read-only; use a builder");
   };
   const proxy = new Proxy(target, {
     get(t, prop, receiver) {
@@ -644,7 +585,7 @@ function finish(owner: Visitable, old: unknown, value: unknown, mapping: Mapping
 function addPending(record: ValueObject, mapping: Mapping): void {
   const state = stateOf(record);
   for (const [name, builders] of state.pending) {
-    const adjacency = (state.schema as ObjectSchema).adjacencies.get(name) as AdjacencySchema;
+    const adjacency = state.schema.adjacencies.get(name) as AdjacencySchema;
     const relation = adjacency.relation as RelationSchema;
     for (const builder of builders) {
       entryOf(builder).place(record, mapping);
@@ -665,10 +606,8 @@ function merge(old: ValueObject, edit: ValueObject, mapping: Mapping): void {
   target.values.clear();
   for (const [name, value] of values) target.values.set(name, value);
   target.undeclared = new Map(stateOf(edit).undeclared);
-  if (target.schema instanceof Schemas.OfObject.Data) {
-    for (const adjacency of target.schema.adjacencies.values()) {
-      discardLinking(adjacency.relation as RelationSchema, adjacency.me, old);
-    }
+  for (const adjacency of target.schema.adjacencies.values()) {
+    discardLinking(adjacency.relation as RelationSchema, adjacency.me, old);
   }
   target.pending = stateOf(edit).pending;
   addPending(old, mapping);
@@ -685,7 +624,7 @@ function records(values: readonly unknown[]): ValueObject[] {
 function heldBy(owner: Visitable): unknown[] {
   const state = (instanceTargets.get(owner) ?? recordTargets.get(owner)) as ObjectTarget | RecordTarget;
   const values = [...state.values.values()];
-  for (const adjacency of state.schema instanceof Schemas.OfObject.Data ? state.schema.adjacencies.values() : []) {
+  for (const adjacency of state.schema.adjacencies.values()) {
     const relation = adjacency.relation as RelationSchema;
     if (relation.links.length === 1) {
       for (const entry of linking(relation, adjacency.me, owner)) values.push(...entry.properties.values());
@@ -776,8 +715,8 @@ export class _AnySlot implements OfAny {
   private readonly schema: unknown;
 
   constructor(private readonly values: Map<string, unknown>, private readonly slotName: string,
-    schema: unknown = null, private readonly store: OfStore | null = null) {
-    this.schema = Schemas.structure(schema);
+    private readonly type: unknown = null, private readonly store: OfStore | null = null) {
+    this.schema = Schemas.structure(type);
   }
 
   as_native(callback: Callback<OfNative>): _AnySlot {
@@ -785,35 +724,26 @@ export class _AnySlot implements OfAny {
     return this;
   }
 
-  /** Builds a value object, starting from the one already set, if any. */
+  /** Builds a value object, starting from the one already set, if any: of the type expected, or of a type that
+   * specializes it, a name included. */
   as_object(callback: Callback<ObjectVisitor>): _AnySlot {
-    return this.record(Schemas.OfObject.Data, "an object", callback);
-  }
-
-  /** Builds a union value, starting from the one already set, if any. */
-  as_union(callback: Callback<OfUnion>): _AnySlot {
-    return this.record(Schemas.OfUnion.Data, "a union", callback as unknown as Callback<ObjectVisitor>);
-  }
-
-  /** Builds an intersection value, starting from the one already set, if any. */
-  as_intersection(callback: Callback<OfIntersection>): _AnySlot {
-    return this.record(Schemas.OfIntersection.Data, "an intersection", callback as unknown as Callback<ObjectVisitor>);
-  }
-
-  private record(kind: abstract new (...args: never[]) => RecordSchema, what: string,
-    callback: Callback<ObjectVisitor>): _AnySlot {
-    if (!(this.schema instanceof kind)) throw new TypeError(`property ${repr(this.slotName)} does not hold ${what}`);
-    const current = this.values.get(this.slotName);
-    const builder = makeRecordBuilder(this.schema, isRecord(current) ? current : undefined, this.store);
-    callback(builder);
-    const target = recordBuilderTargets.get(builder) as RecordBuilderTarget;
-    if (this.schema instanceof Schemas.OfUnion.Data && target.values.size === 0 && target.held.size === 0) {
-      this.values.delete(this.slotName); // a union value without a branch is no value
-    } else {
-      this.values.set(this.slotName, target.build());
+    if (!(this.schema instanceof Schemas.OfObject.Data) && !named(this.type)) {
+      throw new TypeError(`property ${repr(this.slotName)} does not hold an object`);
     }
+    const found = this.values.get(this.slotName);
+    const current = isRecord(found) ? found : undefined;
+    const schema = current !== undefined ? stateOf(current).schema
+      : this.schema instanceof Schemas.OfObject.Data ? this.schema : null;
+    const builder = makeRecordBuilder(schema, current, this.store, this.type);
+    callback(builder);
+    this.values.set(this.slotName, (recordBuilderTargets.get(builder) as RecordBuilderTarget).build());
     return this;
   }
+}
+
+/** Whether a type is a name, followed through applications. */
+function named(schema: unknown): boolean {
+  return Schemas._followed(schema) instanceof Schemas.OfName.Data;
 }
 
 /** `Visitors.OfProperty` over one key of a value map, holding a value of `schema`. */
@@ -841,28 +771,38 @@ export class _PropertySlot implements OfProperty {
 }
 
 /** DSL setter for a property of `schema`: `.name(value)`, or `.name(Spec)` where the Spec receives the value's builder:
- * a `Visitors.OfNative` (`v.set(...)`), or the builder of a value object, a union value or an intersection value,
- * which starts from the value already set. A value object given as the value replaces the one set. */
+ * a `Visitors.OfNative` (`v.set(...)`), or the builder of a value object, which starts from the value already set. A
+ * value object given as the value replaces the one set. `.name.of(Type, Spec)` builds a value of a type that
+ * specializes the property's, given as itself. */
 function setter<V extends PropertyHolder>(visitor: V, self: unknown, name: string, schema: unknown = null) {
-  return (spec: unknown): unknown => {
+  const set = (spec: unknown): unknown => {
     if (isRecord(spec)) visitor.property(name, (p) => p.clear().value((a) => apply(a, name, schema, spec)));
     else visitor.property(name, (p) => p.value((a) => apply(a, name, schema, spec)));
     return self;
   };
+  return Object.assign(set, {
+    of(type: unknown, spec: (builder: ObjectVisitor) => unknown): unknown {
+      if (!(Schemas.structure(schema) instanceof Schemas.OfObject.Data) && !named(schema)) {
+        throw new TypeError(`property ${repr(name)} does not hold an object`);
+      }
+      Schemas._classified(schema, (type as { name: string }).name, type);
+      visitor.property(name, (p) => p.value((a) => a.as_object((b) => {
+        (recordBuilderTargets.get(b) as RecordBuilderTarget).select(type as ObjectSchema);
+        spec(b);
+      })));
+      return self;
+    },
+  });
 }
 
 /** Writes `spec` (a value, or a callable taking the value's builder) as a value of `schema`. */
 function apply(visitor: OfAny, name: string, type: unknown, spec: unknown): void {
-  const schema = Schemas.structure(type);
-  if (schema instanceof Schemas.OfUnion.Data && schema.flat && typeof spec !== "function"
-    && !(isRecord(spec) && (recordTargets.get(spec) as RecordTarget).schema === schema)) {
-    const branch = branchOf(name, schema, spec); // a flat union's value: its branch's, told apart by type
-    writeRecord(visitor, schema, (r) => r.property(branch.name, (p) => p.value((a) => apply(a, branch.name, branch.type, spec))));
-  } else if (schema instanceof Schemas.OfObject.Data || schema instanceof Schemas.OfUnion.Data
-    || schema instanceof Schemas.OfIntersection.Data) {
-    if (typeof spec === "function") writeRecord(visitor, schema, spec as Callback<ObjectVisitor>);
-    else if (isRecord(spec)) writeRecord(visitor, schema, (r) => spec.accept(r));
-    else throw new TypeError(`property ${repr(name)} takes ${withArticle(noun(schema))} or a Spec, got ${typeName(spec)}`);
+  const structure = Schemas.structure(type);
+  if (isRecord(spec) && (structure instanceof Schemas.OfObject.Data || named(type))) {
+    visitor.as_object((r) => spec.accept(r));
+  } else if (structure instanceof Schemas.OfObject.Data || (typeof spec === "function" && named(type))) { // a name's: of the value already set
+    if (typeof spec !== "function") throw new TypeError(`property ${repr(name)} takes a value object or a Spec, got ${typeName(spec)}`);
+    visitor.as_object(spec as Callback<ObjectVisitor>);
   } else {
     visitor.as_native(typeof spec === "function" ? (spec as Callback<OfNative>) : (n) => n.set(spec as Native));
   }
@@ -872,29 +812,46 @@ const RECORD_BUILDER_METHODS = new Set(["properties", "has", "property", "clear"
   "undeclared"]);
 const recordBuilderTargets = new WeakMap<object, RecordBuilderTarget>();
 
-/** `Visitors.OfObject` for building a value object, starting from `source` if given; also `Visitors.OfUnion` and
- * `Visitors.OfIntersection` for a union or intersection value, whose properties are the branches or parts. DSL:
- * `.<property>(value or Spec)` and `.<adjacency>(entry Spec)`. Writing a union's branch clears any other. */
+/** `Visitors.OfObject` for building a value object, starting from `source` if given, of a schema, or, where it is not
+ * known yet, of the one a value identifies or `select` gives, which specializes the type expected. DSL:
+ * `.<property>(value or Spec)` and `.<adjacency>(entry Spec)`. */
 export class RecordBuilderTarget implements ObjectVisitor {
-  readonly values: Map<string, unknown>;
-  readonly held: Map<string, unknown>;
-  readonly entries = new Map<string, _EntryBuilder[]>();
-  readonly member: string;
-  readonly source: ValueObject | null;
+  values: Map<string, unknown>;
+  held: Map<string, unknown>;
+  entries = new Map<string, _EntryBuilder[]>();
+  source: ValueObject | null;
   copyOf: Visitable | null = null;
   proxy!: ObjectVisitor;
 
-  constructor(readonly schema: RecordSchema, source?: ValueObject, readonly store: OfStore | null = null) {
+  constructor(public schema: ObjectSchema | null, source?: ValueObject, readonly store: OfStore | null = null,
+    readonly expected: unknown = null) {
     this.source = source ?? null;
     this.values = new Map(source === undefined ? [] : stateOf(source).values);
     this.held = source === undefined ? new Map() : _copyPlain(stateOf(source).undeclared);
-    if (source !== undefined && schema instanceof Schemas.OfObject.Data) loadEntries(this.entries, schema, source);
-    this.member = schema instanceof Schemas.OfUnion.Data ? "branch of the union"
-      : schema instanceof Schemas.OfIntersection.Data ? "part of the intersection" : "property of the value object";
+    if (source !== undefined) loadEntries(this.entries, schema as ObjectSchema, source);
+  }
+
+  /** Builds a value of `schema`, a type that specializes the one expected: from the value set, where it is of it. */
+  select(schema: ObjectSchema): void {
+    if (schema !== this.schema) {
+      [this.schema, this.source, this.values, this.held, this.entries] = [schema, null, new Map(), new Map(), new Map()];
+    }
+  }
+
+  known(): ObjectSchema {
+    if (this.schema === null) {
+      throw new TypeError(`a value of ${Schemas._namedLabel(this.expected)} is built with its type given as itself: `
+        + ".of(Type, spec)");
+    }
+    return this.schema;
+  }
+
+  declared(): Map<string, Schemas.OfProperty.Data> {
+    return Schemas.declared(this.known());
   }
 
   properties(callback: Callback<OfProperty>): ObjectVisitor {
-    for (const [name, prop] of this.schema.properties) {
+    for (const [name, prop] of this.declared()) {
       if (this.values.has(name)) callback(new _PropertySlot(this.values, name, prop.type, this.store));
     }
     return this.proxy;
@@ -905,11 +862,8 @@ export class RecordBuilderTarget implements ObjectVisitor {
   }
 
   property(name: string, callback: Callback<OfProperty>): ObjectVisitor {
-    const schema = this.schema.properties.get(name)?.type;
-    if (schema === undefined) throw new AttributeError(`${repr(name)} is not a ${this.member}`);
-    if (this.schema instanceof Schemas.OfUnion.Data) {
-      for (const other of [...this.values.keys()]) if (other !== name) this.values.delete(other);
-    }
+    const schema = this.declared().get(name)?.type;
+    if (schema === undefined) throw new AttributeError(`${repr(name)} is not a property of the value object`);
     callback(new _PropertySlot(this.values, name, schema, this.store));
     return this.proxy;
   }
@@ -919,27 +873,27 @@ export class RecordBuilderTarget implements ObjectVisitor {
     return this.proxy;
   }
 
-  /** The adjacencies of the value object's schema; a union or intersection value has none. */
-  adjacencyNames(): string[] {
-    return this.schema instanceof Schemas.OfObject.Data ? [...this.schema.adjacencies.keys()] : [];
-  }
-
   adjacencies(callback: Callback<AdjacencyVisitor>): ObjectVisitor {
-    for (const name of this.adjacencyNames()) callback(new _AdjacencySlot(this, name));
+    for (const name of this.known().adjacencies.keys()) callback(new _AdjacencySlot(this, name));
     return this.proxy;
   }
 
   adjacency(name: string, callback: Callback<AdjacencyVisitor>): ObjectVisitor {
-    const names = this.adjacencyNames();
-    if (names.length === 0) throw new AttributeError(`${withArticle(noun(this.schema))} has no adjacencies, got ${repr(name)}`);
-    if (!names.includes(name)) throw new AttributeError(`${repr(name)} is not an adjacency of the ${noun(this.schema)}`);
+    const adjacencies = this.known().adjacencies;
+    if (adjacencies.size === 0) throw new AttributeError(`a value object has no adjacencies, got ${repr(name)}`);
+    if (!adjacencies.has(name)) throw new AttributeError(`${repr(name)} is not an adjacency of the value object`);
     callback(new _AdjacencySlot(this, name));
     return this.proxy;
   }
 
-  /** A value object replays itself into this builder: the value object built is a copy of it. */
+  /** A value object replays itself into this builder: the value object built is a copy of it, of its schema, which
+   * specializes the type expected where it is not that type. */
   identify(value: Visitable): ObjectVisitor {
     this.copyOf = value;
+    const name = value.schema_name();
+    if (this.expected !== null && name !== "" && name !== (this.schema?.name ?? null)) {
+      this.schema = Schemas._classified(this.expected, name, (this.store as OfStore).registered(name));
+    }
     return this.proxy;
   }
 
@@ -949,9 +903,9 @@ export class RecordBuilderTarget implements ObjectVisitor {
   }
 
   build(): ValueObject {
-    const names = this.adjacencyNames();
-    const undeclared = checkedUndeclared(this.held, (name) => this.schema.properties.has(name) || names.includes(name));
-    return makeRecord(this.schema, this.values, this.entries, this.source, this.copyOf, undeclared);
+    const schema = this.known();
+    const undeclared = checkedUndeclared(this.held, (name) => Schemas.declared(schema).has(name) || schema.adjacencies.has(name));
+    return makeRecord(schema, this.values, this.entries, this.source, this.copyOf, undeclared);
   }
 }
 
@@ -982,22 +936,19 @@ function loadEntries(entries: Map<string, _EntryBuilder[]>, schema: ObjectSchema
   }
 }
 
-function makeRecordBuilder(schema: RecordSchema, source?: ValueObject, store: OfStore | null = null): ObjectVisitor {
-  const target = new RecordBuilderTarget(schema, source, store);
+function makeRecordBuilder(schema: ObjectSchema | null, source?: ValueObject, store: OfStore | null = null,
+  expected: unknown = null): ObjectVisitor {
+  const target = new RecordBuilderTarget(schema, source, store, expected);
   const proxy = new Proxy(target, {
     get(t, prop, receiver) {
       if (typeof prop === "symbol") return Reflect.get(t, prop, receiver);
       if (RECORD_BUILDER_METHODS.has(prop)) return (t[prop as "has"] as (...a: unknown[]) => unknown).bind(t);
-      const schema = t.schema.properties.get(prop)?.type;
+      if (t.schema === null && _probes.has(prop)) return Reflect.get(t, prop, receiver); // a value of a name, its type not given
+      const schema = t.declared().get(prop)?.type;
       if (schema !== undefined) return setter(t, t.proxy, prop, schema);
-      if (t.adjacencyNames().includes(prop)) return adder(t, prop);
-      const part = owningPart(t.schema, prop);
-      if (part !== null) { // a flat intersection's part's property: set in that part, from the value already set
-        const set = setter(t, t.proxy, part, (t.schema.properties.get(part) as Schemas.OfProperty.Data).type);
-        return (spec: unknown) => set((b: Record<string, (v: unknown) => unknown>) => (b[prop] as (v: unknown) => unknown)(spec));
-      }
+      if ((t.schema as ObjectSchema).adjacencies.has(prop)) return adder(t, prop);
       if (_probes.has(prop)) return Reflect.get(t, prop, receiver);
-      throw new AttributeError(`${repr(prop)} is not a ${t.member}`);
+      throw new AttributeError(`${repr(prop)} is not a property of the value object`);
     },
   }) as unknown as ObjectVisitor;
   target.proxy = proxy;
@@ -1245,7 +1196,8 @@ export class ObjectBuilderTarget implements ObjectVisitor {
     readonly source?: Instance) {}
 
   properties(callback: Callback<OfProperty>): DynamicBuilder {
-    for (const name of [...this.values.keys()]) callback(new _PropertySlot(this.values, name, this.schema.properties.get(name)?.type, this.store));
+    const declared = Schemas.declared(this.schema);
+    for (const name of [...this.values.keys()]) callback(new _PropertySlot(this.values, name, declared.get(name)?.type, this.store));
     return this.proxy;
   }
 
@@ -1254,8 +1206,9 @@ export class ObjectBuilderTarget implements ObjectVisitor {
   }
 
   property(name: string, callback: Callback<OfProperty>): DynamicBuilder {
-    if (!this.schema.properties.has(name)) throw new AttributeError(`${repr(name)} is not a property of ${repr(this.schemaName)}`);
-    callback(new _PropertySlot(this.values, name, this.schema.properties.get(name)?.type, this.store));
+    const declared = Schemas.declared(this.schema);
+    if (!declared.has(name)) throw new AttributeError(`${repr(name)} is not a property of ${repr(this.schemaName)}`);
+    callback(new _PropertySlot(this.values, name, declared.get(name)?.type, this.store));
     return this.proxy;
   }
 
@@ -1286,7 +1239,8 @@ export class ObjectBuilderTarget implements ObjectVisitor {
 
   dsl(name: string): ((spec: unknown) => unknown) | undefined {
     if (name.startsWith("_")) throw new AttributeError(name);
-    if (this.schema.properties.has(name)) return setter(this, this.proxy, name, (this.schema.properties.get(name) as Schemas.OfProperty.Data).type);
+    const declared = Schemas.declared(this.schema);
+    if (declared.has(name)) return setter(this, this.proxy, name, (declared.get(name) as Schemas.OfProperty.Data).type);
     if (this.schema.adjacencies.has(name)) return adder(this, name);
     return undefined;
   }
@@ -1329,7 +1283,7 @@ export class ObjectBuilderTarget implements ObjectVisitor {
   private write(target: Instance, before: unknown[] = []): Instance {
     const state = instanceTargets.get(target) as ObjectTarget;
     const schema = this.schema;
-    state.undeclared = checkedUndeclared(this.held, (name) => schema.properties.has(name) || schema.adjacencies.has(name));
+    state.undeclared = checkedUndeclared(this.held, (name) => Schemas.declared(schema).has(name) || schema.adjacencies.has(name));
     const mapping: Mapping = new Map();
     if (this.source !== undefined && target !== this.source) mapping.set(this.source, target); // a clone: its value objects link it
     const old = new Map(state.values);

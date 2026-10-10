@@ -23,10 +23,11 @@ declared ones, in the order read (see `Visitors.OfObject.undeclared`). Reading w
 `DecodeError`. A key that starts with `$` is never an undeclared property, and an undeclared property cannot hold a
 reference. JSON and YAML read a number that is not an integer as a `Number`, which keeps its text.
 
-A value object (a property whose schema is an `OfObject`) is written nested, as a mapping of its properties. Union
-and intersection values are written the same way, with the union's branches or the intersection's parts as the
-properties: a union value `{"phone": {"number": "+44"}}` holds exactly one branch, and an intersection value
-`{"stamp": {...}, "audit": {...}}` each of its parts.
+A value object (a property whose schema is an `OfObject`) is written nested, as a mapping of its properties: its own
+and those of the types it specializes (`Schemas.declared`). A value whose schema is not the type expected, but a type
+that specializes it, names its schema, `{"$schema": "Circle", "radius": 1}`: a value object tells its schema by
+`identify`, and the store gives the schema of that name, on writing and on reading. A value of a name (`OfName`) is a
+value object of a type that specializes the name, which names its schema, or else plain data, held as it is.
 """
 
 from __future__ import annotations
@@ -81,13 +82,13 @@ def _unlinked(value: Visitors.Visitable) -> str | None:
 
 
 class _AnyWriter:
-    """`Visitors.OfAny` writing one key of a plain dict: a native, or a value object (an object's, a union value or an
-    intersection value), nested. `ref` writes references to linked objects, and `symbol` gives a value object's symbol
-    when something links to it."""
+    """`Visitors.OfAny` writing one key of a plain dict: a native, or a value object, nested. `ref` writes references to
+    linked objects, and resolves the schemas of values that name theirs; `symbol` gives a value object's symbol when
+    something links to it."""
 
     def __init__(self, out: dict[str, PlainData], name: str, schema: Schemas.Type, ref: Ref, symbol: Symbol):
         self._out, self._name, self._ref, self._symbol = out, name, ref, symbol
-        self._schema = Schemas.structure(schema)
+        self._type, self._schema = schema, Schemas.structure(schema)
 
     def as_native(self, callback: Callable[[Visitors.OfNative], Any]) -> _AnyWriter:
         if not isinstance(self._schema, Schemas.OfNative.Data):
@@ -96,26 +97,25 @@ class _AnyWriter:
         return self
 
     def as_object(self, callback: Callable[[Visitors.OfObject], Any]) -> _AnyWriter:
-        return self._record(Schemas.OfObject.Data, "an object", callback)
-
-    def as_union(self, callback: Callable[[Visitors.OfUnion], Any]) -> _AnyWriter:
-        return self._record(Schemas.OfUnion.Data, "a union", callback)
-
-    def as_intersection(self, callback: Callable[[Visitors.OfIntersection], Any]) -> _AnyWriter:
-        return self._record(Schemas.OfIntersection.Data, "an intersection", callback)
-
-    def _record(self, kind: type, noun: str, callback: Callable[[Any], Any]) -> _AnyWriter:
-        """Writes a value object, a union value or an intersection value, nested as a mapping."""
-        if not isinstance(self._schema, kind):
-            raise TypeError(f"property {self._name!r} is not {noun}")
+        """Writes a value object, nested as a mapping: of the type expected, or, naming its schema, of a type that
+        specializes it, a name included."""
+        if not isinstance(self._schema, Schemas.OfObject.Data) and not _named(self._type):
+            raise TypeError(f"property {self._name!r} is not an object")
         nested = self._out.get(self._name)
         if not isinstance(nested, dict):
             nested = self._out[self._name] = {}
-        callback(_ObjectWriter(nested, self._schema, self._ref, self._symbol) if isinstance(self._schema, Schemas.OfObject.Data)
-                 else _RecordWriter(nested, self._schema, self._ref, self._symbol))
-        if isinstance(self._schema, Schemas.OfUnion.Data) and not nested:
-            del self._out[self._name]  # a union value without a branch is no value
+        writer = _ObjectWriter(nested, self._schema if isinstance(self._schema, Schemas.OfObject.Data) else None, self._ref,
+                               self._symbol, self._type)
+        callback(writer)
+        if writer._schema is None:
+            raise TypeError(f"a value object of {Schemas._named_label(self._type)} is of a named type that specializes it, "
+                            "which it names")
         return self
+
+
+def _named(schema: Any) -> bool:
+    """Whether a type is a name, followed through applications."""
+    return isinstance(Schemas._structure(schema), Schemas.OfName.Data)
 
 
 class _PropertyWriter:
@@ -140,7 +140,7 @@ class _PropertyWriter:
 
 
 def _property_schema(properties: dict[str, Any], name: str) -> Schemas.Type:
-    """The type of the property `name` (an `OfProperty`, or a union's or intersection's member)."""
+    """The type of the property `name`, an `OfProperty`."""
     if name not in properties:
         raise KeyError(f"unknown property {name!r}")
     return properties[name].type
@@ -236,42 +236,6 @@ class _AdjacencyWriter:
         raise NotImplementedError("a plain writer does not remove entries")
 
 
-class _RecordWriter:
-    """`Visitors.OfUnion` and `Visitors.OfIntersection` writing a union or intersection value, whose properties are the
-    branches or parts; the base of `_ObjectWriter`. Writing a union's branch clears any other."""
-
-    def __init__(self, out: dict[str, PlainData], schema: Any, ref: Ref, symbol: Symbol):
-        self._out, self._schema, self._ref, self._symbol = out, schema, ref, symbol
-
-    def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> Any:
-        for name, schema in ((n, p.type) for n, p in self._schema.properties.items()):
-            if name in self._out:
-                callback(_PropertyWriter(self._out, name, schema, self._ref, self._symbol))
-        return self
-
-    def has(self, name: str) -> bool:
-        return name in self._out
-
-    def property(self, name: str, callback: Callable[[Visitors.OfProperty], Any]) -> Any:
-        schema = _property_schema(self._schema.properties, name)
-        if isinstance(self._schema, Schemas.OfUnion.Data):
-            for other in [n for n in self._out if n != name and n in self._schema.properties]:
-                del self._out[other]
-        callback(_PropertyWriter(self._out, name, schema, self._ref, self._symbol))
-        return self
-
-    def clear(self, name: str) -> Any:
-        self._out.pop(name, None)
-        return self
-
-    def _declared(self, name: str) -> bool:
-        return name in self._schema.properties or name.startswith("$")
-
-    def undeclared(self, callback: Callable[[dict[str, PlainData]], Any]) -> Any:
-        _undeclared(self._out, self._declared, callback)
-        return self
-
-
 def _undeclared(out: dict[str, PlainData], declared: Callable[[str], bool],
                 callback: Callable[[dict[str, PlainData]], Any]) -> None:
     """Writes the undeclared properties of `out` through `callback`, after its declared ones."""
@@ -282,26 +246,58 @@ def _undeclared(out: dict[str, PlainData], declared: Callable[[str], bool],
     out.update((name, copy.deepcopy(value)) for name, value in held.items())
 
 
-class _ObjectWriter(_RecordWriter):
-    """`Visitors.OfObject` writing one plain object, a reference object or a value object nested in its owner. A value
-    object that something links to is written with its symbol, `$id`."""
+class _ObjectWriter:
+    """`Visitors.OfObject` writing one plain object, a reference object or a value object nested in its owner, its
+    properties its schema's own and its supertypes'. A value object that something links to is written with its symbol,
+    `$id`, and one whose schema is not the type expected, but specializes it, with its schema's name, `$schema`."""
 
-    def __init__(self, out: dict[str, PlainData], schema: Schemas.OfObject.Data, ref: Ref, symbol: Symbol = _unlinked):
-        super().__init__(out, schema, ref, symbol)
+    def __init__(self, out: dict[str, PlainData], schema: Any, ref: Ref, symbol: Symbol = _unlinked, expected: Any = None):
+        self._out, self._schema, self._ref, self._symbol, self._expected = out, schema, ref, symbol, expected
 
     def identify(self, value: Visitors.Visitable) -> _ObjectWriter:
         symbol = self._symbol(value)
         if symbol is not None:
             self._out[ID] = symbol
+        name = value.schema_name()
+        if self._expected is not None and name and name != getattr(self._schema, "name", None):
+            schema = getattr(self._ref, "schema", None)
+            if schema is None:
+                raise TypeError(f"a value of {name!r} is written where a store gives its schema")
+            self._schema = Schemas._classified(self._expected, name, schema(name))
+            self._out[SCHEMA] = name
+        return self
+
+    def _properties(self) -> dict[str, Any]:
+        return Schemas.declared(self._schema)
+
+    def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> _ObjectWriter:
+        for name, prop in self._properties().items():
+            if name in self._out:
+                callback(_PropertyWriter(self._out, name, prop.type, self._ref, self._symbol))
+        return self
+
+    def has(self, name: str) -> bool:
+        return name in self._out
+
+    def property(self, name: str, callback: Callable[[Visitors.OfProperty], Any]) -> _ObjectWriter:
+        callback(_PropertyWriter(self._out, name, _property_schema(self._properties(), name), self._ref, self._symbol))
+        return self
+
+    def clear(self, name: str) -> _ObjectWriter:
+        self._out.pop(name, None)
+        return self
+
+    def _declared(self, name: str) -> bool:
+        return name in self._properties() or name in self._schema.adjacencies or name.startswith("$")
+
+    def undeclared(self, callback: Callable[[dict[str, PlainData]], Any]) -> _ObjectWriter:
+        _undeclared(self._out, self._declared, callback)
         return self
 
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> _ObjectWriter:
         for name in self._schema.adjacencies:
             self.adjacency(name, callback)
         return self
-
-    def _declared(self, name: str) -> bool:
-        return super()._declared(name) or name in self._schema.adjacencies
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> _ObjectWriter:
         if name not in self._schema.adjacencies:
@@ -337,6 +333,13 @@ class _Snapshot:
             self._symbols[key] = f"s{number}" if claimed is None else claimed
         return self._symbols[key]
 
+    def schema(self, name: str) -> Any:
+        """The schema the store registers as `name`, which a value names as its own."""
+        return self._store.registered(name)
+
+    def __call__(self, target: Visitors.Visitable) -> dict[str, PlainData]:
+        return self._ref(target)
+
     def _ref(self, target: Visitors.Visitable) -> dict[str, PlainData]:
         """A reference to a linked object; one to a value object has no schema, which its owner's gives."""
         if target.owner() is not None:
@@ -362,8 +365,8 @@ class _Snapshot:
         for value in include:
             out: dict[str, PlainData] = {}
             schema = self._store.schema(value.schema_name())
-            value.accept(_ObjectWriter(out, schema, self._ref, symbol))
-            _sort_entries(schema, out)
+            value.accept(_ObjectWriter(out, schema, self, symbol))
+            _sort_entries(schema, out, self.schema)
             objects[self._symbol(value)] = out
         for value in include:  # an object whose schema nothing else gives carries it: one linked only by value objects
             key = self._symbol(value)
@@ -375,25 +378,25 @@ class _Snapshot:
 _ORDERED = (bool, int, float, str)
 
 
-def _sort_entries(schema: Any, plain: PlainData) -> None:
+def _sort_entries(schema: Any, plain: PlainData, lookup: Callable[[str], Any]) -> None:
     """Sorts the entries of each adjacency written in `plain`, a value of `schema`, nested value objects' too (those
     its entries hold among them), by the key their relation declares from the adjacency's end
     (`Schemas.OfRelation.Data.key`): where every entry has each of its values, and each holds values of one ordered
     type (booleans false first, numbers by value, strings by code point). Otherwise, as where a key holds a link, entries keep the order they were written in."""
-    schema = Schemas.structure(schema)
-    if not isinstance(schema, (Schemas.OfObject.Data, Schemas.OfUnion.Data, Schemas.OfIntersection.Data)):
+    schema = lookup(plain[SCHEMA]) if isinstance(plain, dict) and SCHEMA in plain else Schemas.structure(schema)
+    if not isinstance(schema, Schemas.OfObject.Data):
         return
-    for name, prop in schema.properties.items():
+    for name, prop in Schemas.declared(schema).items():
         if name in plain:
-            _sort_entries(prop.type, plain[name])
-    for name, adjacency in schema.adjacencies.items() if isinstance(schema, Schemas.OfObject.Data) else ():
+            _sort_entries(prop.type, plain[name], lookup)
+    for name, adjacency in schema.adjacencies.items():
         entries, names = plain.get(name), adjacency.relation.key(adjacency.me)
         if not isinstance(entries, list):
             continue
         for entry in entries:  # an entry's value objects, held by its properties
             for held, prop in adjacency.relation.properties.items():
                 if held in entry:
-                    _sort_entries(prop.type, entry[held])
+                    _sort_entries(prop.type, entry[held], lookup)
         if names is None:
             continue
         keys = [tuple(entry.get(n) for n in names) for entry in entries]
@@ -414,15 +417,21 @@ class _Link(NamedTuple):
 
 
 class _Record(NamedTuple):
-    """A decoded value object (an object's, a union value or an intersection value); `accept` writes its properties into
-    a builder, and those no schema declares. Its entries are added once every object is built."""
+    """A decoded value object; `accept` writes its properties into a builder, and those no schema declares, after its
+    schema's name where it named it (`identify`). Its entries are added once every object is built."""
 
     schema: Any
     values: dict[str, Any]
     undeclared: dict[str, PlainData] = {}
     rows: dict[str, list[dict[str, Any]]] = {}  # entries decoded where no snapshot holds the value
+    named: bool = False  # whether it named its schema, being of a type that specializes the one expected
+
+    def schema_name(self) -> str:
+        return self.schema.name  # a value names a named schema
 
     def accept(self, visitor: Visitors.OfObject) -> None:
+        if self.named:
+            visitor.identify(self)
         for name, value in self.values.items():
             _set(visitor, name, value)
         for name, rows in self.rows.items():
@@ -441,10 +450,9 @@ Rows = dict[str, list[dict[str, Any]]]
 
 
 Step = str | tuple[str, int, str]
-Steps = tuple[tuple[Step, type], ...]
+Steps = tuple[Step, ...]
 """The way from a reference object to a value object in it: each step a property name, or an entry of a one-link
-relation's adjacency (its name, its position and the property holding the value), and the kind of the
-value found there."""
+relation's adjacency (its name, its position and the property holding the value)."""
 
 
 class _Found(NamedTuple):
@@ -461,40 +469,60 @@ class _Context:
         self.owner, self.ids, self.entries = owner, ids, entries
 
 
+Lookup = Callable[[str], Any]
+"""The schema a store registers under a name, which a value names as its own."""
+
+
 def _decode(schema: Schemas.Type, plain: PlainData, where: tuple, context: _Context | None = None,
-            steps: Steps = (), closed: bool = False) -> Any:
-    """The value `plain` holds under `schema`, located at the path `where`: a native or a `_Record`. `closed` refuses properties no schema declares, which are kept otherwise."""
-    schema = Schemas.structure(schema)
-    if isinstance(schema, Schemas.OfNative.Data):
+            steps: Steps = (), closed: bool = False, lookup: Lookup | None = None) -> Any:
+    """The value `plain` holds under `schema`, located at the path `where`: a native or a `_Record`, of the schema the
+    value names (`$schema`), resolved by `lookup`, where it names one. `closed` refuses properties no schema declares,
+    which are kept otherwise."""
+    expected, schema = schema, Schemas.structure(schema)
+    named = isinstance(plain, dict) and SCHEMA in plain and (isinstance(schema, Schemas.OfObject.Data) or _named(expected))
+    if named:
+        schema = _schema_named(expected, plain[SCHEMA], lookup, where)  # type: ignore[index]
+    elif isinstance(schema, Schemas.OfNative.Data):
         try:
             return schema.from_plain(plain)
         except DecodeError as error:
             raise error.at(path(*where)) from None
-    noun, owner, member = _RECORDS[type(schema)]
     if not isinstance(plain, dict):
-        raise DecodeError(f"{noun} must be a mapping, got {type(plain).__name__}", path=path(*where))
-    adjacencies = schema.adjacencies if isinstance(schema, Schemas.OfObject.Data) else {}
+        raise DecodeError(f"a value object must be a mapping, got {type(plain).__name__}", path=path(*where))
+    adjacencies, declared = schema.adjacencies, Schemas.declared(schema)
     values: dict[str, Any] = {}
     undeclared: dict[str, PlainData] = {}
     rows: Rows = {}
     held: Rows = {}  # entries where no snapshot holds the value, so none of their links resolves
     for key, item in plain.items():
-        if key == ID and isinstance(schema, Schemas.OfObject.Data) and context is not None:
+        if key == SCHEMA and named:
+            continue
+        if key == ID and context is not None:
             _identify(item, context, steps, (*where, key))
         elif key in adjacencies and context is not None:
-            rows[key] = _decode_rows(adjacencies[key], item, where, key, closed, context, steps)
+            rows[key] = _decode_rows(adjacencies[key], item, where, key, closed, context, steps, lookup)
         elif key in adjacencies:
-            held[key] = _decode_rows(adjacencies[key], item, where, key, closed)
-        elif key in schema.properties:
-            values[key] = _decode(schema.properties[key].type, item, (*where, key), context,
-                                  (*steps, (key, _kind(schema.properties[key].type))), closed)
+            held[key] = _decode_rows(adjacencies[key], item, where, key, closed, lookup=lookup)
+        elif key in declared:
+            values[key] = _decode(declared[key].type, item, (*where, key), context, (*steps, key), closed, lookup)
         else:
-            undeclared[key] = _undeclared_value(key, item, closed, f"{owner} has no {member} {key!r}", where)
-    if isinstance(schema, Schemas.OfUnion.Data) and (len(values) > 1 or not values and not undeclared):
-        raise DecodeError(f"a union value holds exactly one branch, got {len(values)}", path=path(*where))
+            undeclared[key] = _undeclared_value(key, item, closed, f"the value object has no property {key!r}", where)
     if rows:
         context.entries.append((_Found(context.owner, steps), rows, schema))  # type: ignore[union-attr]
-    return _Record(schema, values, undeclared, held)
+    return _Record(schema, values, undeclared, held, named)
+
+
+def _schema_named(expected: Any, name: PlainData, lookup: Lookup | None, where: tuple) -> Any:
+    """The schema a value names, which `lookup` resolves and which specializes the type expected."""
+    at = path(*where, SCHEMA)
+    if not isinstance(name, str):
+        raise DecodeError(f"a schema name must be a string, got {type(name).__name__}", path=at)
+    try:
+        if lookup is None:
+            raise LookupError(f"no store here resolves the schema {name!r}")
+        return Schemas._classified(expected, name, lookup(name))
+    except (LookupError, TypeError) as error:
+        raise DecodeError(str(error), path=at) from None
 
 
 def _undeclared_value(key: str, item: PlainData, closed: bool, refused: str, where: tuple) -> PlainData:
@@ -508,11 +536,6 @@ def _undeclared_value(key: str, item: PlainData, closed: bool, refused: str, whe
 
 def _refuse_reference(where: tuple) -> None:
     raise DecodeError("an undeclared property cannot hold a reference", path=path(*where))
-
-
-def _kind(schema: Schemas.Type) -> type:
-    """The kind of a type's values: its structure's (see `Schemas.structure`)."""
-    return type(Schemas.structure(schema))
 
 
 def _decoded_key(value: Any) -> Hashable:
@@ -533,17 +556,10 @@ def _identify(symbol: PlainData, context: _Context, steps: Steps, where: tuple) 
     context.ids[symbol] = _Found(context.owner, steps)
 
 
-# For messages, per record kind: a value of it, its schema, and what its properties are.
-_RECORDS = {
-    Schemas.OfObject.Data: ("a value object", "the value object", "property"),
-    Schemas.OfUnion.Data: ("a union value", "the union", "branch"),
-    Schemas.OfIntersection.Data: ("an intersection value", "the intersection", "part"),
-}
-
-
-def _decode_entry_property(schema: Schemas.Type, plain: PlainData, where: tuple, closed: bool) -> Any:
+def _decode_entry_property(schema: Schemas.Type, plain: PlainData, where: tuple, closed: bool,
+                           lookup: Lookup | None = None) -> Any:
     """An entry property's value: a native or a value object, which has no symbol or adjacencies of its own."""
-    return _decode(schema, plain, where, closed=closed)
+    return _decode(schema, plain, where, closed=closed, lookup=lookup)
 
 
 UNDECLARED = "$undeclared"
@@ -551,7 +567,7 @@ UNDECLARED = "$undeclared"
 
 
 def _decode_rows(adjacency: Schemas.OfAdjacency.Data, value: PlainData, where: tuple, key: str, closed: bool,
-                 context: _Context | None = None, steps: Steps = ()) -> list[dict[str, Any]]:
+                 context: _Context | None = None, steps: Steps = (), lookup: Lookup | None = None) -> list[dict[str, Any]]:
     """The entries of one adjacency, at `where` + `key`. The value objects a one-link relation's entries hold, which
     are written only with their one owner, may have symbols and entries of their own: `context` collects them, at
     `steps` from the owner through the entry."""
@@ -573,10 +589,10 @@ def _decode_rows(adjacency: Schemas.OfAdjacency.Data, value: PlainData, where: t
                 row[name] = _Link(item[REF])
             elif name in relation.properties and len(relation.links) == 1 and context is not None:
                 held = relation.properties[name].type
-                row[name] = _decode(held, item, (*where, key, i, name), context, (*steps, ((key, i, name), _kind(held))),
-                                    closed)
+                row[name] = _decode(held, item, (*where, key, i, name), context, (*steps, (key, i, name)), closed, lookup)
             elif name in relation.properties:
-                row[name] = _decode_entry_property(relation.properties[name].type, item, (*where, key, i, name), closed)
+                row[name] = _decode_entry_property(relation.properties[name].type, item, (*where, key, i, name), closed,
+                                                   lookup)
             else:
                 row.setdefault(UNDECLARED, {})[name] = _undeclared_value(
                     name, item, closed, f"the relation has no link or property {name!r}", (*where, key, i))
@@ -663,6 +679,7 @@ def _check(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData,
         if not object_schema.ref:
             raise DecodeError(f"{names[symbol]!r} is not a reference object schema", path=path("objects", symbol))
         context = _Context(symbol, ids, entries)
+        declared = Schemas.declared(object_schema)
         properties: dict[str, Any] = {}
         adjacencies: Rows = {}
         undeclared: dict[str, PlainData] = {}
@@ -671,10 +688,11 @@ def _check(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainData,
             if key == SCHEMA:
                 continue
             if key in object_schema.adjacencies:
-                adjacencies[key] = _decode_rows(object_schema.adjacencies[key], value, where, key, closed, context)
-            elif key in object_schema.properties:
-                properties[key] = _decode(object_schema.properties[key].type, value, (*where, key), context,
-                                          ((key, _kind(object_schema.properties[key].type)),), closed)
+                adjacencies[key] = _decode_rows(object_schema.adjacencies[key], value, where, key, closed, context,
+                                                lookup=store.registered)
+            elif key in declared:
+                properties[key] = _decode(declared[key].type, value, (*where, key), context, (key,), closed,
+                                          store.registered)
             else:
                 undeclared[key] = _undeclared_value(
                     key, value, closed, f"{names[symbol]!r} has no property or adjacency {key!r}", where)
@@ -746,7 +764,7 @@ def _restore(store: Stores.Store, schema: Schemas.OfObject.Data, plain: PlainDat
             return outside[symbol]
         found = ids[symbol]
         target = created[found.owner]
-        for key, _ in found.steps:
+        for key in found.steps:
             if isinstance(key, tuple):  # an entry's value
                 adjacency, position, name = key
                 target = getattr(store.member(target, adjacency)[position], name)
@@ -811,12 +829,10 @@ def _within(visitor: Any, steps: Steps, then: Callable[[Any], None]) -> None:
     if not steps:
         then(visitor)
         return
-    (key, kind), rest = steps[0], steps[1:]
-    select = {Schemas.OfObject.Data: "as_object", Schemas.OfUnion.Data: "as_union",
-              Schemas.OfIntersection.Data: "as_intersection"}[kind]
+    key, rest = steps[0], steps[1:]
 
     def into(a: Visitors.OfAny) -> None:
-        getattr(a, select)(lambda v: _within(v, rest, then))
+        a.as_object(lambda v: _within(v, rest, then))
 
     if isinstance(key, tuple):  # an entry's value: the entry at its position, then its property
         adjacency, position, name = key
@@ -832,14 +848,9 @@ def _set(visitor: Any, name: str, value: Any) -> None:
 
 
 def _write(visitor: Visitors.OfAny, value: Any) -> None:
-    """Writes a decoded value: a native, a value object, union value or intersection value."""
+    """Writes a decoded value: a native, or a value object."""
     if isinstance(value, _Record):
-        if isinstance(value.schema, Schemas.OfUnion.Data):
-            visitor.as_union(lambda u: value.accept(u))
-        elif isinstance(value.schema, Schemas.OfIntersection.Data):
-            visitor.as_intersection(lambda i: value.accept(i))
-        else:
-            visitor.as_object(lambda o: value.accept(o))
+        visitor.as_object(lambda o: value.accept(o))
     else:
         visitor.as_native(lambda n: n.set(value))
 

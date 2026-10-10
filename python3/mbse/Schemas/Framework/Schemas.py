@@ -43,8 +43,7 @@ __all__ = [
     "OfObject",
     "OfAdjacency",
     "OfRelation",
-    "OfUnion",
-    "OfIntersection",
+    "declared",
     "OfParameter",
     "OfApply",
     "OfModule",
@@ -896,6 +895,12 @@ def _closure(schema: Any, own: str, far: str) -> list[Any]:
     return found
 
 
+def declared(schema: Any) -> dict[str, Any]:
+    """The properties a value of `schema` may have: its own and its supertypes', each by its nearest statement (its
+    own first). A value's property is of every type stated for it (`properties`)."""
+    return {name: stated[0] for name, stated in properties(schema).items()}
+
+
 def properties(schema: Any) -> dict[str, tuple[Any, ...]]:
     """The properties stated for values of `schema`: its own, then each supertype's, nearest first. A property stated
     more than once has each statement, and a value's property is of every type stated for it."""
@@ -907,6 +912,22 @@ def properties(schema: Any) -> dict[str, tuple[Any, ...]]:
     return stated
 
 
+def _classified(expected: Any, name: str, schema: Any) -> Any:
+    """The schema a value names as its own, `name`: a value object schema that specializes the type expected, which a
+    value of a type that specializes it is."""
+    if not isinstance(schema, _ObjectData) or schema.ref:
+        raise TypeError(f"{name!r} is not a value object schema")
+    if all(general is not _structure(expected) for general in supertypes(schema)):
+        raise TypeError(f"{name!r} does not specialize {_named_label(expected)}")
+    return schema
+
+
+def _named_label(schema: Any) -> str:
+    """A type, as a message names it: its name, or 'the type expected'."""
+    name = getattr(_structure(schema), "name", None)
+    return "the type expected" if name is None else repr(name)
+
+
 def _label(schema: Any) -> str:
     """A type, as a finding names it."""
     if getattr(schema, "name", None) is not None:
@@ -916,7 +937,7 @@ def _label(schema: Any) -> str:
 
 def _disjoint(a: Any, b: Any) -> bool:
     """Whether no value is of both types, as far as their kinds tell: two natives of different tokens, or a native and
-    an object. A name, an application or a union may hold anything, as far as this knows."""
+    an object. A name or an application may hold anything, as far as this knows."""
     a, b = _structure(a), _structure(b)
     if isinstance(a, _NativeData) and isinstance(b, _NativeData):
         return a.token != b.token
@@ -938,184 +959,6 @@ def _type_problems(schema: Any) -> list[str]:
             a, b = pairs[0]
             problems.append(f"property {name!r} can never be present: no value is both {_label(a)} and {_label(b)}")
     return problems
-
-
-# --- OfUnion / OfIntersection ---
-
-
-@dataclass(eq=False)
-class _MemberData:
-    """A named member of a union (a branch) or of an intersection (a part)."""
-
-    name: str = ""
-    type: Any = None  # Type
-    description: str | None = None
-
-
-class _MemberBuilder(_Builder[_MemberData]):
-    _data = _MemberData
-
-    def name(self, name: str) -> _MemberBuilder:
-        self._fields["name"] = name
-        return self
-
-    def of(self, type: Type) -> _MemberBuilder:
-        """The type, given as itself: a named schema, or an inline one built by its kind's builder."""
-        self._fields["type"] = _type(type)
-        return self
-
-
-def _member_problems(a_kind: str, member: str, plural: str, members: tuple[_MemberData, ...]) -> list[str]:
-    """Problems with a union's branches (`a_kind` 'a union', `member` 'branch') or an intersection's parts."""
-    kind = a_kind.split(" ")[1]
-    problems = _reserved(m.name for m in members)
-    if len(members) < 2:
-        problems.append(f"{a_kind} needs at least two {plural}")
-    if len({type(_structure(m.type)) for m in members}) > 1:
-        problems.append(f"{kind} {plural} must all be the same kind")
-    seen: set[str] = set()
-    for i, m in enumerate(members):
-        if not isinstance(m.name, str) or not m.name:
-            problems.append(f"{member} {i} has no name")
-        elif m.name in seen:
-            problems.append(f"{member} name {m.name!r} is used more than once")
-        seen.add(m.name)
-        problems += _description_problems(m.description, f"{member} {m.name!r}: ")
-    return problems
-
-
-def _runtime(schema: Any) -> Any:
-    """What tells a value of `schema` apart at run time: a native's host type, or any other schema itself."""
-    schema = _structure(schema)
-    if isinstance(schema, _NativeData):
-        return ("native", schema.type if schema.type is not None else schema.token)
-    return ("schema", id(schema))
-
-
-def _flat_union_problems(branches: tuple[_MemberData, ...]) -> list[str]:
-    """A flat union's branches are told apart by their values' types."""
-    problems: list[str] = []
-    seen: dict[Any, str] = {}
-    for branch in branches:
-        key = _runtime(branch.type)
-        if key in seen:
-            problems.append(f"flat union: branches {seen[key]!r} and {branch.name!r} are not told apart by type")
-        seen.setdefault(key, branch.name)
-    return problems
-
-
-def _flat_intersection_problems(parts: tuple[_MemberData, ...]) -> list[str]:
-    """A flat intersection's parts are object schemas whose properties have distinct names: its own properties."""
-    problems: list[str] = []
-    seen: dict[str, str] = {}
-    for part in parts:
-        schema = _structure(part.type)
-        if not isinstance(schema, _ObjectData):
-            problems.append(f"flat intersection: part {part.name!r} is not an object schema")
-            continue
-        for name in schema.properties:
-            if name in seen:
-                problems.append(f"flat intersection: parts {seen[name]!r} and {part.name!r} both declare {name!r}")
-            seen.setdefault(name, part.name)
-    return problems
-
-
-def _members(specs: tuple[Callable[[_MemberBuilder], _MemberBuilder], ...]) -> tuple[_MemberData, ...]:
-    return tuple(_resolve(spec, _MemberData, _MemberBuilder) for spec in specs)
-
-
-@dataclass(eq=False)
-class _UnionData(_Reflected):
-    branches: tuple[_MemberData, ...] = ()
-    name: str | None = None
-    description: str | None = None
-    parameters: dict[str, _ParameterData] = field(default_factory=dict)
-    flat: bool = False
-    """Whether a value reads as its branch's value, told apart by type, rather than as an object of one branch."""
-    specializes: tuple[_SpecializationData, ...] = ()
-    specialized_by: tuple[_SpecializationData, ...] = ()
-
-    @property
-    def properties(self) -> dict[str, _MemberData]:
-        """The branches by name: a union value is an object holding exactly one of them."""
-        return {branch.name: branch for branch in self.branches}
-
-    def validate(self) -> list[str]:
-        return (_name_problems(self.name) + _description_problems(self.description) + _parameter_problems(self.parameters)
-                + _member_problems("a union", "branch", "branches", self.branches)
-                + (_flat_union_problems(self.branches) if self.flat else []) + _type_problems(self))
-
-
-class _UnionBuilder(_TypeBuilder[_UnionData]):
-    _data = _UnionData
-
-    def branches(self, *specs: Callable[[_MemberBuilder], _MemberBuilder]) -> _UnionBuilder:
-        """Named branches, e.g. `.branches(lambda b: b.name('phone').of(Phone), ...)`."""
-        self._fields["branches"] = (*self._fields.get("branches", ()), *_members(specs))
-        return self
-
-    def flat(self, flat: bool = True) -> _UnionBuilder:
-        """A value reads as its branch's value, told apart by type (`Phone | Email`), not as an object of one branch."""
-        self._fields["flat"] = flat
-        return self
-
-
-class OfUnion:
-    Data = _UnionData
-    Builder = _UnionBuilder
-    Spec = _UnionData | Callable[[_UnionBuilder], _UnionBuilder]
-    Branch = _MemberData
-
-    @staticmethod
-    def resolve(spec: OfUnion.Spec) -> _UnionData:
-        return _resolve(spec, _UnionData, _UnionBuilder)
-
-
-@dataclass(eq=False)
-class _IntersectionData(_Reflected):
-    parts: tuple[_MemberData, ...] = ()
-    name: str | None = None
-    description: str | None = None
-    parameters: dict[str, _ParameterData] = field(default_factory=dict)
-    flat: bool = False
-    """Whether a value reads its parts' properties as its own, rather than as an object of its parts."""
-    specializes: tuple[_SpecializationData, ...] = ()
-    specialized_by: tuple[_SpecializationData, ...] = ()
-
-    @property
-    def properties(self) -> dict[str, _MemberData]:
-        """The parts by name: an intersection value is an object holding every one of them."""
-        return {part.name: part for part in self.parts}
-
-    def validate(self) -> list[str]:
-        return (_name_problems(self.name) + _description_problems(self.description) + _parameter_problems(self.parameters)
-                + _member_problems("an intersection", "part", "parts", self.parts)
-                + (_flat_intersection_problems(self.parts) if self.flat else []) + _type_problems(self))
-
-
-class _IntersectionBuilder(_TypeBuilder[_IntersectionData]):
-    _data = _IntersectionData
-
-    def parts(self, *specs: Callable[[_MemberBuilder], _MemberBuilder]) -> _IntersectionBuilder:
-        """Named parts, e.g. `.parts(lambda p: p.name('stamp').of(Stamp), ...)`."""
-        self._fields["parts"] = (*self._fields.get("parts", ()), *_members(specs))
-        return self
-
-    def flat(self, flat: bool = True) -> _IntersectionBuilder:
-        """A value reads its parts' properties as its own (`x.name`), not as an object of its parts (`x.Named.name`)."""
-        self._fields["flat"] = flat
-        return self
-
-
-class OfIntersection:
-    Data = _IntersectionData
-    Builder = _IntersectionBuilder
-    Spec = _IntersectionData | Callable[[_IntersectionBuilder], _IntersectionBuilder]
-    Part = _MemberData
-
-    @staticmethod
-    def resolve(spec: OfIntersection.Spec) -> _IntersectionData:
-        return _resolve(spec, _IntersectionData, _IntersectionBuilder)
 
 
 # --- OfApply: a parametric schema applied to arguments ---
@@ -1261,7 +1104,7 @@ class OfApply:
 
 # --- Types ---
 
-_KINDS = (_NativeData, _ObjectData, _NameData, _UnionData, _IntersectionData, _ApplyData)
+_KINDS = (_NativeData, _ObjectData, _NameData, _ApplyData)
 
 
 def _validate(schema: Any) -> list[str]:
@@ -1271,26 +1114,19 @@ def _validate(schema: Any) -> list[str]:
 
 
 def _members_of(schema: Any) -> list[Any]:
-    """The schemas of the values a value of `schema` holds: a value object's properties, a union's branches, an
-    intersection's parts, through applications."""
+    """The schemas of the values a value of `schema` holds: a value object's properties, through applications."""
     schema = _structure(schema)
-    return [m.type for m in schema.properties.values()] if isinstance(schema, (_ObjectData, _UnionData, _IntersectionData)) else []
+    return [m.type for m in schema.properties.values()] if isinstance(schema, _ObjectData) else []
 
 
-def _embedded_problems(schema: Any, seen: frozenset[int] = frozenset()) -> list[str]:
+def _embedded_problems(schema: Any) -> list[str]:
     """Problems with a property's schema as a value: an object held by a property is a value object, so its schema is
-    not a reference object schema; nor are the schemas of the objects a union or an intersection holds. `seen` holds
-    the schemas on the way, so that one that holds itself is checked once."""
+    not a reference object schema."""
     schema = _structure(schema)
-    if isinstance(schema, _ObjectData):
-        return ["a reference object schema cannot be a property's type"] if schema.ref else []
-    if id(schema) in seen:
-        return []
-    inner = seen | {id(schema)}
-    return sorted({problem for member in _members_of(schema) for problem in _embedded_problems(member, inner)})
+    return ["a reference object schema cannot be a property's type"] if isinstance(schema, _ObjectData) and schema.ref else []
 
 
-Type = _NativeData | _ObjectData | _NameData | _UnionData | _IntersectionData | _ApplyData
+Type = _NativeData | _ObjectData | _NameData | _ApplyData
 """A type: the data of a schema of any kind but a relation."""
 
 
@@ -1464,8 +1300,8 @@ def _kind(name: str, properties: list[Any], *lists: Any,
     return OfObject.Builder().name(name).ref().properties(*properties).relations(*_referred(*lists, *ends)).create()
 
 
-_NativeValue = OfUnion.Builder().branches(
-    *[lambda b, n=n, t=t: b.name(n).of(_NativeData(t)) for t, n in _BASIC_NAMES.items()]).create()
+_NativeValue = OfObject.Builder().properties(  # a native value as its basic type's name and its value, e.g. {"int": 3}
+    *[lambda p, n=n, t=t: p.name(n).of(_NativeData(t)) for t, n in _BASIC_NAMES.items()]).create()
 _FormSchema = OfObject.Builder().properties(_named_text("dialect"), _named_text("kind")).relations(
     _listing("attributes", {"name": _Text, "value": _NativeValue})).create()
 OfObject.Builder(_FormSchema).relations(_listing("arguments", {"term": _FormSchema})).update()
@@ -1485,11 +1321,6 @@ _RelationSchema = _kind("Schemas.OfRelation", [_named_text("name"), _named_text(
 _ObjectSchema = _kind("Schemas.OfObject", [
     _named_text("name"), _named_text("singleton"), lambda p: p.name("ref").of(_bool), _named_text("description")],
     *_OWN_LISTS, ("properties", _Properties, "owner"), ("adjacencies", _Adjacencies, "owner"))
-_Flat: OfProperty.Spec = lambda p: p.name("flat").of(_bool)  # noqa: E731
-_UnionSchema = _kind("Schemas.OfUnion", [_named_text("name"), _Flat, _named_text("description")], *_OWN_LISTS,
-                     ("branches", _Properties, "owner"))
-_IntersectionSchema = _kind("Schemas.OfIntersection", [_named_text("name"), _Flat, _named_text("description")],
-                            *_OWN_LISTS, ("parts", _Properties, "owner"))
 _ApplySchema = _kind("Schemas.OfApply", [_named_text("name"), _named_text("description")], *_OWN_LISTS,
                      ("of", _Applies, "application"),
                      _listing("arguments", {"name": _Text, "value": _NativeValue, "term": _FormSchema}))
@@ -1503,12 +1334,9 @@ OfNative.Schema = _NativeSchema  # type: ignore[attr-defined]
 OfRelation.Schema = _RelationSchema  # type: ignore[attr-defined]
 OfObject.Schema = _ObjectSchema  # type: ignore[attr-defined]
 OfName.Schema = _NameSchema  # type: ignore[attr-defined]
-OfUnion.Schema = _UnionSchema  # type: ignore[attr-defined]
-OfIntersection.Schema = _IntersectionSchema  # type: ignore[attr-defined]
 OfApply.Schema = _ApplySchema  # type: ignore[attr-defined]
 Form.Schema = _FormSchema  # type: ignore[attr-defined]
 Form.Value = _NativeValue  # type: ignore[attr-defined]
 _KIND_NAMES: dict[type, str] = {
-    _NativeData: _NativeSchema.name, _ObjectData: _ObjectSchema.name, _NameData: _NameSchema.name, _UnionData: _UnionSchema.name,
-    _IntersectionData: _IntersectionSchema.name, _ApplyData: _ApplySchema.name,
+    _NativeData: _NativeSchema.name, _ObjectData: _ObjectSchema.name, _NameData: _NameSchema.name, _ApplyData: _ApplySchema.name,
     _RelationData: _RelationSchema.name, _ParameterData: _ParameterSchema.name, _ModuleData: _ModuleSchema.name}

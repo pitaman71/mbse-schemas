@@ -50,18 +50,17 @@
       ],
       "readings": [
         {
-          "reading": {
-            "value": -0.0
-          }
+          "reading": 7
+        },
+        {
+          "reading": "off"
         },
         {
           "reading": {
-            "note": "off"
-          }
-        },
-        {
-          "reading": {
-            "value": "Infinity"
+            "at": [
+              1,
+              "x"
+            ]
           }
         }
       ],

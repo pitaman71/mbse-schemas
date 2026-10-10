@@ -147,49 +147,27 @@ for unsupported in (complex, list, bytearray):
 Registry = Schemas.OfObject.Builder().singleton('iso3166.Registry').create()
 assert Registry.singleton == 'iso3166.Registry' and Registry.validate() == []
 
-# --- Unions and intersections (schema level) ---
+# --- Names and specializations (schema level) ---
 #
-# A union's branches and an intersection's parts are named: a union value holds exactly one branch, by name, and an
-# intersection value every part.
+# A name is a type and nothing else; what specializes it gives it shape. A type's properties are its own and those of
+# the types it specializes, and a property stated twice is of both types.
 
-Phone = Schemas.OfObject.Builder().properties(lambda prop: prop.name('number').of(Text)).create()
-Email = Schemas.OfObject.Builder().properties(lambda prop: prop.name('address').of(Text)).create()
-
-ContactMethod = (
-    Schemas.OfUnion.Builder()
-    .branches(lambda b: b.name('phone').of(Phone), lambda b: b.name('email').of(Email))
+ContactMethod = Schemas.OfName.Builder().name('ContactMethod').create()
+Email = (
+    Schemas.OfObject.Builder().name('Email')
+    .specializes(lambda e: e.general(ContactMethod))
+    .properties(lambda prop: prop.name('address').of(Text))
     .create()
 )
-assert ContactMethod.validate() == []
+assert ContactMethod.validate() == [] and Email.validate() == [] and Schemas.subtypes(ContactMethod) == [Email]
 
-Unnamed = Schemas.OfUnion.Builder().branches(lambda b: b.of(Phone), lambda b: b.name('email').of(Email)).create()
-assert any('has no name' in p for p in Unnamed.validate())
-
-SameName = Schemas.OfUnion.Builder().branches(lambda b: b.name('m').of(Phone), lambda b: b.name('m').of(Email)).create()
-assert any('more than once' in p for p in SameName.validate())
-
-MixedKinds = (
-    Schemas.OfUnion.Builder()
-    .branches(lambda b: b.name('phone').of(Phone), lambda b: b.name('text').of(Text))
-    .create()
-)
-assert any('same kind' in p for p in MixedKinds.validate())
-
-SingleBranch = Schemas.OfUnion.Builder().branches(lambda b: b.name('phone').of(Phone)).create()
-assert any('at least two' in p for p in SingleBranch.validate())
-
-# Intersections combine same-kind schemas as named parts. Each part keeps its own properties, so two parts may
-# declare the same property, even with different types.
 Timestamped = Schemas.OfObject.Builder().properties(lambda prop: prop.name('updated').of(Text)).create()
-EpochStamped = Schemas.OfObject.Builder().properties(lambda prop: prop.name('updated').of(Schemas.OfNative.Data(int))).create()
-Stamps = (
-    Schemas.OfIntersection.Builder()
-    .parts(lambda p: p.name('text').of(Timestamped), lambda p: p.name('epoch').of(EpochStamped))
+EpochStamped = (
+    Schemas.OfObject.Builder()
+    .specializes(lambda e: e.general(Timestamped))
+    .properties(lambda prop: prop.name('updated').of(Schemas.OfNative.Data(int)))
     .create()
 )
-assert Stamps.validate() == []
-
-assert Schemas.OfIntersection.Builder().parts(
-    lambda p: p.name('stamp').of(Timestamped), lambda p: p.name('text').of(Text)).create().validate()  # mixed kinds
+assert any('can never be present' in p for p in EpochStamped.validate())  # no value is both text and an int
 
 print('SchemaBuilders: all checks passed')

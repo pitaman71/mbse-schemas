@@ -3,7 +3,8 @@
 For each schema element `OfX`, `Comparison.OfX` implements `Visitors.OfX` and records the value written into it.
 `a.compare(b)` compares two recordings and returns -1, 0 or 1 when `a` is less than, equal to or greater than `b`, and
 `None` when they are incomparable. `Comparison.OfNative(schema, value)` and `Comparison.OfObject(schema, instance)`
-record a value when constructed; an instance writes itself in through `Visitable.accept`.
+record a value when constructed; an instance writes itself in through `Visitable.accept`. A value object of a type that
+specializes the one expected names its schema (`identify`), which `store`, given to `OfObject`, resolves.
 
 - Absent compares equal to absent; absent and present are incomparable. So do values under different schemas.
 - Properties no schema declares (`undeclared`) compare by wire value: equal when both hold the same names with equal
@@ -12,12 +13,10 @@ record a value when constructed; an instance writes itself in through `Visitable
   plain data, equal by wire value or incomparable. `int`, `float`, `str` and `bytes` are ordered:
   strings by code point, bytes lexicographically, floats by value with `-0.0` before `0.0`. NaNs equal each other
   and are incomparable with other floats. Booleans are equal or incomparable.
-- `OfObject`: equal when every property its schema declares is absent in both or equal in both; otherwise
-  incomparable. A value object compares deeply: its adjacencies participate too, and so do those of the value objects
-  it holds; a recorded object's own adjacencies do not.
+- `OfObject`: equal when both are of one schema and every property it declares, its own or a supertype's, is absent
+  in both or equal in both; otherwise incomparable. A value object compares deeply: its adjacencies participate too,
+  and so do those of the value objects it holds; a recorded object's own adjacencies do not.
 - `OfProperty` and `OfAny` compare their values; values of different kinds are incomparable.
-- `OfUnion`: equal when both hold the same branch with equal values; otherwise incomparable.
-- `OfIntersection`: equal when every part is absent in both or equal in both; otherwise incomparable.
 - `OfLink`: equal when both link the same object (by identity), or, within two recordings, value objects at the same
   path from their roots (`home`, `reach.phone`); otherwise incomparable.
 - `OfEntry`: equal when every link and property is equal; otherwise incomparable.
@@ -40,7 +39,7 @@ from . import Schemas, Visitors
 from .Visitors import Native
 
 __all__ = [
-    "Result", "OfAny", "OfNative", "OfProperty", "OfObject", "OfUnion", "OfIntersection",
+    "Result", "OfAny", "OfNative", "OfProperty", "OfObject",
     "OfAdjacency", "OfEntry", "OfLink",
 ]
 
@@ -122,23 +121,25 @@ Path = tuple[str, ...]
 
 class _Paths:
     """Where the value objects recorded under one root are: the path from the root to each, by identity, so that links
-    to them compare by where they are rather than by which object they are."""
+    to them compare by where they are rather than by which object they are; and the store that resolves the schemas
+    value objects name."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: Any = None) -> None:
         self.paths: dict[Hashable, Path] = {}
+        self.store = store
 
 
 class OfAny:
     """`Visitors.OfAny` recording a value of the kind its schema declares."""
 
     def __init__(self, schema: Schemas.Type, paths: _Paths | None = None, path: Path = ()):
-        self._schema, self._paths, self._path = Schemas.structure(schema), paths, path
-        self._value: OfNative | OfObject | OfUnion | OfIntersection | None = None
+        self._type, self._schema, self._paths, self._path = schema, Schemas.structure(schema), paths, path
+        self._value: OfNative | OfObject | None = None
 
     def _absent(self) -> bool:
         if isinstance(self._value, OfNative):
             return not self._value.has()
-        return self._value is None or (isinstance(self._value, (OfUnion, OfIntersection)) and self._value._absent())
+        return self._value is None
 
     def as_native(self, callback: Callable[[Visitors.OfNative], Any]) -> OfAny:
         if not isinstance(self._schema, Schemas.OfNative.Data):
@@ -149,26 +150,13 @@ class OfAny:
         return self
 
     def as_object(self, callback: Callable[[Visitors.OfObject], Any]) -> OfAny:
-        if not isinstance(self._schema, Schemas.OfObject.Data):
+        """Records a value object: of the type expected, or of one that specializes it, a name included."""
+        named = isinstance(Schemas._structure(self._type), Schemas.OfName.Data)
+        if not isinstance(self._schema, Schemas.OfObject.Data) and not named:
             raise TypeError("the schema is not an object schema")
         if not isinstance(self._value, OfObject):
-            self._value = OfObject(self._schema, paths=self._paths, path=self._path, value=True)
-        callback(self._value)
-        return self
-
-    def as_union(self, callback: Callable[[Visitors.OfUnion], Any]) -> OfAny:
-        if not isinstance(self._schema, Schemas.OfUnion.Data):
-            raise TypeError("the schema is not a union schema")
-        if not isinstance(self._value, OfUnion):
-            self._value = OfUnion(self._schema, self._paths, self._path)
-        callback(self._value)
-        return self
-
-    def as_intersection(self, callback: Callable[[Visitors.OfIntersection], Any]) -> OfAny:
-        if not isinstance(self._schema, Schemas.OfIntersection.Data):
-            raise TypeError("the schema is not an intersection schema")
-        if not isinstance(self._value, OfIntersection):
-            self._value = OfIntersection(self._schema, self._paths, self._path)
+            self._value = OfObject(self._schema if isinstance(self._schema, Schemas.OfObject.Data) else None,
+                                   paths=self._paths, path=self._path, value=True, expected=self._type)
         callback(self._value)
         return self
 
@@ -178,60 +166,6 @@ class OfAny:
         if type(self._value) is not type(other._value):
             return None
         return self._value.compare(other._value)  # type: ignore[arg-type, union-attr]
-
-
-class _Members:
-    """A union or intersection value, recorded as the `OfProperty`s of its branches or parts."""
-
-    def __init__(self, schema: Schemas.OfUnion.Data | Schemas.OfIntersection.Data, paths: _Paths | None = None,
-                 path: Path = ()):
-        self._schema = schema
-        self._properties = _Properties(schema.properties, paths, path)
-        self._undeclared: dict[str, Any] = {}
-
-    def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> Any:
-        self._properties.each(callback)
-        return self
-
-    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> Any:
-        callback(self._undeclared)
-        return self
-
-    def has(self, name: str) -> bool:
-        return self._properties.has(name)
-
-    def property(self, name: str, callback: Callable[[Visitors.OfProperty], Any]) -> Any:
-        self._properties.one(name, callback)
-        return self
-
-    def clear(self, name: str) -> Any:
-        self._properties.clear(name)
-        return self
-
-    def _absent(self) -> bool:
-        return not any(self._properties.has(name) for name in self._schema.properties) and not self._undeclared
-
-    def compare(self, other: _Members) -> Result:
-        if self._schema is not other._schema:
-            return None
-        return _all_equal(self._properties.compare(other._properties) + [_undeclared(self._undeclared, other._undeclared)])
-
-
-class OfUnion(_Members):
-    """`Visitors.OfUnion` recording a union value: the branch it holds, and its value. Writing a branch clears any
-    other."""
-
-    def property(self, name: str, callback: Callable[[Visitors.OfProperty], Any]) -> OfUnion:
-        if name in self._schema.properties:
-            for other in self._schema.properties:
-                if other != name:
-                    self._properties.clear(other)
-        self._properties.one(name, callback)
-        return self
-
-
-class OfIntersection(_Members):
-    """`Visitors.OfIntersection` recording an intersection value: its parts, and their values."""
 
 
 class OfProperty:
@@ -292,14 +226,15 @@ class _Properties:
 
 
 class OfObject:
-    """`Visitors.OfObject` recording an object's properties and adjacency entries. With `instance`, the instance writes
-    itself in through `accept`. A value object (`value`) compares its adjacencies too."""
+    """`Visitors.OfObject` recording an object's properties, its own and its supertypes', and adjacency entries. With
+    `instance`, the instance writes itself in through `accept`. A value object (`value`) compares its adjacencies too,
+    and one that names a schema other than the one `expected` is recorded under it, resolved in `store`."""
 
-    def __init__(self, schema: Schemas.OfObject.Data, instance: Visitors.Visitable | None = None, *,
-                 paths: _Paths | None = None, path: Path = (), value: bool = False):
-        self._schema, self._path, self._value = schema, path, value
-        self._paths = _Paths() if paths is None else paths
-        self._properties = _Properties(schema.properties, self._paths, path)
+    def __init__(self, schema: Any, instance: Visitors.Visitable | None = None, *, store: Any = None,
+                 paths: _Paths | None = None, path: Path = (), value: bool = False, expected: Any = None):
+        self._schema, self._path, self._value, self._expected = schema, path, value, expected
+        self._paths = _Paths(store) if paths is None else paths
+        self._properties = _Properties({} if schema is None else Schemas.declared(schema), self._paths, path)
         self._adjacencies: dict[str, OfAdjacency] = {}
         self._undeclared: dict[str, Any] = {}
         if instance is not None:
@@ -336,6 +271,12 @@ class OfObject:
 
     def identify(self, value: Visitors.Visitable) -> OfObject:
         self._paths.paths[value.identity()] = self._path
+        name = value.schema_name()
+        if self._expected is not None and name and name != getattr(self._schema, "name", None):
+            if self._paths.store is None:
+                raise TypeError(f"a value of {name!r} is compared where a store gives its schema")
+            self._schema = Schemas._classified(self._expected, name, self._paths.store.registered(name))
+            self._properties = _Properties(Schemas.declared(self._schema), self._paths, self._path)
         return self
 
     def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfObject:

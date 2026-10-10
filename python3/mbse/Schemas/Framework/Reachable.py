@@ -56,14 +56,6 @@ class _Ignored:
         callback(_Collector(self._found))
         return self
 
-    def as_union(self, callback: Callable[[Visitors.OfUnion], Any]) -> _Ignored:
-        callback(_Collector(self._found))
-        return self
-
-    def as_intersection(self, callback: Callable[[Visitors.OfIntersection], Any]) -> _Ignored:
-        callback(_Collector(self._found))
-        return self
-
 
 class _Link:
     """`Visitors.OfLink` that reports its target."""

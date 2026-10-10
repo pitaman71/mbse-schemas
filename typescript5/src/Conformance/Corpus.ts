@@ -95,20 +95,20 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   new S.OfObject.Builder(Notebook).relations((a) => a.name("notes").of(Pages).me("notebook")).update();
   new S.OfObject.Builder(Note).relations((a) => a.name("notebooks").of(Pages).me("note")).update();
 
-  // --- embedded: value objects (value objects, one linked through a relation), union values of objects and of
-  // natives, and an intersection value; a card reached only through its value object carries its schema ---
+  // --- embedded: value objects (value objects, one linked through a relation), values of a name: value objects of
+  // types that specialize it, which name their schemas, and plain data; a value object of a type that specializes two,
+  // with their properties as its own; a card reached only through its value object carries its schema ---
   const Line = new Schemas.OfRelation.Builder().name("Line").links("hub", "phone").create();
-  const CardPhone = new Schemas.OfObject.Builder().properties(text("number"), text("label")).relations(
-    (a) => a.name("hubs").of(Line).me("phone")).create();
-  const CardEmail = new Schemas.OfObject.Builder().properties(text("address")).create();
-  const Reach = new Schemas.OfUnion.Builder().branches((b) => b.name("phone").of(CardPhone),
-    (b) => b.name("email").of(CardEmail)).create();
-  const Ident = new Schemas.OfUnion.Builder().branches((b) => b.name("number").of(new Schemas.OfNative.Data(BigInt)),
-    (b) => b.name("code").of(new Schemas.OfNative.Data(String))).create();
-  const CardStamp = new Schemas.OfObject.Builder().properties(text("updated")).create();
-  const CardAudit = new Schemas.OfObject.Builder().properties(text("by"), text("updated")).create();
-  const CardMeta = new Schemas.OfIntersection.Builder().parts((p) => p.name("stamp").of(CardStamp),
-    (p) => p.name("audit").of(CardAudit)).create();
+  const Reach = new Schemas.OfName.Builder().name("Reach").create();
+  const CardPhone = new Schemas.OfObject.Builder().name("CardPhone").specializes((e) => e.general(Reach)).properties(
+    text("number"), text("label")).relations((a) => a.name("hubs").of(Line).me("phone")).create();
+  const CardEmail = new Schemas.OfObject.Builder().name("CardEmail").specializes((e) => e.general(Reach)).properties(
+    text("address")).create();
+  const Ident = new Schemas.OfName.Builder().name("Ident").create();
+  const CardStamp = new Schemas.OfObject.Builder().name("CardStamp").properties(text("updated")).create();
+  const CardAudit = new Schemas.OfObject.Builder().name("CardAudit").properties(text("by"), text("updated")).create();
+  const CardMeta = new Schemas.OfObject.Builder().name("CardMeta").specializes(
+    (e) => e.general(CardStamp), (e) => e.general(CardAudit)).create();
   const Card = new Schemas.OfObject.Builder().name("Card").ref().properties(text("name"), (p) => p.name("home").of(CardPhone),
     (p) => p.name("reach").of(Reach), (p) => p.name("ident").of(Ident), (p) => p.name("meta").of(CardMeta)).create();
   const Holding = new Schemas.OfRelation.Builder().name("Holding").links("deck", "card").create();
@@ -117,14 +117,13 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const Hub = new Schemas.OfObject.Builder().name("Hub").ref().properties(text("name")).relations((a) => a.name("phones").of(Line).me("hub")).create();
 
   // --- lists: one-link relations, open (lists) or keyed by what a `unique` clause leaves out: of natives, of lists,
-  // of union values and of value objects, which link each other and a reference object; keyed by text, by a float, by
+  // of values of a name and of value objects, which link each other and a reference object; keyed by text, by a float, by
   // a value object and by a pair of ints ---
   const Cable = new Schemas.OfRelation.Builder().name("Cable").links("source", "sink").create();
   const Socket = new Schemas.OfObject.Builder().properties(text("name")).relations(
     (a) => a.name("cables").of(Cable).me("source"), (a) => a.name("plugs").of(Cable).me("sink")).create();
   const Coord = new Schemas.OfObject.Builder().properties(text("r", BigInt), text("c", BigInt)).create();
-  const Reading = new Schemas.OfUnion.Builder().branches((b) => b.name("value").of(new Schemas.OfNative.Data(Number)),
-    (b) => b.name("note").of(new Schemas.OfNative.Data(String))).create();
+  const Reading = new Schemas.OfName.Builder().name("Reading").create();
   const Row = new Schemas.OfObject.Builder().relations(list("values", [text("value", BigInt)])).create();
   const Bank = new Schemas.OfObject.Builder().relations(list("sockets", [held("socket", Socket)])).create();
   const Board = new Schemas.OfObject.Builder().name("Board").ref().properties(text("name")).relations(
@@ -138,7 +137,7 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const Panel = new Schemas.OfObject.Builder().name("Panel").ref().properties(text("name")).relations(
     (a) => a.name("plugs").of(Cable).me("sink")).create();
 
-  for (const schema of [Contact, Address, Phone, ContactAddresses, ContactPhones, Bag, Sample, Holds, Person, Parentage, Mentorship, Student, Course, Term, Enrollment, Notebook, Note, Pages, Card, Deck, Holding, Hub, Line, Board, Panel, Cable]) {
+  for (const schema of [Contact, Address, Phone, ContactAddresses, ContactPhones, Bag, Sample, Holds, Person, Parentage, Mentorship, Student, Course, Term, Enrollment, Notebook, Note, Pages, Card, Deck, Holding, Hub, Line, Board, Panel, Cable, Reach, CardPhone, CardEmail, CardStamp, CardAudit, CardMeta, Ident, Reading]) {
     store.register(schema);
   }
   const B = store;
@@ -202,10 +201,9 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const deck = B.Deck().title("contacts").create();
   const cards = [
     B.Card().name("Ann").home((r: any) => r.number("+1 555 0100").label("home"))
-      .reach((u: any) => u.email((r: any) => r.address("ann@example.com"))).ident((u: any) => u.number(7n)).create(),
-    B.Card().name("Bo").reach((u: any) => u.phone((r: any) => r.number("+44 20 7946 0000")))
-      .ident((u: any) => u.code("B-2"))
-      .meta((i: any) => i.stamp((r: any) => r.updated("2026-09-29")).audit((r: any) => r.updated("2026-09-29").by("ann")))
+      .reach.of(CardEmail, (r: any) => r.address("ann@example.com")).ident(7n).create(),
+    B.Card().name("Bo").reach.of(CardPhone, (r: any) => r.number("+44 20 7946 0000"))
+      .ident("B-2").meta((m: any) => m.updated("2026-09-29").by("ann"))
       .create(),
     B.Card().name("Cy").create(),
   ];
@@ -218,8 +216,8 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   for (const value of ["", "日本語 🚀", "a"]) rack.tags((e: any) => e.value(value));
   for (const value of [new Uint8Array(), new Uint8Array([0, 255])]) rack.blobs((e: any) => e.value(value));
   for (const row of [[1n, -(2n ** 70n)], [], [0n]]) rack.grid((e: any) => e.row(entries("values", row.map((v) => (x: any) => x.value(v)))));
-  rack.readings((e: any) => e.reading((u: any) => u.value(-0.0))).readings((e: any) => e.reading((u: any) => u.note("off")));
-  rack.readings((e: any) => e.reading((u: any) => u.value(Infinity)));
+  rack.readings((e: any) => e.reading(7n)).readings((e: any) => e.reading("off"))
+    .readings((e: any) => e.reading(new Map<string, unknown>([["at", [1n, "x"]]])));
   rack.sockets((e: any) => e.socket((o: any) => o.name("in"))).sockets((e: any) => e.socket((o: any) => o.name("out")));
   rack.banks((e: any) => e.bank((b: any) => b)).banks((e: any) => e.bank((b: any) => b.sockets((x: any) => x.socket((o: any) => o.name("spare")))));
   for (const [i, j, value] of [[2n, 1n, 0n], [1n, 1n, 1n], [1n, 2n, 0n], [2n, 2n, 1n]]) {
@@ -258,11 +256,6 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
   const Applied = new Schemas.OfObject.Builder().name("Applied").properties(
     (p) => p.name("big").of(new Schemas.OfApply.Builder().of(Grid).arguments({ n: 2n ** 70n, x: NaN }).create()),
     (p) => p.name("odd").of(new Schemas.OfApply.Builder().of(Tricky).arguments({ a: -0.0, b: "日本語 🚀", c: new Uint8Array([0, 255]), d: false }).create())).create();
-  const Choice = new S.OfUnion.Builder().name("Choice").branches((b) => b.name("n").of(new Schemas.OfNative.Data(BigInt)),
-    (b) => b.name("s").of(new Schemas.OfNative.Data(String))).flat().create();
-  const Marked = new S.OfIntersection.Builder().name("Marked").parts(
-    (b) => b.name("when").of(new Schemas.OfObject.Builder().properties(text("at", BigInt)).create()),
-    (b) => b.name("who").of(new Schemas.OfObject.Builder().properties(text("by")).create())).flat().create();
   const Shape = new Schemas.OfName.Builder().name("Shape").description("Anything with an outline").create();
   const Disc = new Schemas.OfObject.Builder().name("Disc").specializes((e) => e.general(Shape).description("A round one")).properties(
     text("r", Number)).create();
@@ -270,7 +263,8 @@ export function build(): Map<string, [Schemas.OfObject.Data, Instance, Stores.St
     Schemas.OfNative.resolve((n) => n.name("Int32").type(BigInt).bits(32n)),
     Schemas.OfNative.resolve((n) => n.name("Size").token("ccpp", "size_t").bytes(8n)),
     Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,
-    Word, Grid, Square, Tricky, Applied, Choice, Marked, Shape, Disc,
+    Word, Grid, Square, Tricky, Applied, Shape, Disc, Reach, CardPhone, CardEmail, Ident, CardStamp, CardAudit,
+    CardMeta, Reading,
   ];
   const module = Modules.module(schemas);
 

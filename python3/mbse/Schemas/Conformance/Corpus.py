@@ -104,20 +104,20 @@ def build():
     S.OfObject.Builder(Notebook).relations(lambda a: a.name("notes").of(Pages).me("notebook")).update()
     S.OfObject.Builder(Note).relations(lambda a: a.name("notebooks").of(Pages).me("note")).update()
 
-    # --- embedded: value objects (value objects, one linked through a relation), union values of objects and of
-    # natives, and an intersection value; a card reached only through its value object carries its schema ---
+    # --- embedded: value objects (value objects, one linked through a relation), values of a name: value objects of
+    # types that specialize it, which name their schemas, and plain data; a value object of a type that specializes two,
+    # with their properties as its own; a card reached only through its value object carries its schema ---
     Line = S.OfRelation.Builder().name("Line").links("hub", "phone").create()
-    CardPhone = S.OfObject.Builder().properties(_text("number"), _text("label")).relations(
-        lambda a: a.name("hubs").of(Line).me("phone")).create()
-    CardEmail = S.OfObject.Builder().properties(_text("address")).create()
-    Reach = S.OfUnion.Builder().branches(lambda b: b.name("phone").of(CardPhone),
-                                         lambda b: b.name("email").of(CardEmail)).create()
-    Ident = S.OfUnion.Builder().branches(lambda b: b.name("number").of(Schemas.OfNative.Data(int)),
-                                         lambda b: b.name("code").of(Schemas.OfNative.Data(str))).create()
-    CardStamp = S.OfObject.Builder().properties(_text("updated")).create()
-    CardAudit = S.OfObject.Builder().properties(_text("by"), _text("updated")).create()
-    CardMeta = S.OfIntersection.Builder().parts(lambda p: p.name("stamp").of(CardStamp),
-                                                lambda p: p.name("audit").of(CardAudit)).create()
+    Reach = S.OfName.Builder().name("Reach").create()
+    CardPhone = S.OfObject.Builder().name("CardPhone").specializes(lambda e: e.general(Reach)).properties(
+        _text("number"), _text("label")).relations(lambda a: a.name("hubs").of(Line).me("phone")).create()
+    CardEmail = S.OfObject.Builder().name("CardEmail").specializes(lambda e: e.general(Reach)).properties(
+        _text("address")).create()
+    Ident = S.OfName.Builder().name("Ident").create()
+    CardStamp = S.OfObject.Builder().name("CardStamp").properties(_text("updated")).create()
+    CardAudit = S.OfObject.Builder().name("CardAudit").properties(_text("by"), _text("updated")).create()
+    CardMeta = S.OfObject.Builder().name("CardMeta").specializes(
+        lambda e: e.general(CardStamp), lambda e: e.general(CardAudit)).create()
     Card = S.OfObject.Builder().name("Card").ref().properties(_text("name"), lambda p: p.name("home").of(CardPhone),
                                            lambda p: p.name("reach").of(Reach), lambda p: p.name("ident").of(Ident),
                                            lambda p: p.name("meta").of(CardMeta)).create()
@@ -127,14 +127,13 @@ def build():
     Hub = S.OfObject.Builder().name("Hub").ref().properties(_text("name")).relations(lambda a: a.name("phones").of(Line).me("hub")).create()
 
     # --- lists: one-link relations, open (lists) or keyed by what a `unique` clause leaves out: of natives, of lists,
-    # of union values and of value objects, which link each other and a reference object; keyed by text, by a float, by
+    # of values of a name and of value objects, which link each other and a reference object; keyed by text, by a float, by
     # a value object and by a pair of ints ---
     Cable = S.OfRelation.Builder().name("Cable").links("source", "sink").create()
     Socket = S.OfObject.Builder().properties(_text("name")).relations(
         lambda a: a.name("cables").of(Cable).me("source"), lambda a: a.name("plugs").of(Cable).me("sink")).create()
     Coord = S.OfObject.Builder().properties(_text("r", int), _text("c", int)).create()
-    Reading = S.OfUnion.Builder().branches(lambda b: b.name("value").of(Schemas.OfNative.Data(float)),
-                                           lambda b: b.name("note").of(Schemas.OfNative.Data(str))).create()
+    Reading = S.OfName.Builder().name("Reading").create()
     Row = S.OfObject.Builder().relations(_list("values", _text("value", int))).create()
     Bank = S.OfObject.Builder().relations(_list("sockets", _held("socket", Socket))).create()
     Board = S.OfObject.Builder().name("Board").ref().properties(_text("name")).relations(
@@ -148,7 +147,7 @@ def build():
     Panel = S.OfObject.Builder().name("Panel").ref().properties(_text("name")).relations(
         lambda a: a.name("plugs").of(Cable).me("sink")).create()
 
-    for schema in [Contact, Address, Phone, ContactAddresses, ContactPhones, Bag, Sample, Holds, Person, Parentage, Mentorship, Student, Course, Term, Enrollment, Notebook, Note, Pages, Card, Deck, Holding, Hub, Line, Board, Panel, Cable]:
+    for schema in [Contact, Address, Phone, ContactAddresses, ContactPhones, Bag, Sample, Holds, Person, Parentage, Mentorship, Student, Course, Term, Enrollment, Notebook, Note, Pages, Card, Deck, Holding, Hub, Line, Board, Panel, Cable, Reach, CardPhone, CardEmail, CardStamp, CardAudit, CardMeta, Ident, Reading]:
         store.register(schema)
     B = store
 
@@ -209,11 +208,9 @@ def build():
     deck = B.Deck().title("contacts").create()
     cards = [
         B.Card().name("Ann").home(lambda r: r.number("+1 555 0100").label("home"))
-        .reach(lambda u: u.email(lambda r: r.address("ann@example.com"))).ident(lambda u: u.number(7)).create(),
-        B.Card().name("Bo").reach(lambda u: u.phone(lambda r: r.number("+44 20 7946 0000")))
-        .ident(lambda u: u.code("B-2"))
-        .meta(lambda i: i.stamp(lambda r: r.updated("2026-09-29")).audit(lambda r: r.updated("2026-09-29").by("ann")))
-        .create(),
+        .reach.of(CardEmail, lambda r: r.address("ann@example.com")).ident(7).create(),
+        B.Card().name("Bo").reach.of(CardPhone, lambda r: r.number("+44 20 7946 0000"))
+        .ident("B-2").meta(lambda m: m.updated("2026-09-29").by("ann")).create(),
         B.Card().name("Cy").create(),
     ]
     for card in cards:
@@ -229,8 +226,7 @@ def build():
         rack.blobs(lambda e, value=value: e.value(value))
     for row in [[1, -(2**70)], [], [0]]:
         rack.grid(lambda e, row=row: e.row(_entries("values", [lambda x, v=v: x.value(v) for v in row])))
-    rack.readings(lambda e: e.reading(lambda u: u.value(-0.0))).readings(lambda e: e.reading(lambda u: u.note("off")))
-    rack.readings(lambda e: e.reading(lambda u: u.value(math.inf)))
+    rack.readings(lambda e: e.reading(7)).readings(lambda e: e.reading("off")).readings(lambda e: e.reading({"at": [1, "x"]}))
     rack.sockets(lambda e: e.socket(lambda o: o.name("in"))).sockets(lambda e: e.socket(lambda o: o.name("out")))
     rack.banks(lambda e: e.bank(lambda b: b)).banks(lambda e: e.bank(lambda b: b.sockets(lambda x: x.socket(lambda o: o.name("spare")))))
     for i, j, value in [(2, 1, 0), (1, 1, 1), (1, 2, 0), (2, 2, 1)]:
@@ -273,18 +269,14 @@ def build():
         lambda p: p.name("big").of(S.OfApply.Builder().of(Grid).arguments(n=2**70, x=math.nan).create()),
         lambda p: p.name("odd").of(S.OfApply.Builder().of(Tricky).arguments(a=-0.0, b="日本語 🚀", c=b"\x00\xff", d=False).create())
     ).create()
-    Choice = S.OfUnion.Builder().name("Choice").branches(lambda b: b.name("n").of(Schemas.OfNative.Data(int)),
-                                                         lambda b: b.name("s").of(Schemas.OfNative.Data(str))).flat().create()
-    Marked = S.OfIntersection.Builder().name("Marked").parts(
-        lambda b: b.name("when").of(S.OfObject.Builder().properties(_text("at", int)).create()),
-        lambda b: b.name("who").of(S.OfObject.Builder().properties(_text("by")).create())).flat().create()
     Shape = S.OfName.Builder().name("Shape").description("Anything with an outline").create()
     Disc = S.OfObject.Builder().name("Disc").specializes(lambda e: e.general(Shape).description("A round one")).properties(
         _text("r", float)).create()
     schemas = [S.OfNative.resolve(lambda n: n.name("Int32").type(int).bits(32)),
                S.OfNative.resolve(lambda n: n.name("Size").token("ccpp", "size_t").bytes(8)),
                Contact, Address, ContactAddresses, Person, Parentage, Card, Deck, Holding, Board, Panel,
-               Word, Grid, Square, Tricky, Applied, Choice, Marked, Shape, Disc]
+               Word, Grid, Square, Tricky, Applied, Shape, Disc, Reach, CardPhone, CardEmail, Ident, CardStamp, CardAudit,
+               CardMeta, Reading]
     module = Modules.module(schemas)
 
     return {

@@ -8,7 +8,7 @@ two functions: `read(instance)` gives an instance's `State`, and `make(state)` b
 - `accept(binding, instance, visitor)` writes an instance through the visitor protocols, so a class's `accept` is one
   line.
 - `Builder(binding, instance)` is a `Visitors.OfObject` over a state, with every value kind the schema declares:
-  natives (checked by type), and value objects, unions and lists (through their plain form). It is finalized by
+  natives (checked by type), and value objects and lists (through their plain form). It is finalized by
   `create()`, `clone()` and `update()`, none validating. A class's own builder derives from it for its DSL.
 - `OfStore(builders, relations)` is a store of bound classes (see `Stores`): their schemas and builders by name, and the instance
   of each singleton schema, made by its builder.
@@ -155,7 +155,7 @@ class _NativeSlot:
     def _not_native(self, callback: Any) -> _NativeSlot:
         raise TypeError(f"property {self._name!r} is native")
 
-    as_object = as_union = as_intersection = _not_native
+    as_object = _not_native
 
 
 class _FixedSlot(_NativeSlot):

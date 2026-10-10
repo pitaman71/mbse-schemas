@@ -87,7 +87,7 @@ class Store(Protocol):
         ...
 
     def registered(self, name: str) -> Schemas.OfObject.Data | Schemas.OfRelation.Data:
-        """The object or relation schema registered as `name`; `LookupError` if none is."""
+        """The schema registered as `name`, of any kind; `LookupError` if none is."""
         ...
 
     def name_of(self, schema: Any) -> str:
@@ -104,7 +104,7 @@ class Store(Protocol):
         ...
 
     def member(self, instance: Any, name: str) -> Any:
-        """The value `instance` holds in its property `name`, e.g. a value object or a union's branch."""
+        """The value `instance` holds in its property `name`, e.g. a value object."""
         ...
 
     def singleton(self, name: str) -> Visitors.Visitable:

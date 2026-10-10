@@ -1,8 +1,8 @@
 /**
  * mbse-schemas: neutral, language-independent schemas for interfaces and data models.
  *
- * Objects, relations whose entries carry properties, unions and intersections. One schema value drives in-memory
- * objects (`Proxies`), JSON and YAML (`Plain`, `JSON`, `YAML`), validation (`Validators`) and comparison
+ * Objects, relations whose entries carry properties, names and what types specialize. One schema value drives
+ * in-memory objects (`Proxies`), JSON and YAML (`Plain`, `JSON`, `YAML`), validation (`Validators`) and comparison
  * (`Comparison`).
  *
  * For AI agents: read `skill/SKILL.md` at the root of this package first. It says when to use this package, the

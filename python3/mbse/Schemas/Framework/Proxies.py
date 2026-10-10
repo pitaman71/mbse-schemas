@@ -18,10 +18,10 @@ reads generated classes.
 
 A property whose schema is an `OfObject` holds a value object: a read-only record with no identity
 (`Proxies.OfObject.Record`), read with attributes like an instance and set with a Spec, e.g.
-`.reach(lambda r: r.number('+44'))`. Union and intersection values are records too, whose properties are the union's
-branches or the intersection's parts, by name: `.reach(lambda u: u.phone(lambda p: p.number('+44')))` sets the branch
-`phone`, read back as `card.reach.phone.number`, and setting one branch clears any other. An intersection value holds
-each of its parts, set and read the same way (`card.meta.stamp.updated`).
+`.reach(lambda r: r.number('+44'))`. An object or a value object has its schema's properties and those of the types it
+specializes (`Schemas.declared`): `car.mass` where `Car` specializes `Vehicle`. A property may hold a value of a type
+that specializes its own, a name included, built with that type given as itself, `.shape.of(Circle, lambda c:
+c.radius(1))`, or set from such a value; a value of a name may also be plain data, held as it is.
 
 The properties of an object, a value object or an entry that its schema does not declare, kept when reading open-world
 data, are read with `Proxies.undeclared(value)`, a read-only mapping from name to plain value, and set through a
@@ -118,8 +118,7 @@ def _native_key(value: Any) -> Hashable:
 
 class _Entry:
     """An entry of a relation, shared by the objects it links: its links and its properties are read-only attributes
-    (`entry.phone`, `entry.label`), read as an object's are (a flat union's value as its branch's), and a property that
-    is not set reads as None."""
+    (`entry.phone`, `entry.label`), and a property that is not set reads as None."""
 
     __slots__ = ("_relation", "_links", "_properties", "_undeclared")
 
@@ -134,7 +133,7 @@ class _Entry:
         if name in self._links:
             return self._links[name]
         if name in self._properties:
-            return _view(self._properties[name], self._relation.properties[name].type)
+            return self._properties[name]
         if name in self._relation.properties:
             return None  # not set: nothing is mandatory but by a constraint
         raise AttributeError(name)
@@ -265,18 +264,14 @@ def _write_adjacencies(visitor: Any, target: Any, schema: ObjectSchema) -> None:
 
 
 def _read(value: Any, name: str) -> Any:
-    """A property of an instance or record, or an adjacency's entries, as an attribute; a flat intersection's parts'
-    properties too, as its own."""
+    """A property of an instance or record, its own or a supertype's, or an adjacency's entries, as an attribute."""
     values = object.__getattribute__(value, "_values")
     schema = object.__getattribute__(value, "_schema")
     if name in values:
-        return _view(values[name], schema.properties[name].type)
-    if name in schema.properties:
+        return values[name]
+    if name in Schemas.declared(schema):
         return None  # not set: nothing is mandatory but by a constraint
-    part = _owning_part(schema, name)
-    if part is not None:
-        return None if part not in values else _read(values[part], name)
-    adjacency = schema.adjacencies.get(name) if isinstance(schema, ObjectSchema) else None
+    adjacency = schema.adjacencies.get(name)
     if adjacency is not None:
         return _Adjacency(_linking(adjacency.relation, adjacency.me, value), adjacency)
     raise AttributeError(name)
@@ -319,72 +314,26 @@ class _Adjacency(tuple):  # type: ignore[type-arg]
         raise KeyError(f"no entry has the key {key!r}")
 
 
-def _owning_part(schema: Any, name: str) -> str | None:
-    """The part of a flat intersection whose object schema declares the property `name`, if any."""
-    if not (isinstance(schema, Schemas.OfIntersection.Data) and schema.flat):
-        return None
-    return next((part.name for part in schema.parts if name in Schemas.structure(part.type).properties), None)
-
-
-def _view(value: Any, schema: Any) -> Any:
-    """A value as code reads it: a flat union's value as its branch's value; one holding no branch it declares, only
-    undeclared properties, as itself."""
-    schema = Schemas.structure(schema)
-    if not (isinstance(schema, Schemas.OfUnion.Data) and schema.flat) or not object.__getattribute__(value, "_values"):
-        return value
-    ((branch, held),) = object.__getattribute__(value, "_values").items()
-    return _view(held, schema.properties[branch].type)
-
-
-def _runtime(value: Any) -> Any:
-    """What tells a value apart at run time, as `Schemas` tells a flat union's branches apart: a native's type, or a
-    value object's schema."""
-    if isinstance(value, _RecordData):
-        return ("schema", id(object.__getattribute__(value, "_schema")))
-    return ("native", type(value))
-
-
-def _branch(name: str, schema: Schemas.OfUnion.Data, value: Any) -> Schemas.OfUnion.Branch:
-    """The branch of a flat union whose type a value has."""
-    found = next((b for b in schema.branches if Schemas._runtime(b.type) == _runtime(value)), None)
-    if found is None:
-        raise TypeError(f"property {name!r}: a {type(value).__name__} is not a value of any branch of the flat union")
-    return found
-
-
 def _write_properties(visitor: Any, schema: ObjectSchema, values: dict[str, Any]) -> None:
-    """Writes the values that are set, in the schema's declared order."""
-    for name in schema.properties:
+    """Writes the values that are set, in the order the schema declares them, its own first."""
+    for name in Schemas.declared(schema):
         if name in values:
             visitor.property(name, lambda p, value=values[name]: p.value(lambda a: _write_value(a, value)))
 
 
 def _write_value(visitor: Visitors.OfAny, value: Any) -> None:
-    """Writes a native, a value object, a union value or an intersection value into a `Visitors.OfAny`."""
+    """Writes a native or a value object into a `Visitors.OfAny`."""
     if isinstance(value, _RecordData):
-        _write_record(visitor, object.__getattribute__(value, "_schema"), lambda r: value.accept(r))
+        visitor.as_object(lambda r: value.accept(r))
     else:
         visitor.as_native(lambda n: n.set(value))
 
 
-def _noun(schema: Any) -> str:
-    """What a record of `schema` is, for messages."""
-    if isinstance(schema, Schemas.OfUnion.Data):
-        return "union value"
-    if isinstance(schema, Schemas.OfIntersection.Data):
-        return "intersection value"
-    return "value object"
-
-
-def _a(noun: str) -> str:
-    return f"an {noun}" if noun == "intersection value" else f"a {noun}"
-
-
 class _RecordData:
-    """A value object: the value of a property whose schema is an `OfObject`, which may have adjacencies, or a union or
-    intersection value, whose properties are the branches or parts. It belongs to one owner and has an identity of its
-    own; its properties are read-only attributes, and one that is not set reads as None. Built but not
-    yet placed in an owner, it holds its entries in `_pending` until its owner is created or updated."""
+    """A value object: the value of a property whose schema is an `OfObject`, or a type it specializes, which may have
+    adjacencies. It belongs to one owner and has an identity of its own; its properties are read-only attributes, and
+    one that is not set reads as None. Built but not yet placed in an owner, it holds its entries in `_pending` until its
+    owner is created or updated."""
 
     __slots__ = ("_schema", "_values", "_undeclared", "_owner", "_pending", "_source", "_copy_of", "_adjacent")
 
@@ -399,7 +348,7 @@ class _RecordData:
         return _read(self, name)
 
     def __setattr__(self, name: str, value: object) -> None:
-        raise AttributeError(f"{_noun(self._schema)}s are read-only; use a builder")
+        raise AttributeError("value objects are read-only; use a builder")
 
     def identity(self) -> Hashable:
         return id(self)
@@ -413,13 +362,11 @@ class _RecordData:
         return self._owner
 
     def accept(self, visitor: Visitors.OfObject) -> None:
-        """Identifies itself (an object's value object), then writes its properties in the schema's declared order and
-        the entries linking it."""
-        if isinstance(self._schema, ObjectSchema):
-            visitor.identify(self)
+        """Identifies itself, by which a visitor knows its schema, then writes its properties in the order its schema
+        declares them and the entries linking it."""
+        visitor.identify(self)
         _write_properties(visitor, self._schema, self._values)
-        if isinstance(self._schema, ObjectSchema):
-            _write_adjacencies(visitor, self, self._schema)
+        _write_adjacencies(visitor, self, self._schema)
         _write_undeclared(visitor, self._undeclared)
 
 
@@ -495,9 +442,8 @@ def _merge(old: _RecordData, new: _RecordData, mapping: dict[int, Any]) -> None:
     object.__getattribute__(old, "_values").clear()
     object.__getattribute__(old, "_values").update(values)
     object.__setattr__(old, "_undeclared", dict(new._undeclared))
-    if isinstance(old._schema, ObjectSchema):
-        for adjacency in old._schema.adjacencies.values():
-            _discard_linking(adjacency.relation, adjacency.me, old)
+    for adjacency in old._schema.adjacencies.values():
+        _discard_linking(adjacency.relation, adjacency.me, old)
     object.__setattr__(old, "_pending", new._pending)
     _add_pending(old, mapping)
     _drop(before, _held(old))
@@ -596,7 +542,7 @@ class _AnySlot:
     given: entry properties are native)."""
 
     def __init__(self, values: dict[str, Any], name: str, schema: Any = None, store: OfStore | None = None):
-        self._values, self._name, self._store = values, name, store
+        self._values, self._name, self._store, self._type = values, name, store, schema
         self._schema = Schemas.structure(schema)
 
     def as_native(self, callback: Callable[[Visitors.OfNative], Any]) -> _AnySlot:
@@ -604,28 +550,23 @@ class _AnySlot:
         return self
 
     def as_object(self, callback: Callable[[Visitors.OfObject], Any]) -> _AnySlot:
-        """Builds a value object, starting from the one already set, if any."""
-        return self._record(Schemas.OfObject.Data, "an object", callback)
-
-    def as_union(self, callback: Callable[[Visitors.OfUnion], Any]) -> _AnySlot:
-        """Builds a union value, starting from the one already set, if any."""
-        return self._record(Schemas.OfUnion.Data, "a union", callback)
-
-    def as_intersection(self, callback: Callable[[Visitors.OfIntersection], Any]) -> _AnySlot:
-        """Builds an intersection value, starting from the one already set, if any."""
-        return self._record(Schemas.OfIntersection.Data, "an intersection", callback)
-
-    def _record(self, kind: type, noun: str, callback: Callable[[Any], Any]) -> _AnySlot:
-        if not isinstance(self._schema, kind):
-            raise TypeError(f"property {self._name!r} does not hold {noun}")
+        """Builds a value object, starting from the one already set, if any: of the type expected, or of a type that
+        specializes it, a name included."""
+        if not isinstance(self._schema, ObjectSchema) and not _named(self._type):
+            raise TypeError(f"property {self._name!r} does not hold an object")
         current = self._values.get(self._name)
-        builder = _RecordBuilder(self._schema, current if isinstance(current, _RecordData) else None, self._store)
+        current = current if isinstance(current, _RecordData) else None
+        schema = object.__getattribute__(current, "_schema") if current is not None else (
+            self._schema if isinstance(self._schema, ObjectSchema) else None)
+        builder = _RecordBuilder(schema, current, self._store, self._type)
         callback(builder)
-        if isinstance(self._schema, Schemas.OfUnion.Data) and not builder._values and not builder._undeclared:
-            self._values.pop(self._name, None)  # a union value without a branch is no value
-        else:
-            self._values[self._name] = builder.build()
+        self._values[self._name] = builder.build()
         return self
+
+
+def _named(schema: Any) -> bool:
+    """Whether a type is a name, followed through applications."""
+    return isinstance(Schemas._structure(schema), Schemas.OfName.Data)
 
 
 class _PropertySlot:
@@ -649,105 +590,110 @@ class _PropertySlot:
         return self
 
 
-def _setter(visitor: Any, name: str, schema: Any = None) -> Callable[[Any], Any]:
+class _Setter:
     """DSL setter for a property of `schema`: `.name(value)`, or `.name(Spec)` where the Spec receives the value's
-    builder: a `Visitors.OfNative` (`v.set(...)`), or the builder of a value object, a union value or an intersection
-    value, which starts from the value already set. A value object given as the value replaces the one set."""
+    builder: a `Visitors.OfNative` (`v.set(...)`), or the builder of a value object, which starts from the value already
+    set. A value object given as the value replaces the one set. `.name.of(Type, Spec)` builds a value of a type that
+    specializes the property's, given as itself."""
 
-    def setter(spec: Any) -> Any:
+    def __init__(self, visitor: Any, name: str, schema: Any = None):
+        self._visitor, self._name, self._schema = visitor, name, schema
+
+    def __call__(self, spec: Any) -> Any:
+        name, schema = self._name, self._schema
         if isinstance(spec, _RecordData):
-            visitor.property(name, lambda p: p.clear().value(lambda a: _apply(a, name, schema, spec)))
+            self._visitor.property(name, lambda p: p.clear().value(lambda a: _apply(a, name, schema, spec)))
         else:
-            visitor.property(name, lambda p: p.value(lambda a: _apply(a, name, schema, spec)))
-        return visitor
+            self._visitor.property(name, lambda p: p.value(lambda a: _apply(a, name, schema, spec)))
+        return self._visitor
 
-    return setter
+    def of(self, schema: Any, spec: Callable[[Any], Any]) -> Any:
+        if not isinstance(Schemas.structure(self._schema), ObjectSchema) and not _named(self._schema):
+            raise TypeError(f"property {self._name!r} does not hold an object")
+        Schemas._classified(self._schema, getattr(schema, "name", None), schema)
+        self._visitor.property(self._name, lambda p: p.value(lambda a: a.as_object(lambda b: (b._select(schema), spec(b)))))
+        return self._visitor
 
 
 def _apply(visitor: Visitors.OfAny, name: str, schema: Any, spec: Any) -> None:
     """Writes `spec` (a value, or a callable taking the value's builder) as a value of `schema`."""
-    schema = Schemas.structure(schema)
-    if isinstance(schema, Schemas.OfUnion.Data) and schema.flat and not callable(spec) and not (
-            isinstance(spec, _RecordData) and object.__getattribute__(spec, "_schema") is schema):
-        branch = _branch(name, schema, spec)  # a flat union's value: its branch's, told apart by type
-        _write_record(visitor, schema, lambda r: r.property(
-            branch.name, lambda p: p.value(lambda a: _apply(a, branch.name, branch.type, spec))))
-    elif isinstance(schema, (Schemas.OfObject.Data, Schemas.OfUnion.Data, Schemas.OfIntersection.Data)):
-        if callable(spec):
-            _write_record(visitor, schema, spec)
-        elif isinstance(spec, _RecordData):
-            _write_record(visitor, schema, lambda r: spec.accept(r))
-        else:
-            raise TypeError(f"property {name!r} takes {_a(_noun(schema))} or a Spec, got {type(spec).__name__}")
+    structure = Schemas.structure(schema)
+    if isinstance(spec, _RecordData) and (isinstance(structure, ObjectSchema) or _named(schema)):
+        visitor.as_object(lambda r: spec.accept(r))
+    elif isinstance(structure, ObjectSchema) or callable(spec) and _named(schema):  # a name's: of the value already set
+        if not callable(spec):
+            raise TypeError(f"property {name!r} takes a value object or a Spec, got {type(spec).__name__}")
+        visitor.as_object(spec)
     else:
         visitor.as_native(spec if callable(spec) else (lambda n: n.set(spec)))
 
 
-def _write_record(visitor: Visitors.OfAny, schema: Any, callback: Callable[[Any], Any]) -> None:
-    if isinstance(schema, Schemas.OfUnion.Data):
-        visitor.as_union(callback)
-    elif isinstance(schema, Schemas.OfIntersection.Data):
-        visitor.as_intersection(callback)
-    else:
-        visitor.as_object(callback)
-
-
 class _RecordBuilder:
-    """`Visitors.OfObject` for building a value object, starting from `source` if given; also `Visitors.OfUnion` and
-    `Visitors.OfIntersection` for a union or intersection value, whose properties are the branches or parts. DSL:
-    `.<property>(value or Spec)` and `.<adjacency>(entry Spec)`. Writing a union's branch clears any other."""
+    """`Visitors.OfObject` for building a value object, starting from `source` if given, of a schema, or, where it is
+    not known yet, of the one a value identifies or `_select` gives, which specializes the type expected. DSL:
+    `.<property>(value or Spec)` and `.<adjacency>(entry Spec)`."""
 
-    def __init__(self, schema: Any, source: _RecordData | None = None, store: OfStore | None = None):
-        self._schema, self._source, self._copy_of, self._store = schema, source, None, store
+    def __init__(self, schema: Any, source: _RecordData | None = None, store: OfStore | None = None, expected: Any = None):
+        self._schema, self._source, self._copy_of, self._store, self._expected = schema, source, None, store, expected
         self._values: dict[str, Any] = {} if source is None else dict(object.__getattribute__(source, "_values"))
         self._undeclared: dict[str, Any] = {} if source is None else copy.deepcopy(source._undeclared)
         self._entries: dict[str, list[_EntryBuilder]] = {}
-        if source is not None and isinstance(schema, ObjectSchema):
+        if source is not None:
             _load_entries(self._entries, schema, source)
-        self._member = ("branch of the union" if isinstance(schema, Schemas.OfUnion.Data) else
-                        "part of the intersection" if isinstance(schema, Schemas.OfIntersection.Data) else
-                        "property of the value object")
+
+    def _select(self, schema: Any) -> None:
+        """Builds a value of `schema`, a type that specializes the one expected: from the value set, where it is of it."""
+        if schema is not self._schema:
+            self._schema, self._source, self._values, self._undeclared, self._entries = schema, None, {}, {}, {}
+
+    def _known(self) -> Any:
+        if self._schema is None:
+            raise TypeError(f"a value of {Schemas._named_label(self._expected)} is built with its type given as itself: "
+                            ".of(Type, spec)")
+        return self._schema
+
+    def _declared(self) -> dict[str, Any]:
+        return Schemas.declared(self._known())
 
     def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> _RecordBuilder:
-        for name in [n for n in self._schema.properties if n in self._values]:
-            callback(_PropertySlot(self._values, name, self._schema.properties[name].type, self._store))
+        for name, prop in [(n, p) for n, p in self._declared().items() if n in self._values]:
+            callback(_PropertySlot(self._values, name, prop.type, self._store))
         return self
 
     def has(self, name: str) -> bool:
         return name in self._values
 
     def property(self, name: str, callback: Callable[[Visitors.OfProperty], Any]) -> _RecordBuilder:
-        if name not in self._schema.properties:
-            raise AttributeError(f"{name!r} is not a {self._member}")
-        if isinstance(self._schema, Schemas.OfUnion.Data):
-            for other in [n for n in self._values if n != name]:
-                del self._values[other]
-        callback(_PropertySlot(self._values, name, self._schema.properties[name].type, self._store))
+        declared = self._declared()
+        if name not in declared:
+            raise AttributeError(f"{name!r} is not a property of the value object")
+        callback(_PropertySlot(self._values, name, declared[name].type, self._store))
         return self
 
     def clear(self, name: str) -> _RecordBuilder:
         self._values.pop(name, None)
         return self
 
-    def _adjacencies(self) -> dict[str, Any]:
-        return self._schema.adjacencies if isinstance(self._schema, ObjectSchema) else {}
-
     def adjacencies(self, callback: Callable[[Visitors.OfAdjacency], Any]) -> _RecordBuilder:
-        for name in self._adjacencies():
+        for name in self._known().adjacencies:
             callback(_AdjacencySlot(self, name))
         return self
 
     def adjacency(self, name: str, callback: Callable[[Visitors.OfAdjacency], Any]) -> _RecordBuilder:
-        if not self._adjacencies():
-            raise AttributeError(f"{_a(_noun(self._schema))} has no adjacencies, got {name!r}")
-        if name not in self._adjacencies():
-            raise AttributeError(f"{name!r} is not an adjacency of the {_noun(self._schema)}")
+        if not self._known().adjacencies:
+            raise AttributeError(f"a value object has no adjacencies, got {name!r}")
+        if name not in self._schema.adjacencies:
+            raise AttributeError(f"{name!r} is not an adjacency of the value object")
         callback(_AdjacencySlot(self, name))
         return self
 
     def identify(self, value: Visitors.Visitable) -> _RecordBuilder:
-        """A value object replays itself into this builder: the value object built is a copy of it."""
+        """A value object replays itself into this builder: the value object built is a copy of it, of its schema, which
+        specializes the type expected where it is not that type."""
         self._copy_of = value
+        name = value.schema_name()
+        if self._expected is not None and name and name != getattr(self._schema, "name", None):
+            self._schema = Schemas._classified(self._expected, name, self._store.registered(name))  # type: ignore[union-attr]
         return self
 
     def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> _RecordBuilder:
@@ -757,19 +703,17 @@ class _RecordBuilder:
     def __getattr__(self, name: str) -> Callable[[Any], _RecordBuilder]:
         if name.startswith("_"):
             raise AttributeError(name)
-        if name in self._schema.properties:
-            return _setter(self, name, self._schema.properties[name].type)
-        if name in self._adjacencies():
+        declared = self._declared()
+        if name in declared:
+            return _Setter(self, name, declared[name].type)
+        if name in self._schema.adjacencies:
             return _adder(self, name)
-        part = _owning_part(self._schema, name)
-        if part is not None:  # a flat intersection's part's property: set in that part, from the value already set
-            setter = _setter(self, part, self._schema.properties[part].type)
-            return lambda spec: setter(lambda b: getattr(b, name)(spec))
-        raise AttributeError(f"{name!r} is not a {self._member}")
+        raise AttributeError(f"{name!r} is not a property of the value object")
 
     def build(self) -> _RecordData:
-        undeclared = _checked_undeclared(self._undeclared, lambda n: n in self._schema.properties or n in self._adjacencies())
-        return _RecordData(self._schema, self._values, self._entries, self._source, self._copy_of, undeclared)
+        schema = self._known()
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in Schemas.declared(schema) or n in schema.adjacencies)
+        return _RecordData(schema, self._values, self._entries, self._source, self._copy_of, undeclared)
 
 
 def _adder(builder: Any, name: str) -> Callable[[Any], Any]:
@@ -875,7 +819,7 @@ class _EntryBuilder:
             self._check_link(name)
             return _LinkSetter(self, name)  # type: ignore[return-value]
         if name in self._relation.properties:
-            return _setter(self, name, self._relation.properties[name].type)
+            return _Setter(self, name, self._relation.properties[name].type)
         raise AttributeError(name)
 
     def _kept(self, target: Any) -> dict[str, Any]:
@@ -994,17 +938,19 @@ class _ObjectBuilder:
             _load_entries(self._entries, schema, instance)
 
     def properties(self, callback: Callable[[Visitors.OfProperty], Any]) -> _ObjectBuilder:
+        declared = Schemas.declared(self._schema)
         for name in list(self._values):
-            callback(_PropertySlot(self._values, name, self._schema.properties[name].type, self._store))
+            callback(_PropertySlot(self._values, name, declared[name].type, self._store))
         return self
 
     def has(self, name: str) -> bool:
         return name in self._values
 
     def property(self, name: str, callback: Callable[[Visitors.OfProperty], Any]) -> _ObjectBuilder:
-        if name not in self._schema.properties:
+        declared = Schemas.declared(self._schema)
+        if name not in declared:
             raise AttributeError(f"{name!r} is not a property of {self._schema_name!r}")
-        callback(_PropertySlot(self._values, name, self._schema.properties[name].type, self._store))
+        callback(_PropertySlot(self._values, name, declared[name].type, self._store))
         return self
 
     def clear(self, name: str) -> _ObjectBuilder:
@@ -1032,8 +978,9 @@ class _ObjectBuilder:
     def __getattr__(self, name: str) -> Callable[[Any], _ObjectBuilder]:
         if name.startswith("_"):
             raise AttributeError(name)
-        if name in self._schema.properties:
-            return _setter(self, name, self._schema.properties[name].type)
+        declared = Schemas.declared(self._schema)
+        if name in declared:
+            return _Setter(self, name, declared[name].type)
         if name in self._schema.adjacencies:
             return _adder(self, name)
         raise AttributeError(f"{name!r} is not a property or adjacency of {self._schema_name!r}")
@@ -1067,7 +1014,7 @@ class _ObjectBuilder:
         """Writes the builder into `target`. Every value object it holds, its entries' too, is staged before any is
         placed, so that the entries among them link the right ones; those held `before` and no longer are removed."""
         schema = self._schema
-        undeclared = _checked_undeclared(self._undeclared, lambda n: n in schema.properties or n in schema.adjacencies)
+        undeclared = _checked_undeclared(self._undeclared, lambda n: n in Schemas.declared(schema) or n in schema.adjacencies)
         object.__setattr__(target, "_undeclared", undeclared)
         mapping: dict[int, Any] = {}
         if self._source is not None and target is not self._source:  # a clone: its value objects link it, not the source

@@ -23,10 +23,9 @@ objects:
           $ref: s4
           $schema: Hub
     reach:
-      email:
-        address: ann@example.com
-    ident:
-      number: 7
+      $schema: CardEmail
+      address: ann@example.com
+    ident: 7
     decks:
     - deck:
         $ref: s0
@@ -34,16 +33,12 @@ objects:
   s2:
     name: Bo
     reach:
-      phone:
-        number: +44 20 7946 0000
-    ident:
-      code: B-2
+      $schema: CardPhone
+      number: +44 20 7946 0000
+    ident: B-2
     meta:
-      stamp:
-        updated: '2026-09-29'
-      audit:
-        by: ann
-        updated: '2026-09-29'
+      updated: '2026-09-29'
+      by: ann
     decks:
     - deck:
         $ref: s0

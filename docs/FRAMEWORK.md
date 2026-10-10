@@ -58,29 +58,26 @@ The schema elements include:
                   `Schemas.OfObject.Builder(existing).relations(...).update()`.
 - `OfEntry` : describes the contents of entries which must include the links
               and may include properties
-- `OfUnion` : of two or more named branches, each an OfX schema (all of the same kind). A value holds exactly one
-              branch, by name (see Unions and intersections by name).
-- `OfIntersection` : of two or more named parts, each an OfX schema (all of the same kind). Used to implement object and
-                     aspect oriented structures. A value holds every part, by name; parts do not merge, so two parts may
-                     declare the same property, even with different types.
+- `OfName` : a name and nothing else, a type that what specializes it gives shape. A value of a name is a value object
+             of a type that specializes it, which names its schema, or plain data, held as it is.
+- `Specializes` : the relation `Specializes(specific, general)`, KerML's Specialization: every `specific` is a
+                  `general`. A type's properties are its own and its supertypes', and where a value of a type is
+                  expected, a value of a type that specializes it may stand (see Names and specialization).
 
 A list, a dict or a map is not a kind of schema: it is an adjacency to a one-link relation of its own (see Lists).
 
-Every element may be described: each kind of schema, each property, adjacency, union branch and intersection
-part takes `.description(text)` on its builder, and its data holds `description`, text or none. A description is
+Every element may be described: each kind of schema, each property, adjacency and specialization takes
+`.description(text)` on its builder, and its data holds `description`, text or none. A description is
 documentation, for people and for generated code; validation reports one that is not text, and no validation,
 conversion or comparison of data reads it. A native's description is part of the native, as its name is.
 
 A property whose schema is an `OfObject` holds a *value object*: a read-only record of that
 schema's properties that belongs to its owner, copied with it and written nested in its owner's snapshot. It has an
-identity, and its schema may declare adjacencies, however it is held (directly, through a union branch or an
-intersection part); see Value objects and reference objects. A one-link relation's entry holds a value object for
-its owner the same way, and no property holds a list (see Lists).
-A property whose schema is an `OfUnion` holds a union value: a record whose properties are the union's branches, holding
-exactly one of them. A property whose schema is an `OfIntersection` holds an intersection value: a record whose
-properties are the intersection's parts, holding each of them. `Visitors.OfUnion` and `Visitors.OfIntersection` read
-and write them like a value object's properties (`properties`, `has`, `property`, `clear`), and writing a union's
-branch clears any other.
+identity, and its schema may declare adjacencies; see Value objects and reference objects. A one-link relation's
+entry holds a value object for its owner the same way, and no property holds a list (see Lists).
+A property whose type is a name, or an object schema that other types specialize, may hold a value object of a type
+that specializes it; that value names its schema (`identify`), on the wire `{"$schema": "Circle", ...}` (see Names and
+specialization).
 
 Named references are handled entirely by relations with a property (or properties) for the index value.
 For example, a global ID directory is a relation linking a singleton directory object to each object, with the ID as a
@@ -199,6 +196,12 @@ Instances of a user schema follow the same pattern. With the dynamic (proxy) imp
   ```
 
 - A property is cleared (made absent) through the value builder: `.street2(lambda v: v.clear())`.
+- A builder has a setter for every property in `Schemas.properties(schema)`, its schema's own and its supertypes'
+  (`.doors(4).mass(1200)` where `Car` specializes `Vehicle`), and an instance reads each the same way (`car.mass`).
+  A property may hold a value of a type that specializes its own, a name included: a setter's `.of(Type, spec)` builds
+  one with that type given as itself (`.reach.of(Email, lambda e: e.address('a@b'))`), and a value object of such a
+  type, given as the value, is set as it is. A Spec given to a property whose type is a name edits the value already
+  set; where none is, the type is required (Resolved, Values are classified).
 - Instances expose their properties for reading as ordinary attributes (e.g. `addr1.street1`). This access is
   read-only; changes go through a builder. A property that is not set reads as `None` (`null` in TypeScript): no
   property holds `None` as a value, so it means absent, as in generated classes, whose fields default to `None`.
@@ -211,7 +214,7 @@ This is known as the "builder pattern" and must be followed by proxies, generate
 
 Implementation is strictly typed in all languages - parameters, returns, etc.
 
-- `Visitors` : for each schema element `OfX`, `Visitors.OfX` defines a schema-agnostic interface for a handle that can traverse, analyze, and modify a data structure provided its schema object regardless of whether or not the source for that process knows the schema at compile time. `Visitors.OfAny` dispatches on kind through `as_<kind>(callback)` methods: each passes the kind's visitor to the callback and returns `self`, so calls chain; when reading, only the callback for the value's actual kind runs. More generally, visitors never return child visitors (properties, adjacencies, entries, links, union and intersection values); they pass them to callbacks. Every visitor method that is not a query returns `self`, so calls chain.
+- `Visitors` : for each schema element `OfX`, `Visitors.OfX` defines a schema-agnostic interface for a handle that can traverse, analyze, and modify a data structure provided its schema object regardless of whether or not the source for that process knows the schema at compile time. `Visitors.OfAny` dispatches on kind through `as_<kind>(callback)` methods: each passes the kind's visitor to the callback and returns `self`, so calls chain; when reading, only the callback for the value's actual kind runs. More generally, visitors never return child visitors (properties, adjacencies, entries, links, value objects); they pass them to callbacks. Every visitor method that is not a query returns `self`, so calls chain.
 - `Schemas` : for each schema element `OfX`, `Schemas.OfX.Data` is used to capture a schema. Schemas may be named (registered by a name in a store) or appear inline without a name.
 - `Stores` : `Stores.Store` is the protocol of a store, the root object through which schemas, builders and objects
   are located (see Stores). Everything that looks a schema up by name takes a store.
@@ -227,9 +230,9 @@ Implementation is strictly typed in all languages - parameters, returns, etc.
   only when the caller asks. It checks the schemas' own `validate()`, exact native types
   of properties and entry properties, that every link is set and filled by an object whose schema declares an
   adjacency via that link, `unique(...)` clauses over the entries seen, value objects' properties and entries
-  recursively (a link to a value object is checked against its schema when its owner is validated too),
-  that a union value holds exactly one of its branches and an intersection value every one of its parts, each with a
-  value of its type. The validator is a visitor: objects write
+  recursively (a link to a value object is checked against its schema when its owner is validated too), each
+  property's value against every type stated for it, and a value object that names its schema against that schema,
+  which must specialize the type expected. The validator is a visitor: objects write
   themselves into it through `accept`. `Validators.properties_of(value)` returns the property values any object writes when
   visited, and `Validators.entries_of(value)` its entries by adjacency
   (each an `EntryRecord` of its other links' targets and its property values), for other modules and packages that
@@ -265,11 +268,12 @@ in-memory cache slices.
 
 - **`Stores.Store` is the protocol**, which every implementation of the framework meets:
   - `schema(name)`: the object schema registered as `name` (`AttributeError` if none is; `TypeError` for a relation);
-    `registered(name)`: the object or relation schema (`LookupError` if none is); `name_of(schema)`: the name a schema
+    `registered(name)`: the schema registered as `name`, of any kind (`LookupError` if none is); `name_of(schema)`: the name a schema
     is registered under (`LookupError` if it is not); `names()`: every registered name, in registration order.
   - `builder(name, instance=None)`: a builder for the object schema `name`, a `Visitors.OfObject` finalized by
     `create()`, or by `clone()` / `update()` of `instance`.
-  - `member(instance, name)`: the value an instance holds in its property `name` (a value object, a union's branch).
+  - `member(instance, name)`: the value an instance holds in its property `name` (a native, a value object or plain
+    data).
   - `singleton(name)`: the one instance of the singleton schema whose global name is `name` (`LookupError` if there is
     none).
   - `extent(name)`: the store's reference objects of the schema `name`: those reachable from its singletons, in
@@ -345,13 +349,13 @@ mbse-typescript, ...) will share, and mbse-expressions' expressions are its firs
   source of truth, with two functions: `read(instance)` gives an instance's `State`, and `make(state)` builds an
   instance from one; `assign(instance, state)` writes a state into an existing instance, for `update()`.
 - **A state is the instance's data in the schema's terms**: each property's value, natives as natives and other values
-  (value objects, unions, lists) in their plain form, which no snapshot holds, so a reference in a value object's
+  (value objects, a name's plain data, lists) in their plain form, which no snapshot holds, so a reference in a value object's
   entries does not resolve (`unresolved reference 's1': no snapshot holds the value`); and each adjacency's entries, each an `Entry` of its links (the
   linked instances) and its properties. The class keeps its own fields; the binding's two functions translate.
 - **Everything else is generic.** `Bindings.accept(binding, instance, visitor)` writes an instance through the
   visitor protocols, so the class's `accept` is one line; `Bindings.Builder(binding, instance)` is a
-  `Visitors.OfObject` over a state, with every value kind the schema declares (natives checked by type, value objects,
-  unions and lists through plain data), `create()`, `clone()` and `update()`; and `Bindings.OfStore(bindings)` is a
+  `Visitors.OfObject` over a state, with every value kind the schema declares (natives checked by type, value objects
+  and lists through plain data), `create()`, `clone()` and `update()`; and `Bindings.OfStore(bindings)` is a
   store of bound classes (see Stores), whose builders make the instance of each singleton schema when the store is made. A class's own builder derives from `Bindings.Builder` for its DSL.
 - **A binding may declare what the schema cannot**: `fixed` properties, whose value is the class's (a tag, such as an
   expression's `kind`), so that writing another raises; `exclusive` groups of properties, of which a state holds at
@@ -367,7 +371,8 @@ Both in-memory objects and mutations (see `Mutations`) are serializable.
 
 Over the wire, object content carries no schema. Association of an object with a schema is done dynamically, starting
 from the expected root schema, which is why deserializers such as `Plain.FromPlain(store)(schema, ...)` take it as an
-argument, and continuing through property types and the branch written with each union value. Links are untyped, so a serialized
+argument, and continuing through property types and the schema a value names where it is not the type expected
+(`$schema`). Links are untyped, so a serialized
 reference to a linked reference object carries that object's schema name alongside its symbol. Consequently, a
 reference object that is linked from another object must have a named (registered) schema. A reference to a value
 object carries no schema, since its owner's schema gives it, and a reference object that only such references reach
@@ -385,10 +390,10 @@ A transaction is a flat sequence of symbol bindings and mutations. Mutations may
 - Symbols bind only to objects, never to values or entries.
 - Singletons are referenced by their global name and never need a symbol.
 - A value object is written nested, as a mapping of its properties and its adjacencies, with its symbol as `$id`
-  when something links to it. Union and intersection values are written the
-  same way, keyed by branch or part name: a union value `{"phone": {"number": "1"}}` holds one branch, and decoding
-  rejects two, or none unless the value holds properties the union does not declare; an intersection value `{"stamp": {...}, "audit": {...}}` has a key per part, and a missing
-  part is for `Validators` to report.
+  when something links to it, its properties its own and its supertypes'. A value object of a type that specializes
+  the one expected names its schema, `{"$schema": "Circle", "radius": 1}`, which the store resolves on writing and on
+  reading, and which must be a value object schema that specializes the type expected; a value of a name that names no
+  schema is plain data, held as it is.
 - Only a `create` mutation creates an object. A reference never creates one.
 
 - `Plain` : for each schema element `OfX`, `Plain.ToPlain.OfX` and `Plain.FromPlain.OfX` implement `Visitors.OfX` and
@@ -409,7 +414,7 @@ A transaction is a flat sequence of symbol bindings and mutations. Mutations may
   relation the k-th entry equal to a given one in one list is the k-th in another. A one-link relation's entries
   are written once, with their owner, so their value objects may have `$id`s and entries of their own.
 - Open-world reading (see Resolved, Reading open-world data): a property that no schema declares, of a reference
-  object, a value object, a union or intersection value or an entry, is kept as its plain data and written back after
+  object, a value object or an entry, is kept as its plain data and written back after
   the declared properties and adjacencies, in the order read; `Proxies.undeclared(value)` reads it. Reading with
   `closed=True` (`{ closed: true }` in TypeScript) refuses it with `DecodeError`, as every read did before. A key
   starting with `$` is never an undeclared property, and an undeclared property cannot hold a reference ("an undeclared
@@ -463,11 +468,10 @@ documents.
   schema*; an object schema without it is a *value object schema*. A singleton's schema is a reference object schema.
 - **A reference object** stands on its own: a snapshot writes it once among its `objects`, under its symbol. A
   snapshot's root is a reference object, and a store's builders (`store.<Name>()`) make only reference objects. A reference
-  object schema is never a property's type, directly or as a union's branch or an intersection's part held by a
-  property, nor an entry property's: `validate()` reports it ("a reference object schema cannot be a property's
+  object schema is never a property's type, nor an entry property's: `validate()` reports it ("a reference object schema cannot be a property's
   type"). Reference objects are reached through relations only.
 - **A value object** is held by a property whose schema is a value object schema, and belongs to that one owner, a
-  reference object or another value object. Union and intersection values are value objects, and so are the objects they hold.
+  reference object or another value object.
   `Visitable.owner()` gives a value object's owner, and None for a reference object.
 - **A value object may have adjacencies**, and its entries link it like any object. The decision "a value object cannot
   have adjacencies" is dropped. A value object's schema follows from its owner's, so a value object schema needs no
@@ -489,8 +493,7 @@ documents.
 - **Reachability goes through value objects**: their entries are followed as a reference object's are, and an object
   reached that is a value object brings in the reference object that owns it, which is where it is written.
 - **Decoding** rebuilds a value object through its owner's builder, and finds it again to link it with
-  `Store.member(instance, name)`, the value an instance holds in a property (a union's branch, an intersection's
-  part); a `$ref` to an `$id` resolves to that value object.
+  `Store.member(instance, name)`, the value an instance holds in a property; a `$ref` to an `$id` resolves to that value object.
 - **Value objects compare deeply**: by their properties, recursively, and by their entries, whose links to reference
   objects compare by identity and to value objects deeply. Their identity does not take part. Reference objects
   compare by identity when linked. A link from one value object to another within the two compared objects compares
@@ -498,40 +501,33 @@ documents.
 - **Proxies keep value objects read-only**, with adjacencies set through the owner's builder, e.g.
   `.home(lambda r: r.number("1").ports(lambda x: x.port(p)))`.
 
-## Unions and intersections by name
+## Names and specialization
 
-These replace the earlier design, in which a union's branches were chosen by predicates and written as
-`{"$branch": index, "$value": value}`, and an intersection's parts merged into one value.
+These replace unions and intersections (`OfUnion`, `OfIntersection`), whose values were records keyed by branch or part
+name (Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`, as amended there by `Specializes`, and
+Values are classified).
 
-- **Every union branch and every intersection part has a name.** Names are required, unique within their union or
-  intersection, and are property names, named as properties are (see reserved names under Open questions).
-- **Unpacked, a union is an object with exactly one of its variants present, and an intersection an object with all of
-  its parts present.** This holds in proxies and over the wire (`Plain`, `JSON`, `YAML`): a union value is written
-  `{"circle": {"radius": 2}}`, and an intersection value `{"Named": {"name": "a"}, "Dated": {"date": "..."}}`. A proxy
-  reads a variant as a property (`shape.circle`) and a part the same way (`x.Named.name`), unless the schema is flat
-  (below). The wire form is always per branch and per part.
-- **A union or an intersection may be flat**, a configuration of its schema (`.flat()`, written `"flat": true` in a
-  module), which proxies and generated bindings alike honor, so that code reads either the same way. A flat union's
-  value reads as its branch's value (`card.reach` is the `Mail` or the `Call`, `ticket.code` the `int` or the
-  `str`), told apart by type; a builder takes a branch's value and picks the branch by its type, and a Spec as before.
-  A flat intersection's value reads its parts' properties as its own (`ticket.stamp.at`), and its builder sets them in
-  their part. `validate()` requires a flat union's branches to be told apart by type (distinct natives, distinct
-  schemas) and a flat
-  intersection's parts to be object schemas whose properties have distinct names. Values are held, written, read,
-  validated, compared and visited in the unpacked form, by branch and by part: flat is how code reads and builds them.
-- **A union value without a branch is no value.** Clearing a union's only branch clears the property, and a writer
-  leaves out a union value written with no branch.
-- **There are no predicates.** A branch's `when` is dropped: which variant a value holds is data, so decoding and
-  validation need no evaluator. Constraints (planned) may still relate a value's properties.
-- **Branches are identified by name, not position**, so reordering a union's branches leaves stored data valid.
-- **Parts no longer merge.** A property that two parts declare appears under each part, so parts with conflicting
-  declarations are no longer an error, and an intersection of unions is a value like any other.
-- **Packed forms are the bindings'.** A generated binding may represent a union or intersection the way its language
-  does (`std::variant` or RTTI in C++, a tagged union in SystemVerilog, a discriminated union in TypeScript); the
-  unpacked form above is the neutral one.
-- **Intersections are how a schema inherits** another's properties and adjacencies, a part for each. Using them as
-  subtyping, upcast by projecting a part and downcast by its owner, is proposed in [Open-world
-  modeling](OPEN_WORLD.md).
+- **A name is a type and nothing else** (`OfName`); what specializes it gives it shape. `Specializes(specific,
+  general)` states that every `specific` is a `general`, held by `specific` (`specializes`) and seen from `general`
+  (`specialized_by`). Nothing closes a name: a later module adds a type that specializes it without touching it.
+- **A type's properties are its own and its supertypes'.** `Schemas.supertypes(t)` and `Schemas.subtypes(t)` follow
+  `Specializes`, nearest first; `Schemas.properties(t)` gives each property with every statement of it, the type's own
+  first, and `Schemas.declared(t)` each by its nearest statement. A property stated more than once is of every type
+  stated for it, and one whose stated types share no value can never be present, which `validate()` reports as a
+  finding, not a refusal.
+- **A value of a type that specializes the one expected names its schema**: in memory, a value object's
+  `schema_name()`, which it gives every visitor through `identify`; on the wire, `{"$schema": "Circle", ...}`. The store
+  resolves the name, writing and reading, and the schema must be a value object schema that specializes the type
+  expected ("'Card' is not a value object schema", "'Meta' does not specialize 'Reach'"). A value of the type expected
+  names nothing, so data written before a type was specialized reads the same.
+- **A value of a name is a value object of a type that specializes it, or plain data.** One that names no schema is held
+  as it is, as a value of a type this implementation cannot read is, and compared by wire value; validation reports it
+  as unknown, not as a problem.
+- **Proxies and builders** read and set a type's properties as its own (`car.mass`, `.mass(1200)`), and build a value
+  of a type that specializes the property's with that type given as itself, `.reach.of(Email, spec)`.
+- **Packed forms are the bindings'.** A generated binding may represent a value of a name the way its language does
+  (`std::variant` or RTTI in C++, a tagged union in SystemVerilog, a discriminated union or a subclass in TypeScript);
+  the classified form above is the neutral one.
 
 ## Lists
 
@@ -596,7 +592,7 @@ replace `OfIntersection` and `OfUnion`: a property's type is a link, every refer
 schemas themselves the reference objects).
 
 - **Meta-relations link schemas**: `Schemas.Properties` (`owner`, `type`; `name`, `description`) for an object's or a
-  relation's properties, a union's branches and an intersection's parts; `Schemas.Specializes` (`specific`, `general`;
+  relation's properties; `Schemas.Specializes` (`specific`, `general`;
   `description`); `Schemas.Adjacencies` (`owner`, `relation`; `name`, `me`, `description`); `Schemas.Applies`
   (`application`, `of`); `Schemas.Parameters` (`owner`, `parameter`), a parameter being a reference object of its own,
   whose `Schemas.Typing` (`parameter`, `type`) entry exists only where it has a type; and `Schemas.Defines` (`module`,
@@ -636,7 +632,7 @@ schemas themselves the reference objects).
 Codegen and other transforms (mbse-patterns) match schemas, not data: a predicate's symbol is declared with the schema
 of what it binds, and the predicate itself says which objects match. To bind a schema, a symbol is declared with its
 kind's meta-schema (`Schemas.OfObject.Schema`, named `Schemas.OfObject`, and the like for `Schemas.OfNative`,
-`Schemas.OfName`, `Schemas.OfUnion`, `Schemas.OfIntersection`, `Schemas.OfApply` and `Schemas.OfRelation`).
+`Schemas.OfName`, `Schemas.OfApply` and `Schemas.OfRelation`).
 
 - **A schema is a reference object of its kind's meta-schema**: `identity()` (Python's `id`, TypeScript's
   `"schema N"`), `schema_name()` (the meta-schema's name), `symbol()` (its name, or none), `owner()` (none) and
@@ -675,8 +671,8 @@ depends on this one: its expressions are ordinary objects with registered meta-s
 validates and compares them like any others. See its `docs/EXPRESSIONS.md` for the expression kinds, the core vocabulary
 and evaluation.
 
-Nothing in this package evaluates expressions: a union value names its branch, so neither decoding nor validation needs
-an evaluator. Anything here that comes to evaluate constraints will take an evaluator from its caller rather than
+Nothing in this package evaluates expressions: a value names its schema where it is not the type expected, so neither
+decoding nor validation needs an evaluator. Anything here that comes to evaluate constraints will take an evaluator from its caller rather than
 import one, so the dependency keeps pointing one way.
 
 ## Parametrics
@@ -733,7 +729,7 @@ resolving constraints.
   alone, as other schemas are. mbse-patterns' `OfApply` applies a predicate the same way, so the two share a name.
 - **Data of an application is data of its applied schema.** `Schemas.structure(type)` follows applications to the
   schema that gives a type its structure; proxies, snapshots, validation, comparison and bound classes all read and
-  write through it, wherever a type stands: a property, a branch, a part, an entry property.
+  write through it, wherever a type stands: a property, an entry property.
 - **Modules write all of it** (see Meta-schemas): a kind's `parameters`, each a parameter object, a width's term in
   the native's `terms` (`{"terms": {"bits": {...}}}`), and an application's `of`, a link, and `arguments`,
   `[{"name": "rows", "value": {"int": 3}}, {"name": "cols", "term": {...}}]`. A form is
@@ -850,8 +846,6 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
 - Builder syntax proposed by the draft `Schemas.py`, to confirm:
   - `unique` clauses: `.unique('parent', 'key')`, one call per clause.
   - Singletons: `Schemas.OfObject.Builder().singleton('GlobalName')`.
-  - Unions: `.branches(lambda b: b.name('phone').of(spec), ...)`, in declaration order.
-  - Intersections: `.parts(lambda p: p.name('stamp').of(spec), ...)`.
   - `validate()` on each `Schemas.OfX.Data` returns a list of problems (empty when valid).
 - Reading an object's entries back (e.g. a contact's phones), and removing an entry through a builder.
 - Is "an owned child must be part of an ownership chain rooted in an object with a directory entry" still a
@@ -1218,6 +1212,35 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
       (`{"$ref": "crm.Phone", "$schema": "Schemas.OfObject"}`); a module's entries link its schemas, whose names are
       their symbols;
 
+- **Values are classified** (slice 4a's last step, [Schema vocabulary](VOCABULARY.md)): `OfUnion` and `OfIntersection`
+  are removed, and a value is of a type through `Specializes`, as the user approved, following "a value names its
+  type (`$schema`) exactly where the data would otherwise not show which statements apply" (above). So:
+  - a builder has "one setter for every property in `S.properties(Car)`: `.doors(4).mass(1200)`", as the user agreed,
+    and an instance reads each the same way (`car.mass`); visitors, snapshots, validation and comparison likewise take
+    a type's properties through its supertypes (`Schemas.declared`, each property by its nearest statement);
+  - a value object gives its schema to every visitor through `identify`, which a value object's `accept` always calls;
+    a visitor that expects another type looks the name up in its store and switches to it, refusing a schema that is
+    not a value object schema ("'Card' is not a value object schema") or does not specialize the type expected
+    ("'Meta' does not specialize 'Reach'"), and a visitor with no store refuses the value ("a value of 'Email' is
+    written where a store gives its schema"; `Comparison.OfObject` takes the store as `store=`);
+  - on the wire the value names its schema, `{"$schema": "Circle", "radius": 1}`, only where it is not the type
+    expected; reading resolves the name in the store;
+  - a property's setter builds a value of a type that specializes its own with that type given as itself,
+    `.shape.of(Circle, spec)`, as a link's does (above), so that no type is inferred; a Spec given to a property whose
+    type is a name edits the value already set, and where none is, it is refused ("a value of 'Reach' is built with its
+    type given as itself: .of(Type, spec)"); a value object given as the value is set as it is, of its own schema;
+  - a value of a name that is not a value object is plain data, held as it is (as a value of a token this
+    implementation cannot read is), written as it is, compared and keyed by wire value, and reported by validation as
+    unknown; a value object of a name that names no schema is refused ("a value object of
+    'Reach' is of a named type that specializes it, which it names");
+  - a module writes no `branches`, `parts` or `flat`, and the meta-schemas `Schemas.OfUnion` and
+    `Schemas.OfIntersection` are gone; `Schemas.Form.Value`, a native value by its basic type's name (`{"int": 3}`),
+    is an object with one property per basic type, its wire form unchanged.
+
+  This supersedes Unions and intersections by name (now Names and specialization), flat unions and intersections
+  (0.9, below), a union value without a branch being no value, and, in Reading open-world data, a union value kept with
+  no branch selected.
+
 - **Scalars are placeholders; `OfNative` goes away entirely**, as the user decided: "schemas model scalars as type
   placeholders. There is no OfNative", "Only Schemas.OfAny", which "makes it open world and refineable later". And:
   "Schemas.OfAny should already be linked to its refining type by a relation. If so, then one can already just create
@@ -1267,7 +1290,7 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   every link the owner's own included, and its properties, an object of `Proxies.OfEntry.Data` or of the generated
   entry class. Only the wire form leaves out the link the adjacency implies (0.8.3, 0.9.1).
 
-- Unions and intersections may be flat (0.9), configured on the schema so that proxies and generated bindings agree:
+- Unions and intersections may be flat (0.9; superseded by Values are classified, above), configured on the schema so that proxies and generated bindings agree:
   a flat union reads as its branch's value, told apart by type, as Python's `A | B` or TypeScript's `A | B` would hold
   it, and a flat intersection's parts' properties as its own. The wire form stays per branch and per part, so decoding
   needs no inference.
@@ -1305,12 +1328,12 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   `OfProperty.Data`, and `properties` maps a name to it rather than to its type, as a union's or intersection's
   `properties` maps a name to its branch or part.
 - Names starting with `$` are reserved for the wire format's markers (`$ref`, `$schema`, `$id`): `validate()` reports
-  a property, adjacency, link, branch or part name that starts with `$` ("name '$ref' is reserved: names starting with
+  a property, adjacency or link name that starts with `$` ("name '$ref' is reserved: names starting with
   '$' belong to the wire format"). It depends on the schema alone, so no data can collide with a marker.
 - Object-valued properties hold value objects: read-only values owned by their owner, written
   nested; they have identities and may have adjacencies. Reference objects are reached through relations.
 - Union branches and intersection parts are named, and their values are records keyed by those names, in proxies and
-  over the wire; there are no branch predicates (see Unions and intersections by name). Intersections as registered
+  over the wire; there are no branch predicates (superseded by Values are classified, above). Intersections as registered
   object schemas (objects with identity composed from aspects) are a later step.
 - `OfNative` wire conversion (including for literals in expressions) belongs to `Schemas.OfNative`.
 - Builder finalization is `create()` / `clone()` / `update()`; none validate.

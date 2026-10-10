@@ -19,9 +19,25 @@ objects:
         $schema: Schemas.OfObject
       name: Card
     - schema:
-        $ref: Choice
-        $schema: Schemas.OfUnion
-      name: Choice
+        $ref: CardAudit
+        $schema: Schemas.OfObject
+      name: CardAudit
+    - schema:
+        $ref: CardEmail
+        $schema: Schemas.OfObject
+      name: CardEmail
+    - schema:
+        $ref: CardMeta
+        $schema: Schemas.OfObject
+      name: CardMeta
+    - schema:
+        $ref: CardPhone
+        $schema: Schemas.OfObject
+      name: CardPhone
+    - schema:
+        $ref: CardStamp
+        $schema: Schemas.OfObject
+      name: CardStamp
     - schema:
         $ref: Contact
         $schema: Schemas.OfObject
@@ -47,13 +63,13 @@ objects:
         $schema: Schemas.OfRelation
       name: Holding
     - schema:
+        $ref: Ident
+        $schema: Schemas.OfName
+      name: Ident
+    - schema:
         $ref: Int32
         $schema: Schemas.OfNative
       name: Int32
-    - schema:
-        $ref: Marked
-        $schema: Schemas.OfIntersection
-      name: Marked
     - schema:
         $ref: Panel
         $schema: Schemas.OfObject
@@ -66,6 +82,14 @@ objects:
         $ref: Person
         $schema: Schemas.OfObject
       name: Person
+    - schema:
+        $ref: Reach
+        $schema: Schemas.OfName
+      name: Reach
+    - schema:
+        $ref: Reading
+        $schema: Schemas.OfName
+      name: Reading
     - schema:
         $ref: Shape
         $schema: Schemas.OfName
@@ -91,19 +115,19 @@ objects:
     ref: true
     properties:
     - type:
-        $ref: s22
+        $ref: s28
         $schema: Schemas.OfNative
       name: street1
     - type:
-        $ref: s23
+        $ref: s29
         $schema: Schemas.OfNative
       name: locality
     - type:
-        $ref: s24
+        $ref: s30
         $schema: Schemas.OfNative
       name: postal_code
     - type:
-        $ref: s25
+        $ref: s31
         $schema: Schemas.OfNative
       name: country_code
     adjacencies:
@@ -116,11 +140,11 @@ objects:
     name: Applied
     properties:
     - type:
-        $ref: s26
+        $ref: s32
         $schema: Schemas.OfApply
       name: big
     - type:
-        $ref: s27
+        $ref: s33
         $schema: Schemas.OfApply
       name: odd
   Board:
@@ -128,57 +152,57 @@ objects:
     ref: true
     properties:
     - type:
-        $ref: s28
+        $ref: s34
         $schema: Schemas.OfNative
       name: name
     adjacencies:
     - relation:
-        $ref: s29
+        $ref: s35
         $schema: Schemas.OfRelation
       name: tags
       me: owner
     - relation:
-        $ref: s30
+        $ref: s36
         $schema: Schemas.OfRelation
       name: blobs
       me: owner
     - relation:
-        $ref: s31
+        $ref: s37
         $schema: Schemas.OfRelation
       name: grid
       me: owner
     - relation:
-        $ref: s32
+        $ref: s38
         $schema: Schemas.OfRelation
       name: readings
       me: owner
     - relation:
-        $ref: s33
+        $ref: s39
         $schema: Schemas.OfRelation
       name: sockets
       me: owner
     - relation:
-        $ref: s34
+        $ref: s40
         $schema: Schemas.OfRelation
       name: banks
       me: owner
     - relation:
-        $ref: s35
+        $ref: s41
         $schema: Schemas.OfRelation
       name: matrix
       me: owner
     - relation:
-        $ref: s36
+        $ref: s42
         $schema: Schemas.OfRelation
       name: attrs
       me: owner
     - relation:
-        $ref: s37
+        $ref: s43
         $schema: Schemas.OfRelation
       name: weights
       me: owner
     - relation:
-        $ref: s38
+        $ref: s44
         $schema: Schemas.OfRelation
       name: cells
       me: owner
@@ -187,24 +211,24 @@ objects:
     ref: true
     properties:
     - type:
-        $ref: s39
+        $ref: s45
         $schema: Schemas.OfNative
       name: name
     - type:
-        $ref: s40
+        $ref: CardPhone
         $schema: Schemas.OfObject
       name: home
     - type:
-        $ref: s41
-        $schema: Schemas.OfUnion
+        $ref: Reach
+        $schema: Schemas.OfName
       name: reach
     - type:
-        $ref: s42
-        $schema: Schemas.OfUnion
+        $ref: Ident
+        $schema: Schemas.OfName
       name: ident
     - type:
-        $ref: s43
-        $schema: Schemas.OfIntersection
+        $ref: CardMeta
+        $schema: Schemas.OfObject
       name: meta
     adjacencies:
     - relation:
@@ -212,32 +236,79 @@ objects:
         $schema: Schemas.OfRelation
       name: decks
       me: card
-  Choice:
-    name: Choice
-    flat: true
-    branches:
+  CardAudit:
+    name: CardAudit
+    properties:
     - type:
-        $ref: s44
+        $ref: s46
         $schema: Schemas.OfNative
-      name: 'n'
+      name: by
     - type:
-        $ref: s45
+        $ref: s47
         $schema: Schemas.OfNative
-      name: s
+      name: updated
+  CardEmail:
+    name: CardEmail
+    specializes:
+    - general:
+        $ref: Reach
+        $schema: Schemas.OfName
+    properties:
+    - type:
+        $ref: s48
+        $schema: Schemas.OfNative
+      name: address
+  CardMeta:
+    name: CardMeta
+    specializes:
+    - general:
+        $ref: CardStamp
+        $schema: Schemas.OfObject
+    - general:
+        $ref: CardAudit
+        $schema: Schemas.OfObject
+  CardPhone:
+    name: CardPhone
+    specializes:
+    - general:
+        $ref: Reach
+        $schema: Schemas.OfName
+    properties:
+    - type:
+        $ref: s49
+        $schema: Schemas.OfNative
+      name: number
+    - type:
+        $ref: s50
+        $schema: Schemas.OfNative
+      name: label
+    adjacencies:
+    - relation:
+        $ref: Line
+        $schema: Schemas.OfRelation
+      name: hubs
+      me: phone
+  CardStamp:
+    name: CardStamp
+    properties:
+    - type:
+        $ref: s51
+        $schema: Schemas.OfNative
+      name: updated
   Contact:
     name: Contact
     ref: true
     properties:
     - type:
-        $ref: s46
+        $ref: s52
         $schema: Schemas.OfNative
       name: given_name
     - type:
-        $ref: s47
+        $ref: s53
         $schema: Schemas.OfNative
       name: family_name
     - type:
-        $ref: s48
+        $ref: s54
         $schema: Schemas.OfNative
       name: birth_date
     adjacencies:
@@ -258,7 +329,7 @@ objects:
     - name: address
     properties:
     - type:
-        $ref: s49
+        $ref: s55
         $schema: Schemas.OfNative
       name: label
   Deck:
@@ -266,7 +337,7 @@ objects:
     ref: true
     properties:
     - type:
-        $ref: s50
+        $ref: s56
         $schema: Schemas.OfNative
       name: title
     adjacencies:
@@ -284,26 +355,26 @@ objects:
       description: A round one
     properties:
     - type:
-        $ref: s51
+        $ref: s57
         $schema: Schemas.OfNative
       name: r
   Grid:
     name: Grid
     parameters:
     - parameter:
-        $ref: s52
+        $ref: s58
         $schema: Schemas.OfParameter
     - parameter:
-        $ref: s53
+        $ref: s59
         $schema: Schemas.OfParameter
     properties:
     - type:
-        $ref: s54
+        $ref: s60
         $schema: Schemas.OfNative
       name: mask
     adjacencies:
     - relation:
-        $ref: s55
+        $ref: s61
         $schema: Schemas.OfRelation
       name: cells
       me: owner
@@ -312,29 +383,19 @@ objects:
     links:
     - name: deck
     - name: card
+  Ident:
+    name: Ident
   Int32:
     name: Int32
     format: basic
     token: int
     bits: 32
-  Marked:
-    name: Marked
-    flat: true
-    parts:
-    - type:
-        $ref: s56
-        $schema: Schemas.OfObject
-      name: when
-    - type:
-        $ref: s57
-        $schema: Schemas.OfObject
-      name: who
   Panel:
     name: Panel
     ref: true
     properties:
     - type:
-        $ref: s58
+        $ref: s62
         $schema: Schemas.OfNative
       name: name
     adjacencies:
@@ -350,7 +411,7 @@ objects:
     - name: child
     properties:
     - type:
-        $ref: s59
+        $ref: s63
         $schema: Schemas.OfNative
       name: kind
   Person:
@@ -358,11 +419,11 @@ objects:
     ref: true
     properties:
     - type:
-        $ref: s60
+        $ref: s64
         $schema: Schemas.OfNative
       name: given_name
     - type:
-        $ref: s61
+        $ref: s65
         $schema: Schemas.OfNative
       name: birth_date
     adjacencies:
@@ -386,6 +447,10 @@ objects:
         $schema: Schemas.OfRelation
       name: mentors
       me: mentee
+  Reach:
+    name: Reach
+  Reading:
+    name: Reading
   Shape:
     name: Shape
     description: Anything with an outline
@@ -398,7 +463,7 @@ objects:
     name: Square
     parameters:
     - parameter:
-        $ref: s62
+        $ref: s66
         $schema: Schemas.OfParameter
     of:
     - of:
@@ -419,16 +484,16 @@ objects:
     name: Tricky
     parameters:
     - parameter:
-        $ref: s63
+        $ref: s67
         $schema: Schemas.OfParameter
     - parameter:
-        $ref: s64
+        $ref: s68
         $schema: Schemas.OfParameter
     - parameter:
-        $ref: s65
+        $ref: s69
         $schema: Schemas.OfParameter
     - parameter:
-        $ref: s66
+        $ref: s70
         $schema: Schemas.OfParameter
   Word:
     name: Word
@@ -443,21 +508,21 @@ objects:
             str: w
     parameters:
     - parameter:
-        $ref: s67
+        $ref: s71
         $schema: Schemas.OfParameter
-  s22:
+  s28:
     format: basic
     token: str
-  s23:
+  s29:
     format: basic
     token: str
-  s24:
+  s30:
     format: basic
     token: str
-  s25:
+  s31:
     format: basic
     token: str
-  s26:
+  s32:
     of:
     - of:
         $ref: Grid
@@ -469,7 +534,7 @@ objects:
     - name: x
       value:
         float: NaN
-  s27:
+  s33:
     of:
     - of:
         $ref: Tricky
@@ -487,177 +552,125 @@ objects:
     - name: d
       value:
         bool: false
-  s28:
+  s34:
     format: basic
     token: str
-  s29:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s68
-        $schema: Schemas.OfNative
-      name: value
-  s30:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s69
-        $schema: Schemas.OfNative
-      name: value
-  s31:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s70
-        $schema: Schemas.OfObject
-      name: row
-  s32:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s71
-        $schema: Schemas.OfUnion
-      name: reading
-  s33:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s72
-        $schema: Schemas.OfObject
-      name: socket
-  s34:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s73
-        $schema: Schemas.OfObject
-      name: bank
   s35:
     links:
     - name: owner
     properties:
     - type:
-        $ref: s74
-        $schema: Schemas.OfNative
-      name: i
-    - type:
-        $ref: s75
-        $schema: Schemas.OfNative
-      name: j
-    - type:
-        $ref: s76
+        $ref: s72
         $schema: Schemas.OfNative
       name: value
-    uniques:
-    - clause:
-        names:
-        - name: value
   s36:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: s73
+        $schema: Schemas.OfNative
+      name: value
+  s37:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: s74
+        $schema: Schemas.OfObject
+      name: row
+  s38:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: Reading
+        $schema: Schemas.OfName
+      name: reading
+  s39:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: s75
+        $schema: Schemas.OfObject
+      name: socket
+  s40:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: s76
+        $schema: Schemas.OfObject
+      name: bank
+  s41:
     links:
     - name: owner
     properties:
     - type:
         $ref: s77
         $schema: Schemas.OfNative
-      name: key
+      name: i
     - type:
         $ref: s78
         $schema: Schemas.OfNative
-      name: value
-    uniques:
-    - clause:
-        names:
-        - name: value
-  s37:
-    links:
-    - name: owner
-    properties:
+      name: j
     - type:
         $ref: s79
         $schema: Schemas.OfNative
-      name: key
-    - type:
-        $ref: s80
-        $schema: Schemas.OfNative
       name: value
     uniques:
     - clause:
         names:
         - name: value
-  s38:
+  s42:
     links:
     - name: owner
     properties:
     - type:
-        $ref: s81
-        $schema: Schemas.OfObject
+        $ref: s80
+        $schema: Schemas.OfNative
       name: key
     - type:
-        $ref: s82
+        $ref: s81
         $schema: Schemas.OfNative
       name: value
     uniques:
     - clause:
         names:
         - name: value
-  s39:
-    format: basic
-    token: str
-  s40:
+  s43:
+    links:
+    - name: owner
     properties:
+    - type:
+        $ref: s82
+        $schema: Schemas.OfNative
+      name: key
     - type:
         $ref: s83
         $schema: Schemas.OfNative
-      name: number
+      name: value
+    uniques:
+    - clause:
+        names:
+        - name: value
+  s44:
+    links:
+    - name: owner
+    properties:
     - type:
         $ref: s84
-        $schema: Schemas.OfNative
-      name: label
-    adjacencies:
-    - relation:
-        $ref: Line
-        $schema: Schemas.OfRelation
-      name: hubs
-      me: phone
-  s41:
-    branches:
-    - type:
-        $ref: s40
         $schema: Schemas.OfObject
-      name: phone
+      name: key
     - type:
         $ref: s85
-        $schema: Schemas.OfObject
-      name: email
-  s42:
-    branches:
-    - type:
-        $ref: s86
         $schema: Schemas.OfNative
-      name: number
-    - type:
-        $ref: s87
-        $schema: Schemas.OfNative
-      name: code
-  s43:
-    parts:
-    - type:
-        $ref: s88
-        $schema: Schemas.OfObject
-      name: stamp
-    - type:
-        $ref: s89
-        $schema: Schemas.OfObject
-      name: audit
-  s44:
-    format: basic
-    token: int
+      name: value
+    uniques:
+    - clause:
+        names:
+        - name: value
   s45:
     format: basic
     token: str
@@ -678,17 +691,35 @@ objects:
     token: str
   s51:
     format: basic
-    token: float
+    token: str
   s52:
+    format: basic
+    token: str
+  s53:
+    format: basic
+    token: str
+  s54:
+    format: basic
+    token: str
+  s55:
+    format: basic
+    token: str
+  s56:
+    format: basic
+    token: str
+  s57:
+    format: basic
+    token: float
+  s58:
     name: 'n'
     description: Its side
     typing:
     - type:
-        $ref: s90
+        $ref: s86
         $schema: Schemas.OfNative
-  s53:
+  s59:
     name: x
-  s54:
+  s60:
     format: basic
     token: int
     terms:
@@ -712,85 +743,63 @@ objects:
             - name: name
               value:
                 str: 'n'
-  s55:
+  s61:
     links:
     - name: owner
     properties:
     - type:
-        $ref: s91
+        $ref: s87
         $schema: Schemas.OfApply
       name: cell
-  s56:
-    properties:
-    - type:
-        $ref: s92
-        $schema: Schemas.OfNative
-      name: at
-  s57:
-    properties:
-    - type:
-        $ref: s93
-        $schema: Schemas.OfNative
-      name: by
-  s58:
-    format: basic
-    token: str
-  s59:
-    format: basic
-    token: str
-  s60:
-    format: basic
-    token: str
-  s61:
-    format: basic
-    token: str
   s62:
+    format: basic
+    token: str
+  s63:
+    format: basic
+    token: str
+  s64:
+    format: basic
+    token: str
+  s65:
+    format: basic
+    token: str
+  s66:
     name: m
     typing:
     - type:
-        $ref: s90
+        $ref: s86
         $schema: Schemas.OfNative
-  s63:
-    name: a
-  s64:
-    name: b
-  s65:
-    name: c
-  s66:
-    name: d
   s67:
+    name: a
+  s68:
+    name: b
+  s69:
+    name: c
+  s70:
+    name: d
+  s71:
     name: w
     typing:
     - type:
-        $ref: s90
+        $ref: s86
         $schema: Schemas.OfNative
-  s68:
+  s72:
     format: basic
     token: str
-  s69:
+  s73:
     format: basic
     token: bytes
-  s70:
+  s74:
     adjacencies:
     - relation:
-        $ref: s94
+        $ref: s88
         $schema: Schemas.OfRelation
       name: values
       me: owner
-  s71:
-    branches:
-    - type:
-        $ref: s95
-        $schema: Schemas.OfNative
-      name: value
-    - type:
-        $ref: s96
-        $schema: Schemas.OfNative
-      name: note
-  s72:
+  s75:
     properties:
     - type:
-        $ref: s97
+        $ref: s89
         $schema: Schemas.OfNative
       name: name
     adjacencies:
@@ -804,85 +813,51 @@ objects:
         $schema: Schemas.OfRelation
       name: plugs
       me: sink
-  s73:
+  s76:
     adjacencies:
     - relation:
-        $ref: s98
+        $ref: s90
         $schema: Schemas.OfRelation
       name: sockets
       me: owner
-  s74:
-    format: basic
-    token: int
-  s75:
-    format: basic
-    token: int
-  s76:
-    format: basic
-    token: int
   s77:
     format: basic
-    token: str
+    token: int
   s78:
     format: basic
-    token: float
+    token: int
   s79:
     format: basic
-    token: float
+    token: int
   s80:
     format: basic
     token: str
   s81:
-    properties:
-    - type:
-        $ref: s99
-        $schema: Schemas.OfNative
-      name: r
-    - type:
-        $ref: s100
-        $schema: Schemas.OfNative
-      name: c
+    format: basic
+    token: float
   s82:
     format: basic
-    token: int
+    token: float
   s83:
     format: basic
     token: str
   s84:
-    format: basic
-    token: str
-  s85:
     properties:
     - type:
-        $ref: s101
+        $ref: s91
         $schema: Schemas.OfNative
-      name: address
+      name: r
+    - type:
+        $ref: s92
+        $schema: Schemas.OfNative
+      name: c
+  s85:
+    format: basic
+    token: int
   s86:
     format: basic
     token: int
   s87:
-    format: basic
-    token: str
-  s88:
-    properties:
-    - type:
-        $ref: s102
-        $schema: Schemas.OfNative
-      name: updated
-  s89:
-    properties:
-    - type:
-        $ref: s103
-        $schema: Schemas.OfNative
-      name: by
-    - type:
-        $ref: s104
-        $schema: Schemas.OfNative
-      name: updated
-  s90:
-    format: basic
-    token: int
-  s91:
     of:
     - of:
         $ref: Word
@@ -891,55 +866,31 @@ objects:
     - name: w
       value:
         int: 8
+  s88:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: s93
+        $schema: Schemas.OfNative
+      name: value
+  s89:
+    format: basic
+    token: str
+  s90:
+    links:
+    - name: owner
+    properties:
+    - type:
+        $ref: s75
+        $schema: Schemas.OfObject
+      name: socket
+  s91:
+    format: basic
+    token: int
   s92:
     format: basic
     token: int
   s93:
-    format: basic
-    token: str
-  s94:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s105
-        $schema: Schemas.OfNative
-      name: value
-  s95:
-    format: basic
-    token: float
-  s96:
-    format: basic
-    token: str
-  s97:
-    format: basic
-    token: str
-  s98:
-    links:
-    - name: owner
-    properties:
-    - type:
-        $ref: s72
-        $schema: Schemas.OfObject
-      name: socket
-  s99:
-    format: basic
-    token: int
-  s100:
-    format: basic
-    token: int
-  s101:
-    format: basic
-    token: str
-  s102:
-    format: basic
-    token: str
-  s103:
-    format: basic
-    token: str
-  s104:
-    format: basic
-    token: str
-  s105:
     format: basic
     token: int

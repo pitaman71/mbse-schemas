@@ -19,12 +19,12 @@ objects:
         values:
         - value: 0
     readings:
+    - reading: 7
+    - reading: 'off'
     - reading:
-        value: -0.0
-    - reading:
-        note: 'off'
-    - reading:
-        value: Infinity
+        at:
+        - 1
+        - x
     sockets:
     - socket:
         $id: s2

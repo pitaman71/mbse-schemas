@@ -105,8 +105,6 @@ export function wireKey(value: unknown): string {
 export interface OfAny {
   as_native(callback: Callback<OfNative>): OfAny;
   as_object(callback: Callback<OfObject>): OfAny;
-  as_union(callback: Callback<OfUnion>): OfAny;
-  as_intersection(callback: Callback<OfIntersection>): OfAny;
 }
 
 /** A native value. Reading an absent value raises. */
@@ -187,34 +185,6 @@ export interface OfRelation {
   entries(callback: Callback<OfEntry>): OfRelation;
 }
 
-/** A union value: an object whose properties are the union's branches, by name, and which holds exactly one of them.
- * Writing a branch clears any other. */
-export interface OfUnion {
-  /** Calls `callback` for the branch that is present, if any. */
-  properties(callback: Callback<OfProperty>): OfUnion;
-  has(name: string): boolean;
-  /** Calls `callback` with the named branch, present or not. */
-  property(name: string, callback: Callback<OfProperty>): OfUnion;
-  clear(name: string): OfUnion;
-  /** Calls `callback` with the properties no schema declares, a mutable map from name to plain value: a reader adds
-   * those it holds, and a builder's are those it builds with. */
-  undeclared(callback: (held: Map<string, unknown>) => unknown): OfUnion;
-}
-
-/** An intersection value: an object whose properties are the intersection's parts, by name, and which holds every one
- * of them. */
-export interface OfIntersection {
-  /** Calls `callback` once for each part that is present. */
-  properties(callback: Callback<OfProperty>): OfIntersection;
-  has(name: string): boolean;
-  /** Calls `callback` with the named part, present or not. */
-  property(name: string, callback: Callback<OfProperty>): OfIntersection;
-  clear(name: string): OfIntersection;
-  /** Calls `callback` with the properties no schema declares, a mutable map from name to plain value: a reader adds
-   * those it holds, and a builder's are those it builds with. */
-  undeclared(callback: (held: Map<string, unknown>) => unknown): OfIntersection;
-}
-
 /** An in-memory object that can be visited, e.g. a proxy. It is not a visitor itself. */
 export interface Visitable {
   /** In-memory identity, stable for the object's lifetime. Serializers map it 1:1 to a transaction symbol. */
@@ -231,7 +201,7 @@ export interface Visitable {
 
 /** Method names each protocol declares, for runtime conformance checks (TypeScript interfaces vanish at runtime). */
 export const PROTOCOL_METHODS = {
-  OfAny: ["as_native", "as_object", "as_union", "as_intersection"],
+  OfAny: ["as_native", "as_object"],
   OfNative: ["has", "get", "set", "clear"],
   OfProperty: ["name", "has", "value", "clear"],
   OfObject: ["properties", "has", "property", "clear", "adjacencies", "adjacency", "identify", "undeclared"],
@@ -239,7 +209,5 @@ export const PROTOCOL_METHODS = {
   OfEntry: ["links", "link", "properties", "has", "property", "clear", "undeclared"],
   OfLink: ["name", "target", "set"],
   OfRelation: ["links", "entries"],
-  OfUnion: ["properties", "has", "property", "clear", "undeclared"],
-  OfIntersection: ["properties", "has", "property", "clear", "undeclared"],
   Visitable: ["identity", "schema_name", "owner", "accept"],
 } as const satisfies Record<string, readonly string[]>;

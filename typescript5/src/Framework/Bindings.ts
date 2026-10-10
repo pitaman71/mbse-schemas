@@ -9,7 +9,7 @@
  * - `accept(binding, instance, visitor)` writes an instance through the visitor protocols, so a class's `accept` is
  *   one line.
  * - `new Builder(binding, instance)` is a `Visitors.OfObject` over a state, with every value kind the schema declares:
- *   natives (checked by type), and value objects, unions and lists (through their plain form). It is finalized by
+ *   natives (checked by type), and value objects and lists (through their plain form). It is finalized by
  *   `create()`, `clone()` and `update()`, none validating. A class's own builder derives from it for its DSL.
  * - `OfStore(builders)` is a store of bound classes (see `Stores`): their schemas and builders by name, and the
  *   instance of each singleton schema, made by its builder.
@@ -29,8 +29,8 @@ import { repr, tokenName, typeName } from "./Repr.js";
 import { _probes } from "./Proxies.js";
 import * as Schemas from "./Schemas.js";
 import * as Stores from "./Stores.js";
-import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfIntersection, OfLink, OfNative, OfObject,
-  OfProperty, OfUnion, Visitable } from "./Visitors.js";
+import type { Callback, Native, OfAdjacency, OfAny, OfEntry, OfLink, OfNative, OfObject,
+  OfProperty, Visitable } from "./Visitors.js";
 import { _copyPlain } from "./Visitors.js";
 
 /** One entry of an adjacency, seen from the instance: its other links and its properties. */
@@ -170,14 +170,6 @@ class _NativeSlot implements OfProperty, OfAny, OfNative {
   }
 
   as_object(_callback: Callback<OfObject>): this {
-    throw new TypeError(`property ${repr(this.slotName)} is native`);
-  }
-
-  as_union(_callback: Callback<OfUnion>): this {
-    throw new TypeError(`property ${repr(this.slotName)} is native`);
-  }
-
-  as_intersection(_callback: Callback<OfIntersection>): this {
     throw new TypeError(`property ${repr(this.slotName)} is native`);
   }
 }

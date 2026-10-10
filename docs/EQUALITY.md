@@ -13,17 +13,16 @@ and anywhere else values are compared. Two values are compared under a schema:
 
 - `OfNative` : defined by `Schemas.OfNative` as equality of the canonical wire form. Values of different native types are
   never equal (`1`, `1.0` and `true` are distinct).
-- `OfObject` held as a property value (a value object) : every schema-declared property is either absent in both or
-  present and equal in both, and so are its entries. Properties not declared by the schema (e.g. extra data held by a
+- `OfObject` held as a property value (a value object) : of one schema, and every property it declares, its own or a
+  supertype's, either absent in both or present and equal in both, and so are its entries. Properties not declared by the schema (e.g. extra data held by a
   dynamic proxy) do not participate, and neither does its identity.
 - Linked objects in a relation entry : compared by identity, not structure; a linked value object within the two
   objects compared, by its path from them.
-- `OfUnion` : the same branch, by name, and equal under that branch's schema.
-- `OfIntersection` : every part, by name, either absent in both or present and equal in both, under that part's schema.
+- `OfName` : a value object of a type that specializes the name, compared as a value object is, or plain data, compared
+  by wire value.
 - An adjacency's entries, seen from one object (lists, dicts and maps among them): where its relation has a `unique`
   clause, the same entries in any order (a set); where it has none, the same number of entries, each equal to the
   entry at the same position (a list).
-- `OfAny` : same runtime schema and equal under it.
 
 Because linked objects compare by identity and only relations can form cycles, structural equality always terminates.
 
@@ -45,8 +44,8 @@ records the value written into it, e.g. `Comparison.OfObject(schema, instance)`,
 other floats. Booleans, objects, entries and adjacencies are equal or incomparable. Absent equals absent and is
 incomparable with anything present. An adjacency compares its entries, seen from its object, as a set or, where its
 relation has no `unique` clause, as a list, in order. Value objects compare by their properties and entries, links
-among them by path; union values are equal when they hold the same branch with equal values, and otherwise
-incomparable. Intersection values compare part by part, as value objects compare property by property.
+among them by path. A value object of a type that specializes the one expected names its schema, which the store
+given to `Comparison.OfObject` (`store=`) resolves; values of two schemas are incomparable.
 
 ## Proposed resolutions (to confirm)
 

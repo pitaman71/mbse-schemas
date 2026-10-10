@@ -28,8 +28,6 @@ __all__ = [
     "OfEntry",
     "OfLink",
     "OfRelation",
-    "OfUnion",
-    "OfIntersection",
     "Visitable",
     "Number",
     "wire_key",
@@ -105,10 +103,6 @@ class OfAny(Protocol):
     def as_native(self, callback: Callable[[OfNative], Any]) -> OfAny: ...
 
     def as_object(self, callback: Callable[[OfObject], Any]) -> OfAny: ...
-
-    def as_union(self, callback: Callable[[OfUnion], Any]) -> OfAny: ...
-
-    def as_intersection(self, callback: Callable[[OfIntersection], Any]) -> OfAny: ...
 
 
 class OfNative(Protocol):
@@ -233,50 +227,6 @@ class OfRelation(Protocol):
         ...
 
     def entries(self, callback: Callable[[OfEntry], Any]) -> OfRelation: ...
-
-
-class OfUnion(Protocol):
-    """A union value: an object whose properties are the union's branches, by name, and which holds exactly one of them.
-    Writing a branch clears any other."""
-
-    def properties(self, callback: Callable[[OfProperty], Any]) -> OfUnion:
-        """Calls `callback` for the branch that is present, if any."""
-        ...
-
-    def has(self, name: str) -> bool: ...
-
-    def property(self, name: str, callback: Callable[[OfProperty], Any]) -> OfUnion:
-        """Calls `callback` with the named branch, present or not."""
-        ...
-
-    def clear(self, name: str) -> OfUnion: ...
-
-    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfUnion:
-        """Calls `callback` with the properties no schema declares, a mutable mapping from name to plain value: a reader
-        adds those it holds, and a builder's are those it builds with."""
-        ...
-
-
-class OfIntersection(Protocol):
-    """An intersection value: an object whose properties are the intersection's parts, by name, and which holds every
-    one of them."""
-
-    def properties(self, callback: Callable[[OfProperty], Any]) -> OfIntersection:
-        """Calls `callback` once for each part that is present."""
-        ...
-
-    def has(self, name: str) -> bool: ...
-
-    def property(self, name: str, callback: Callable[[OfProperty], Any]) -> OfIntersection:
-        """Calls `callback` with the named part, present or not."""
-        ...
-
-    def clear(self, name: str) -> OfIntersection: ...
-
-    def undeclared(self, callback: Callable[[dict[str, Any]], Any]) -> OfIntersection:
-        """Calls `callback` with the properties no schema declares, a mutable mapping from name to plain value: a reader
-        adds those it holds, and a builder's are those it builds with."""
-        ...
 
 
 class Visitable(Protocol):

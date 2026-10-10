@@ -66,13 +66,14 @@ new S.OfObject.Builder().properties(spec, ...).create();  // a value object sche
 new S.OfObject.Builder(existing).relations(...).update();   // add adjacencies once the relations exist
 new S.OfRelation.Builder().links("a", "b").properties(spec, ...).unique("a").create();
 S.OfNative.resolve((n) => n.token("ccpp", "int32_t").bits(32n));   // any format's token; a width in bits or bytes
-new S.OfUnion.Builder().branches((b) => b.name("phone").of(spec), ...).create();
-new S.OfIntersection.Builder().parts((p) => p.name("stamp").of(spec), ...).create();
+new S.OfName.Builder().name("Reach").create();                   // a name; what specializes it gives it shape
+new S.OfObject.Builder().name("Email").specializes((e) => e.general(Reach)); // every Email is a Reach
+S.supertypes(t); S.subtypes(t); S.properties(t);                  // through Specializes; a type's properties, its supertypes' too
 r.name("tags").me("owner").of((rel) => rel.links("owner").properties(text("value")));   // a list: a one-link relation inline
 rel.links("owner").properties(text("key"), text("value")).unique("value");   // a dict, keyed by `key`; several keys: a matrix
 new S.OfObject.Builder().name("crm.Contact");                     // a name, identifiers separated by dots, on any kind
 new S.OfObject.Builder().description("A person we know");         // documentation, on any element: schema, property,
-schema.properties.get("home")?.type;                              // adjacency, branch or part; a property is an element
+schema.properties.get("home")?.type;                              // adjacency; a property is an element
 new S.OfObject.Builder().parameters((p) => p.name("n").of(spec)); // parameters, on any kind of schema
 new S.OfApply.Builder().of(Matrix).arguments({ rows: 2n, cols: 3n }); // a type: a parametric schema applied, by name; .argument("n", 3n)
 n.bits(new S.Form.Data("variable", { name: "n" }));               // a term where a width stands
@@ -87,13 +88,13 @@ B.Name(obj).prop(v).update();                              // .clone() makes a c
 B.Name().adjacencyName((e: any) => e.link.of(Other, (o: any) => o.prop(v)));   // a link builds an object: name its schema
 irq.fanout.map((e: any) => [e.target, e.label]);             // an adjacency: an Iterable of full entries (Proxies.OfEntry.Data),
                                                               // every link the owner's own included; links and properties as attributes
+B.Name().reach.of(Email, (e: any) => e.address("a@b"));   // a value of a type that specializes the property's, given as itself
 B.Name().tags((e: any) => e.value("a")).create();          // a list's entries; obj.tags.project("value")
 B.Name().attrs((e: any) => e.key("gain").value(1.5)).create(); // a keyed list; obj.attrs.at("gain").value; obj.cells.at([1n, 2n])
 JSON.ToJSON(store).Reachable(schema, root); JSON.FromJSON(store).Reachable(schema, text);
 Validators.Validate(store)(schema, obj); Validators.Validate(store).Reachable(schema, root);
-new Comparison.OfObject(schema, a).compare(new Comparison.OfObject(schema, b));   // -1, 0, 1 or null
+new Comparison.OfObject(schema, a, { store }).compare(new Comparison.OfObject(schema, b, { store }));   // -1, 0, 1 or null
 Modules.read(store, Modules.write(store, [Contact]));         // named schemas to a module's snapshot, and back (a Map, by name)
-new S.OfUnion.Builder().name("Code").branches(...).flat();  // flat: card.code is the branch's value, set by type
 Reflection.of(store).extent("Schemas.OfObject");                     // a store's schemas as objects, to match
 Paths.of(store).of(obj); Paths.of(store).find(path);         // names that survive changes elsewhere: "book.Directory/contacts[0]"
 new Stores.Combined(schemas, trees);                              // stores of different implementations, as one

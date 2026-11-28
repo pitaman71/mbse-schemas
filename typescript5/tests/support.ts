@@ -49,9 +49,11 @@ export function equal(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-/** A frame's journal, a `Changes.Transaction`, as plain data (CAP-318). */
+/** A frame's journal, a `Changes.Transaction`, as plain data (CAP-318): of a frame `store.transaction` gave, a `Map`, or
+ * of a `References.OfFrame` value `txn.exec` gave. */
 export function journal(store: any, frame: any): PlainMap {
-  return ToPlain(store)(store.registered("Changes.Transaction"), frame.journal) as PlainMap;
+  if (frame instanceof Map) return ToPlain(store)(store.registered("Changes.Transaction"), (frame as any).journal) as PlainMap;
+  return (ToPlain(store)(frame.as_schema(), frame) as PlainMap).get("journal") as PlainMap;
 }
 
 /** The properties a frame's journal sets, by symbol, each its value as plain data: what the state its path's clauses

@@ -222,10 +222,12 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    transaction of the layer below open, which commits first, a refusal there refusing both. It reads what it holds
    alone, loading nothing: a frame it cannot bind, as far as it can know what it holds is all there is, goes below with
    the rest of the expression, and the frames that come back are given, each its journal, what its path referenced or
-   changed, applied to what it holds, a terminal one's too, which is given to no caller; it drops no frame of its own
-   judgment, the layer below deciding; and the layer below's commit, which it follows, brings what was written on a
-   dropped path; a
-   builder's write goes through as it is made. What others commit below reaches it by the layer below's follow, which
+   changed, applied to what it holds, a terminal one's too, which it gives for the outermost caller to leave out; it
+   drops no frame of its own judgment, the layer below deciding; and the layer below's commit, which it follows, brings
+   what was written on a dropped path; a builder's write goes through as it is made. What it sends below is what any
+   layer below's `txn.exec` takes, `References.OfFrame` values and the term where the rest starts in the layer below's
+   copy of the expression, so that a layer in another process is stacked on alike; a counted object made below comes
+   back annotated on its frame's value, as any frame's value names one. What others commit below reaches it by the layer below's follow, which
    gives each transaction as a journal (practice 16), applied to the objects it holds alone. Read the frames it gives,
    not its visitors, for data it did not make.
    [CAP-283: a store given a store below](mbse:mbse-basis/docs/capabilities/README.md#CAP-283),

@@ -116,11 +116,11 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   failed with the frames; resolved, the frame has them again.
   - Python: [REF-10: A frame annotated with errors](mbse:mbse-schemas/python3/tests/33_References.ipynb#REF-10) · TypeScript: [REF-10: A frame annotated with errors](mbse:mbse-schemas/typescript5/tests/33_References.ipynb#REF-10)
 - **A frame stream is schema data**, so that the built-in serialization carries it to another process, a layer of a
-  stack below another, with no format of its own ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)). `References.of(store, frame)` writes a frame
-  `txn.exec` gave with its `journal`, its `scope`, and its `remainder` where it halted, written as an error's subterm
-  is, a position in the expression the receiver already holds, and `terminal` where it is one; and a completion marker,
-  `{"end": scope}`, as a `References.OfEnd`, its scope unset where it ends the whole stream, which marks an end and
-  carries nothing else.
+  stack below another, with no format of its own ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)). `txn.exec` gives each frame as its
+  `References.OfFrame` value, as `References.of(store, frame)` writes a frame `store.transaction` gave: its `journal`,
+  its `scope`, and its `remainder` where it halted, written as an error's subterm is, a position in the expression the
+  receiver already holds, and `terminal` where it is one; and each completion marker as a `References.OfEnd` value,
+  its scope unset where it ends the whole stream, which marks an end and carries nothing else.
   `References.OfItem` holds either one. A `References.OfFrame` written before a frame was its journal, with `binds`
   and `assigns`, is refused where it is read.
   - Python: [REF-21: A frame's scope, remainder, journal and terminal mark](mbse:mbse-schemas/python3/tests/33_References.ipynb#REF-21) · TypeScript: [REF-21: A frame's scope, remainder, journal and terminal mark](mbse:mbse-schemas/typescript5/tests/33_References.ipynb#REF-21)
@@ -138,22 +138,30 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
 ## A transaction's stream of frames: `txn.exec`
 
 - Within a transaction, the transaction open executes what is left of a transaction's expression over input frames,
-  `txn.exec(frame, remainder, allow_write)`, and gives a stream of frames: a generator in Python, an observable in
-  TypeScript (`subscribe`, as RxJS takes one). Python's scope gives it, `with store.transaction() as txn:`;
+  `txn.exec(frame, remainder, allow_write)`, and gives a stream: a generator in Python, an observable in TypeScript
+  (`subscribe`, as RxJS takes one). What it takes and gives is visitors ([PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)), read through the
+  visitor protocol or the built-in serialization like any value. Python's scope gives it, `with store.transaction() as txn:`;
   TypeScript's gives it to the scope's function, named with a default so that the function declares no parameter,
   `store.transaction((txn: any = null) => { ... })`. `exec` opens and commits no transaction of its own: what it writes
-  commits with the scope, or is dropped where the scope raises. `frame` binds the symbols bound so far, by their
-  references, or is a stream of such frames, each executed as it arrives; `remainder` is a whole transaction, as
-  `store.transaction` takes it, or the `remainder` a halted frame carries. Each frame given carries `scope`, the id of
-  the input frame it descends from, and each input frame's frames end with its completion marker, `{"end": scope}`.
-  `store.transaction(spec)` is `txn.exec` over one empty frame, writing, collected
+  commits with the scope, or is dropped where the scope raises. `frame` is a `References.OfFrame` value, its journal's
+  symbols the symbols bound so far, by their references, built fluently (`store.References.OfFrame(...)`, or the callback
+  that builds one), read from the wire (`JSON.FromJSON`), or given by an `exec` before; or a stream of such frames, each
+  executed as it arrives. `remainder` is the visitor of the term of a `Mutations.OfTransaction` where execution starts;
+  the expression itself, or a callback building one, as `store.transaction` takes it, from its root; or None (null),
+  nothing, each frame given back as it is. Each frame given is a `References.OfFrame` value carrying `scope`, the id of
+  the input frame it descends from, and each input frame's frames end with its completion marker, a
+  `References.OfEnd` value of that scope. `store.transaction(spec)` is `txn.exec` over one empty frame, writing,
+  collected, its terminal frames left out
   ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308)).
   - Python: [EXE-01: The transaction open, `txn`, its `exec` writing over one empty input frame, is `store.transaction`](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-01) · TypeScript: [EXE-01: The transaction open, `txn`, its `exec` writing over one empty input frame, is `store.transaction`](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-01)
   - Python: [EXE-07: An input stream consumed as it arrives](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-07) · TypeScript: [EXE-07: An input stream consumed as it arrives](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-07)
 - With `allow_write` false, it reads what the store holds and writes nothing: a frame halts where a term would write,
-  or where nothing the store holds binds a symbol, and is given as bound so far with its `remainder`, a position in the
-  expression; `txn.exec(halted, halted.remainder, allow_write)`, with `allow_write` true, in the same transaction,
-  completes it, as a full run would. A partition keeps its join: a frame that halts within a branch has the rest of that
+  or where nothing the store holds binds a symbol, and is given as bound so far with its `remainder`, the subterm where
+  the rest begins. `Transactions.remainder(expression, subterm)` resolves it to the term there, in whatever copy of the
+  expression a layer holds, so that no one reads a subterm's text, and `Transactions.subterm(term)` and
+  `Transactions.expression(term)` say where a term is; the halted frame and that term given back,
+  `txn.exec(halted, Transactions.remainder(expression, subterm), allow_write)`, with `allow_write` true, in the same
+  transaction, complete it, as a full run would. A partition keeps its join: a frame that halts within a branch has the rest of that
   branch executed, writing, within the transaction, and joined. This is how a cache layer, a store given a layer below,
   reads what it holds and sends the rest below, with `allow_write` true there
   ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)).
@@ -163,11 +171,11 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   commits it, and what a transaction commits is gathered there, as a journal (`Changes.observe`, the follow). A
   frame's journal has the id of its position in the stream (`uid#n`).
   - Python: [EXE-08: A completion marker marks an end](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-08) · TypeScript: [EXE-08: A completion marker marks an end](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-08)
-- **A frame a term drops whose path changed something is terminal** (`frame.terminal`), a routing mark: every later
-  term and every layer below passes it through, uninterpreted, down to the layer that commits; no stream gives it to
-  the caller, but `txn.exec(frame, remainder, allow_write, terminal)` with `terminal` true, as a layer above asks, and
-  `store.transaction` does not return it. Its writes are in the committing layer's transaction already. A frame
-  dropped whose path changed nothing is dropped.
+- **A frame a term drops whose path changed something is terminal** (its value's `terminal`), a routing mark: every
+  later term and every layer below passes it through, uninterpreted, down to the layer that commits. `txn.exec` gives
+  it, as it gives every frame: the outermost caller leaves it out, as `store.transaction` does, which does not return
+  it, and a layer above passes it down. Its writes are in the committing layer's transaction already. A frame dropped
+  whose path changed nothing is dropped.
   - Python: [EXE-10: A terminal frame](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-10) · TypeScript: [EXE-10: A terminal frame](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-10)
   - Python: [BLW-09: The completeness rule](mbse:mbse-schemas/python3/tests/36_Below.ipynb#BLW-09) · TypeScript: [BLW-09: The completeness rule](mbse:mbse-schemas/typescript5/tests/36_Below.ipynb#BLW-09)
 - **A layer of your own interprets with a class of its own.** A store kept elsewhere than in memory, a database's, is

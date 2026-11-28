@@ -2348,8 +2348,9 @@ export class Store extends Proxies.OfStore {
 
   /** Executes a transaction (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)): a `Mutations.OfTransaction`, or a callback
    * building one, its root term given through `mutations`. Every write it makes is held apart until it ends, and dropped
-   * where it throws. Gives the frames its chain of terms ends with, each the objects its symbols bind, by symbol
-   * (`Transactions.Frame`): its transaction's `exec` over one input frame, empty, writing, collected. Where a term fails
+   * where it throws. Gives the frames its chain of terms ends with, each the objects its symbols bind, by symbol, by
+   * their references, each its journal, with its `errors`: its transaction's `exec` over one input frame, empty,
+   * writing, collected, the outermost caller, which leaves out each terminal frame. Where a term fails
    * to process a frame, the frame is annotated with the error (its `errors`) and the others go on; then nothing is
    * written, and the error that arose first is thrown, its `frames` every frame, those annotated among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
    *
@@ -2361,13 +2362,16 @@ export class Store extends Proxies.OfStore {
   transaction(spec: unknown): any {
     if (Proxies._isFunction(spec) && spec.length === 0) return this._scope(spec as (txn: unknown) => unknown); // (98)
     const transaction = this.expressed(spec);
-    const frames: Transactions.Frame[] = [];
+    const frames: Transactions._Frame[] = [];
     try {
       this._scope((open) => {
         this._proposals!.expression = transaction; // what its record gives (Provenance)
         let failure: { error: unknown } | null = null;
-        open.exec(new Transactions.Frame(), transaction, true).subscribe({
-          next: (item) => { if (item instanceof Transactions.Frame) frames.push(item); },
+        open.exec((f: any) => f, transaction, true).subscribe({ // one empty input frame
+          next: (item) => { // a frame's, as its exec keeps it; a marker's, none; terminal ones left out
+            const given = open._made.get(item);
+            if (given !== undefined && !given.terminal) frames.push(given);
+          },
           error: (error) => { failure = { error }; },
         });
         if (failure !== null) throw (failure as { error: unknown }).error;

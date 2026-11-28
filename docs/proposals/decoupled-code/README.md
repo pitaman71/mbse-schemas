@@ -312,6 +312,17 @@ passing both gates at 100%. `Store.exec` (0.31.0) has landed.
    whose spec fails on what it holds, for the layer below to decide; its copy follows what is committed, applying
    the journals of the frames that come back, terminal ones among them, and the layer below's commit, which it
    follows. Built in 0.38.0.
+4. **`txn.exec` takes and gives visitors, and no `terminal` parameter**, as the user decided (2026-11-28): "In `exec`
+   `frame` and `remainder` should be `Visitor`, not `Any`", and "`terminal` is now a property on `frame` so why pass
+   it separately?". `txn.exec(frame, remainder, allow_write)`: `frame` a `References.OfFrame` value, built fluently or
+   read from the wire alike, or a stream of them; `remainder` the visitor of the term of a `Mutations.OfTransaction`
+   where execution starts, the expression itself, or none; it gives `References.OfFrame` values and a
+   `References.OfEnd` value for each end, and every frame, terminal ones included, which the outermost caller,
+   `store.transaction`, leaves out, and a layer above passes down. `Transactions.Frame` and `Transactions.Remainder`
+   are private, what a transaction keeps of the values its `exec` gave ([PRI-044: schema-governed data, else private bespoke structures](https://github.com/pitaman71/mbse-basis/blob/main/docs/PRINCIPLES.md#PRI-044)); a frame's `remainder` on the
+   wire is resolved to the term in a layer's own copy of the expression by `Transactions.remainder`, and
+   `Transactions.subterm` and `Transactions.expression` say where a term is. Built in 0.39.0, which item 3's
+   `Transactions.Frame` and "the outermost stream does not give it" read through.
 
 ## Questions for the user
 

@@ -48,8 +48,11 @@ def entries(schema: Any, obj: Any, adjacency: str) -> list[dict[str, Any]]:
 
 
 def journal(store: Any, frame: Any) -> dict[str, Any]:
-    """A frame's journal, a `Changes.Transaction`, as plain data (CAP-318)."""
-    return Plain.ToPlain(store)(store.registered("Changes.Transaction"), frame.journal)
+    """A frame's journal, a `Changes.Transaction`, as plain data (CAP-318): of a frame `store.transaction` gave, a
+    mapping, or of a `References.OfFrame` value `txn.exec` gave."""
+    if isinstance(frame, dict):
+        return Plain.ToPlain(store)(store.registered("Changes.Transaction"), frame.journal)
+    return Plain.ToPlain(store)(frame.as_schema(), frame)["journal"]
 
 
 def properties_of(store: Any, frame: Any) -> dict[str, dict[str, Any]]:

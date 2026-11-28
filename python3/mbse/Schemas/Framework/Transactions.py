@@ -27,17 +27,23 @@ by symbol. A spec holds where the entries it inserts are held and those it remov
 where every link and property the removal gives agrees with it, so that run again, a spec that removes writes nothing.
 
 Within a transaction, `with store.transaction() as txn:`, the transaction open (`Transaction`, a first piece of [the
-transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md)) executes the suffix of a transaction's expression, a `Remainder`, over input frames with
-`txn.exec(frame, remainder, allow_write)`, giving a stream of frames, a generator, and opening and committing no
-transaction of its own ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308); [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)): each frame
-carries the id of its input frame, `scope`, and each input frame's frames end with its completion marker,
-`{"end": scope}`, which marks the end and nothing else. Each frame given back is its journal, a
-`Changes.Transaction`: its bindings, each object by its reference, and what its path's clauses referenced or changed, read or
-written ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318), `Frame`). Writing, it interprets the expression fully; `store.transaction(spec)` collects its stream over one
-empty frame. Read-only, it interprets over what the store holds, writing nothing: where it holds nothing to bind a
-symbol, or a term would write, the frame halts, given as bound so far, carrying its `remainder`; the same transaction
-completes it, writing, as the loopback of a store with no layer below. A partition keeps its join: the rest of a branch
-a frame halted in is executed by the loopback, within the transaction. All of it commits, or is dropped, with the scope.
+transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md)) executes the suffix of a transaction's expression over input frames with
+`txn.exec(frame, remainder, allow_write)`, giving a stream, a generator, and opening and committing no transaction of
+its own ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308); [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). What passes is visitors, as [PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)
+has it: `frame` a `References.OfFrame` value, built fluently or read from the wire alike, or a stream of them;
+`remainder` the term of a `Mutations.OfTransaction` where execution starts, the suffix of the expression whose root
+is yet to be executed, the expression itself from its root, or None, nothing. The stream gives `References.OfFrame`
+values, each carrying the id of its input frame, `scope`, and each input frame's end with its completion marker, a
+`References.OfEnd` value of that scope, which marks the end and nothing else. Each frame given is its journal, a
+`Changes.Transaction`: its bindings, each object by its reference, and what its path's clauses referenced or changed,
+read or written ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)). Writing, it interprets the expression fully; `store.transaction(spec)`
+collects its stream over one empty frame, leaving out the terminal ones. Read-only, it interprets over what the store
+holds, writing nothing: where it holds nothing to bind a symbol, or a term would write, the frame halts, given as
+bound so far, its `remainder` the subterm where the rest begins, which `remainder(transaction, subterm)` resolves to
+the term there; the same transaction completes it, given it and that term, writing, as the loopback of a store with no
+layer below. A partition keeps its join: the rest of a branch a frame halted in is executed by the loopback, within the
+transaction. All of it commits, or is dropped, with the scope. `subterm(term)` and `expression(term)` say where a
+term is, as the wire writes it, and in what expression.
 
 A symbol of a meta-schema (`store.Schemas.OfObject`, ...) binds schema objects: a module's `install(txn)` upserts its
 schemas, each found by its name, so that a transaction defines and extends schemas (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)).
@@ -54,6 +60,7 @@ from __future__ import annotations
 import abc
 import contextlib
 import itertools
+import re
 import weakref
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
@@ -64,12 +71,12 @@ from typing import Any
 from . import Errors, Plain, Proxies
 from . import Schemas as S
 
-__all__ = ["Frame", "FrameError", "InMemory", "Interpreter", "Refused", "Remainder", "Transaction", "single"]
+__all__ = ["FrameError", "InMemory", "Interpreter", "Refused", "Transaction", "expression", "remainder", "single", "subterm"]
 
 
 def _recorded(store: Any, symbols: Mapping[str, Any], spec: Any) -> dict[str, list[Any]]:
     """The mutations a spec's callback records over a frame of `symbols`, by symbol (a `Mutations.OfPattern`)."""
-    frame = _Frame(store, symbols)
+    frame = _SpecFrame(store, symbols)
     store._recording += 1
     try:
         Proxies._visit(spec, frame)
@@ -87,7 +94,7 @@ def _definition(store: Any, schema: Any, spec: Any) -> _Recorder:
     return recorder
 
 
-class _Frame(Proxies._Unassignable):
+class _SpecFrame(Proxies._Unassignable):
     """The frame a spec is written over: its members are the pattern's symbols, each the recording visitor of the
     object it binds."""
 
@@ -539,14 +546,15 @@ class FrameError:
     error: BaseException | None = field(default=None, compare=False, repr=False)
 
 
-class Remainder:
-    """The suffix of a transaction's expression yet to be executed over a frame ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)):
-    the term at `at`, its path in the expression's wire form (`("mutations", 0, "map", "then", 0, "update")`, which
-    `subterm` writes `$.mutations[0].map.then[0].update`), and the terms after it in its chain, through `then`, to the
-    end of the transaction, or of the branch it is in. A position in `transaction`, the original expression, not a copy
-    of it: as it is a suffix, no rewrite is required. Where a frame halts within a term, a map that bound some of its
-    symbols and not the rest, the term is the remainder's first, and the frame binds those symbols: executed again over
-    it, the term binds the rest, as a term binds only the symbols its frame does not."""
+class _Remainder:
+    """Private to the interpreters: the suffix of a transaction's expression yet to be executed over a frame ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)),
+    what `txn.exec` resolves the term it is given to (`_located`): the term at `at`, its path in the expression's wire
+    form (`("mutations", 0, "map", "then", 0, "update")`, which `subterm` writes `$.mutations[0].map.then[0].update`),
+    and the terms after it in its chain, through `then`, to the end of the transaction, or of the branch it is in; at
+    `()`, nothing. A position in `transaction`, the original expression, not a copy of it: as it is a suffix, no rewrite
+    is required. Where a frame halts within a term, a map that bound some of its symbols and not the rest, the term is
+    the remainder's first, and the frame binds those symbols: executed again over it, the term binds the rest, as a term
+    binds only the symbols its frame does not."""
 
     __slots__ = ("transaction", "at")
 
@@ -555,22 +563,108 @@ class Remainder:
 
     @property
     def subterm(self) -> str:
-        """Where the remainder starts, as `FrameError.subterm` writes it; `$` for an expression of no term."""
+        """Where the remainder starts, as `FrameError.subterm` writes it; `$` for nothing."""
         return Errors.path(*self.at)
 
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, Remainder) and other.transaction is self.transaction and other.at == self.at
 
-    def __hash__(self) -> int:
-        return hash(self.at)
-
-    def __repr__(self) -> str:
-        return f"<remainder {self.subterm}>"
+_STEP = re.compile(r"\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\]")  # a term's steps: adjacencies, kinds and indexes
+_TERMS = {"map", "reduce", "partition", "update", "upsert"}
 
 
-class Frame(dict[str, Any]):
-    """A frame: the objects its symbols bind, by symbol; and its `errors`, each what failed as a term processed it
-    ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)), none where none did.
+def _at(subterm: str) -> tuple[str | int, ...]:
+    """The position a subterm names, `$.mutations[0].map.then[0].update`, the inverse of `Errors.path`; refused
+    (`ValueError`) where it is no subterm."""
+    steps: list[str | int] = []
+    rest = subterm[1:] if subterm.startswith("$") else None
+    while rest:
+        match = _STEP.match(rest)
+        if match is None:
+            break
+        name, index = match.groups()
+        steps.append(name if name is not None else int(index))
+        rest = rest[match.end():]
+    if rest is None or rest or Errors.path(*steps) != subterm:
+        raise ValueError(f"not a subterm: {subterm!r}")
+    return tuple(steps)
+
+
+def remainder(transaction: Any, subterm: str | None) -> Any:
+    """The remainder a subterm names in `transaction`, a `Mutations.OfTransaction`: the visitor of the term it starts
+    at, what `txn.exec` takes. `subterm` is where a frame halted, as `References.OfFrame`'s `remainder` writes it
+    (`$.mutations[0].map.then[0].update`), so that a layer given a frame resolves it in its own copy of the expression,
+    whose positions are the same, and no one reads a subterm's text; `$` is the expression itself, executed from its
+    root; None, where a frame is complete, is None, nothing to execute. Refused (`ValueError`) where it names no term of
+    the expression."""
+    if subterm is None:
+        return None
+    at, target = _at(subterm), Proxies._durable(transaction)
+    if not at:
+        return target
+    try:
+        term = _term_at(target, at)
+        where = _located(Proxies._store_of(target), term)
+    except (AttributeError, IndexError, TypeError, ValueError):
+        where = None
+    if where is None or where[0] is not target or where[1] != at:
+        raise ValueError(f"{subterm} names no term of the transaction's expression")
+    return term
+
+
+def _located(store: Any, term: Any) -> tuple[Any, tuple[str | int, ...]]:
+    """Where a term is: the `Mutations.OfTransaction` it is of, and its path in that expression's wire form, found by the
+    entries that link it, each relation of the expression to the term before it; a whole transaction is at its root
+    term, `()` where it has none. Refused where it is no term, or of no transaction."""
+    target = Proxies._durable(term)
+    schema = target.as_schema() if isinstance(target, Proxies._ObjectData) else None
+    name = None if schema is None else store.name_of(schema)
+    if name == "Mutations.OfTransaction":
+        root = _next(target, "mutations")
+        return target, () if root is None else ("mutations", 0, _kind(store, root))
+    if name is None or not name.startswith("Mutations.Of") or _kind(store, target) not in {*_TERMS, "branch"}:
+        raise TypeError("txn.exec takes a remainder: a term of a transaction's expression, the expression, a callback "
+                        f"building one, or None, not {term!r}")
+    steps: list[str | int] = []
+    links = (("Mutations.HasRoot", "term", "transaction", "mutations"), ("Mutations.Then", "next", "term", "then"),
+             ("Mutations.Otherwise", "next", "partition", "none"), ("Mutations.Branching", "branch", "partition",
+                                                                       "branches"))
+    while True:
+        found = [(adjacency, getattr(entry, before)) for relation, me, before, adjacency in links
+                 for entry in Proxies._table(target, id(store.registered(relation)), store).values()
+                 if Proxies._durable(getattr(entry, me)) is target]
+        if not found:
+            raise ValueError("a remainder is a term of a transaction's expression, and this one is of none")
+        adjacency, parent = found[0]
+        parent = Proxies._durable(parent)
+        if adjacency == "branches":
+            steps[:0] = ["branches", [Proxies._durable(e.branch) for e in parent.branches].index(target)]
+        else:
+            steps[:0] = [adjacency, 0, _kind(store, target)]
+        if adjacency == "mutations":
+            return parent, tuple(steps)
+        target = parent
+
+
+def subterm(term: Any) -> str:
+    """Where a term is in the transaction's expression it is of, as the wire writes it and `remainder` reads it,
+    `$.mutations[0].map.then[0].update`; `$` for the expression itself."""
+    target = Proxies._durable(term)
+    store = Proxies._store_of(target)
+    transaction, at = _located(store, target)
+    return "$" if transaction is target else Errors.path(*at)
+
+
+def expression(term: Any) -> Any:
+    """The transaction's expression, a `Mutations.OfTransaction`, that a term is of; the expression itself for one."""
+    target = Proxies._durable(term)
+    return _located(Proxies._store_of(target), target)[0]
+
+
+class _Frame(dict[str, Any]):
+    """A frame, as the interpreters keep it, private to them ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): what `txn.exec` takes and gives is
+    `References.OfFrame` values, and what it keeps of each it gave is this, so that one given back to it within the
+    transaction is resumed as it was, a counted object it binds among it (`Transaction._made`). The objects its symbols
+    bind, by symbol; and its `errors`, each what failed as a term processed it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)),
+    none where none did. `store.transaction` gives these, each a mapping of its symbols to their objects' references.
 
     One `store.transaction` or `txn.exec` gives back is its `journal` ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318),
     as the user decided: "frames contained journals which contained changes"): a `Changes.Transaction`, a value that
@@ -588,18 +682,18 @@ class Frame(dict[str, Any]):
     error annotated on the frame.
 
     One `txn.exec` gives also carries `scope`, the id of the input frame it descends from, and, where it halted
-    unfinished, its `remainder`, the suffix of the expression yet to be executed over it (`Remainder`); None where it
+    unfinished, its `remainder`, the suffix of the expression yet to be executed over it (`_Remainder`); None where it
     is complete. Given to `txn.exec`, a frame's `scope` is its id, where it has one. A frame the interpreter makes as it
     walks the terms binds the objects themselves, and carries no journal.
 
     A frame a term drops (a map whose spec fails, a reduce or a partition discarding it) whose path changed anything is
     `terminal`, a routing mark: every later term and every layer below passes it through, uninterpreted, down to the
-    layer that commits; no stream gives it to the caller, and `store.transaction` does not return it. Its writes are in
-    the committing layer's transaction already, which commits them; its journal is not what commits. A frame dropped
-    whose path changed nothing is dropped."""
+    layer that commits. `txn.exec` gives it, as it gives every frame; the outermost caller, `store.transaction`, leaves
+    it out, and a layer above passes it down. Its writes are in the committing layer's transaction already, which
+    commits them; its journal is not what commits. A frame dropped whose path changed nothing is dropped."""
 
     def __init__(self, bound: Mapping[str, Any] | None = None, errors: Iterable[FrameError] = (),
-                 remainder: Remainder | None = None, scope: str | None = None, journal: Any = None,
+                 remainder: _Remainder | None = None, scope: str | None = None, journal: Any = None,
                  terminal: bool = False):
         super().__init__(bound or {})
         self.errors: list[FrameError] = list(errors)
@@ -634,6 +728,32 @@ class Refused:
         return "<refused: a counted object>"
 
 
+_REFUSALS: dict[str, type[Exception]] = {"ValueError": ValueError, "TypeError": TypeError, "LookupError": LookupError}
+
+
+def _refusal(kind: str, message: str) -> Exception:
+    """The error an annotation read from a frame's value stands for, raised where the scope commits nothing: of the kind
+    it names, where it is one the framework raises (`ValueError`, `TypeError`, `LookupError`), else `RuntimeError`."""
+    return _REFUSALS.get(kind, RuntimeError)(message)
+
+
+def _frame_of(store: Any, plain: Mapping[str, Any], transaction: Any = None) -> _Frame:
+    """The frame a `References.OfFrame` value is, from its plain form, as `store`'s: its bindings, its journal's
+    symbols, each by its reference; its errors, each standing for an error of its kind (`_refusal`); its scope; whether
+    it is terminal; its journal; and, where `transaction` is the expression it was executed over, its remainder in
+    it."""
+    from . import Changes
+
+    held = plain.get("journal")
+    journal = None if held is None else Plain.FromPlain(store)(store.registered("Changes.Transaction"), held)
+    errors = [FrameError(e.get("subterm", "$"), e.get("kind", ""), e.get("message", ""),
+                         _refusal(e.get("kind", ""), e.get("message", ""))) for e in plain.get("errors", [])]
+    rest = plain.get("remainder")
+    return _Frame({} if journal is None else Changes._bindings(journal), errors,
+                  None if rest is None or transaction is None else _Remainder(transaction, _at(rest)),
+                  plain.get("scope"), journal, bool(plain.get("terminal")))
+
+
 class _Uncommitted(Exception):
     """A transaction a frame of which is annotated with an error: dropped, whole (CAP-124)."""
 
@@ -646,7 +766,7 @@ class _Absent(Exception):
     """A frame's reference that designates nothing the layer holds."""
 
 
-def _raised(frames: list[Frame]) -> list[Frame]:
+def _raised(frames: list[_Frame]) -> list[_Frame]:
     """`frames`, where none is annotated with an error; else the first error annotated is raised, the one that arose
     first, as it arose, its `frames` all the frames, those annotated among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309))."""
     failed = next((frame for frame in frames if frame.errors), None)
@@ -658,7 +778,7 @@ def _raised(frames: list[Frame]) -> list[Frame]:
     return frames
 
 
-def _execute(store: Any, transaction: Any) -> list[Frame]:
+def _execute(store: Any, transaction: Any) -> list[_Frame]:
     """Executes a transaction's expression over the store, sequentially, by its interpreter (`Interpreter._execute`):
     the library's own (a decoder's, a cache layer's applying what the layer below changed). A store standing in for
     another, which reads and writes through it, as a test's recorder does, is interpreted as itself."""
@@ -669,20 +789,18 @@ def _execute(store: Any, transaction: Any) -> list[Frame]:
 
 
 def _expression(store: Any, given: Any) -> Any:
-    """What `txn.exec` is given to execute, as an expression: a callback building one, built as an expression is,
-    outside the transaction (94), given the store's schemas by name (`Builders.Store.expressed`); else as it is."""
+    """What `txn.exec` is given to execute, as an expression or a term: a callback building one, built as an expression
+    is, outside the transaction (94), given the store's schemas by name (`Builders.Store.expressed`); else as it is."""
     from . import Builders
 
     return store.expressed(given) if Builders._is_function(given) else Proxies._durable(given)
 
 
-def _remainder(store: Any, transaction: Any) -> Remainder:
-    """What `txn.exec` is given to execute: a remainder as it is, or a whole transaction's expression, from its root
-    term; at `()` where it has none."""
-    if isinstance(transaction, Remainder):
-        return transaction
-    root = _next(transaction, "mutations")
-    return Remainder(transaction, () if root is None else ("mutations", 0, _kind(store, root)))
+def _remainder(store: Any, given: Any) -> _Remainder:
+    """What `txn.exec` is given to execute, as the interpreters keep it: the term a visitor is of, where it is in its
+    expression (`_located`); a whole transaction's expression from its root term, at `()` where it has none; None,
+    nothing, at `()`."""
+    return _Remainder(None, ()) if given is None else _Remainder(*_located(store, given))
 
 
 def _term_at(transaction: Any, at: tuple[str | int, ...]) -> Any:
@@ -726,7 +844,7 @@ def _chain(term: Any) -> tuple[Any, ...]:
     return tuple(terms)
 
 
-def _on(frames: list[Frame], origin: Frame, term: Any = None, changed: bool = False) -> list[Frame]:
+def _on(frames: list[_Frame], origin: _Frame, term: Any = None, changed: bool = False) -> list[_Frame]:
     """`frames`, made of `origin` by `term`, each with `origin`'s path and, where given, `term` after it; each having
     changed something where `origin` had, or `term` changed something making them (`changed`)."""
     trail = origin._trail if term is None else (*origin._trail, term)
@@ -735,7 +853,7 @@ def _on(frames: list[Frame], origin: Frame, term: Any = None, changed: bool = Fa
     return frames
 
 
-def _terminal(frames: list[Frame], changed: bool = False) -> list[Frame]:
+def _terminal(frames: list[_Frame], changed: bool = False) -> list[_Frame]:
     """Of `frames`, which a term drops, those whose path changed anything, or that the term changed something
     processing (`changed`), marked terminal: passed through by every later term and layer, down to the layer that
     commits, and given to no caller. The rest are dropped."""
@@ -766,37 +884,68 @@ class Transaction:
 
     def __init__(self, interpreter: Interpreter, life: Any):
         self._interpreter, self._life = interpreter, life
-        self._given: list[Frame] = []  # every frame its `exec` gave, in order
+        self._given: list[_Frame] = []  # every frame its `exec` gave, in order
+        self._made: dict[int, tuple[Any, _Frame]] = {}  # by the id of each value its `exec` gave: it, and its frame
         self._count = 0  # how many items its `exec` gave, frames and markers: the next one's position
 
-    def exec(self, frame: Any, remainder: Any, allow_write: bool, terminal: bool = False) -> Iterator[Any]:
+    def exec(self, frame: Any, remainder: Any, allow_write: bool) -> Iterator[Any]:
         """Executes the suffix of a transaction's expression over input frames, within this transaction, giving a
-        stream of frames, a generator ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308), [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)).
-        It opens and commits no transaction of its own.
+        stream, a generator ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308), [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)).
+        It opens and commits no transaction of its own. What it takes and gives is visitors ([PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)).
 
-        `frame` is the current execution frame, the symbols bound so far, each by its reference, a schema object as
-        itself (`Frame`, or any mapping); or a stream of them, an iterable each item of which is taken as it arrives.
-        `remainder` is what is yet to be executed: a `Remainder`, as a frame that halted carries it, or a whole
-        transaction, as `store.transaction` takes it. Where `allow_write` is true, the expression is interpreted fully,
-        writing; where false, read-only, over what the store holds: where it holds nothing to bind a symbol, or a term
-        would write, the frame halts, and is given as bound so far, carrying its `remainder`, which
-        `txn.exec(halted, halted.remainder, True)` completes, in the same transaction, a counted object it binds among
-        it. A partition keeps its join: a frame that halts within one of its branches, the rest of that branch alone is
-        executed below it, by the loopback, this store having no layer below, writing within this transaction, and what
-        each branch ends with is joined.
+        `frame` is the current execution frame, a `References.OfFrame` value: its journal's symbols the symbols bound
+        so far, each by its reference, a schema object's a `References.OfSchema`, built fluently
+        (`store.References.OfFrame(lambda f: f.journal(...))`, or the callback itself), read from the wire
+        (`Plain.FromPlain`, `JSON.FromJSON`), or given by an `exec` before; or a stream of them, an iterable each item of
+        which is taken as it arrives. `remainder` is the visitor of the term where execution starts, of a
+        `Mutations.OfTransaction`: the suffix of the expression whose root is yet to be executed, which `remainder`
+        resolves from where a frame halted; the expression itself, from its root, or a callback building one, as
+        `store.transaction` takes it; or None, nothing, each frame given back as it is. Where `allow_write` is true, the
+        expression is interpreted fully, writing; where false, read-only, over what the store holds: where it holds
+        nothing to bind a symbol, or a term would write, the frame halts, and is given as bound so far, carrying its
+        `remainder`, which `txn.exec(halted, Transactions.remainder(expression, ...), True)` completes, in the same
+        transaction, a counted object it binds among it. A partition keeps its join: a frame that halts within one of
+        its branches, the rest of that branch alone is executed below it, by the loopback, this store having no layer
+        below, writing within this transaction, and what each branch ends with is joined.
 
-        Each input frame gives the frames made of it, each its journal (CAP-318), carrying its `scope`, the input frame's
-        id (its own `scope`, else its position in the stream, `"0"`, `"1"`, ...), then the completion marker
-        `{"end": scope}`; the stream ends where the generator does. A terminal frame, dropped where its path changed
-        something, is given only where `terminal` is true, as a layer above asks for it; one given is passed through,
-        uninterpreted. An error a term meets is annotated on the frame it processed (CAP-309); an error of no one frame
-        is raised."""
-        return self._interpreter.exec(self, frame, remainder, allow_write, terminal)
+        Each input frame gives the frames made of it, each a `References.OfFrame` value, its journal (CAP-318),
+        carrying its `scope`, the input frame's id (its own `scope`, else its position in the stream, `"0"`, `"1"`,
+        ...), then its completion marker, a `References.OfEnd` value of that scope; the stream ends where the
+        generator does. Every frame is given, a terminal one among them, dropped where its path changed something: the
+        outermost caller leaves it out, as `store.transaction` does, and a layer above passes it down; one given is
+        passed through, uninterpreted. An error a term meets is annotated on the frame it processed (CAP-309); an error
+        of no one frame is raised."""
+        return self._interpreter.exec(self, frame, remainder, allow_write)
 
     def _open(self) -> None:
         """Refuses a transaction that has ended."""
         if self._life.ended:
             raise ValueError("a transaction's exec runs within it: this one has ended (store.transaction)")
+
+    def _give(self, store: Any, frame: _Frame) -> Any:
+        """A frame its `exec` gives, as its `References.OfFrame` value (`References.of`), kept so that given back to it,
+        it is taken as it was."""
+        from . import References
+
+        value = References.of(store, frame)
+        self._given.append(frame)
+        self._made[id(value)] = (value, frame)
+        return value
+
+    def _taken(self, store: Any, given: Any) -> _Frame:
+        """An input frame, a `References.OfFrame` value, or a callback building one: one its `exec` gave, as it was;
+        else as its plain form reads (`_frame_of`)."""
+        from . import Builders
+
+        value = store.References.OfFrame(given) if Builders._is_function(given) else given
+        held = self._made.get(id(value))
+        if held is not None:
+            return held[1]
+        target = Proxies._durable(value)
+        if not (isinstance(target, Proxies._RecordData) and target._schema is store.registered("References.OfFrame")):
+            raise TypeError("txn.exec takes frames, each a References.OfFrame value or a callback building one, not "
+                            f"{given!r}")
+        return _frame_of(store, Plain.ToPlain(store)(target._schema, target))
 
     def _raise(self) -> None:
         """At the end of its scope: the first error annotated on a frame its `exec` gave, raised (`_raised`)."""
@@ -811,8 +960,8 @@ class _Run:
     def __init__(self, transaction: Any, write: bool, scope: str | None, sent: Any = None):
         self.transaction, self.write, self.scope = transaction, write, scope
         self.sent = itertools.count() if sent is None else sent
-        self.failed: list[Frame] = []
-        self.halted: list[Frame] = []
+        self.failed: list[_Frame] = []
+        self.halted: list[_Frame] = []
 
     def arm(self) -> _Run:
         """The run of a branch of a partition: its own halted frames, which the partition joins; the rest shared."""
@@ -820,8 +969,8 @@ class _Run:
         run.failed = self.failed
         return run
 
-    def halt(self, frame: Frame, at: tuple[str | int, ...]) -> None:
-        frame.remainder = Remainder(self.transaction, at)
+    def halt(self, frame: _Frame, at: tuple[str | int, ...]) -> None:
+        frame.remainder = _Remainder(self.transaction, at)
         self.halted.append(frame)
 
 
@@ -962,7 +1111,7 @@ def _writes_schemas(store: Any, transaction: Any) -> bool:
     """Whether an expression writes schemas: an upsert or an update of it binds a symbol of a meta-schema. A cache
     layer runs such a transaction, an install, itself, after the layer below has, as a store with no layer below
     does."""
-    terms = [_next(transaction, "mutations")]
+    terms = [] if transaction is None else [_next(transaction, "mutations")]
     while terms:
         term = terms.pop()
         if term is None:
@@ -1194,65 +1343,66 @@ class Interpreter(abc.ABC):
 
     # --- The stream ---
 
-    def exec(self, txn: Transaction, frame: Any, remainder: Any, allow_write: bool,
-             terminal: bool = False) -> Iterator[Any]:
-        """`txn.exec`: the stream of the frames `remainder`, a `Remainder`, a whole transaction's expression or a
-        callback building one (`Builders.Store.expressed`), makes of `frame`, a frame or a stream of them, within
-        `txn`; terminal frames among them where `terminal` asks for them."""
-        return self._exec(txn, frame, _remainder(self.store, _expression(self.store, remainder)), allow_write, terminal)
+    def exec(self, txn: Transaction, frame: Any, remainder: Any, allow_write: bool) -> Iterator[Any]:
+        """`txn.exec`: the stream of the frames `remainder`, the visitor of a term, a whole transaction's expression, a
+        callback building one (`Builders.Store.expressed`) or None, makes of `frame`, a `References.OfFrame` value or a
+        stream of them, within `txn`."""
+        return self._exec(txn, frame, _remainder(self.store, _expression(self.store, remainder)), allow_write)
 
-    def _exec(self, txn: Transaction, given: Any, remainder: Remainder, write: bool,
-              terminal: bool = False) -> Iterator[Any]:
+    def _exec(self, txn: Transaction, given: Any, remainder: _Remainder, write: bool) -> Iterator[Any]:
         """`txn.exec`'s stream ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)), within the transaction `txn` holds: each input frame, as it
-        arrives, extended through `remainder`, its frames given as they are made of it, then `{"end": scope}`, `scope` its
-        id, which marks the end and carries nothing else. Each given back is its journal (CAP-318, `_given_back`), whose
-        id is the transaction's uid and the frame's position in the stream, carries its input frame's id, `scope`, and,
-        where it halted read-only, its `remainder`. A terminal frame (`Frame`) is given only where `terminal` asks for
-        it, as a layer above does; an input frame that is terminal is passed through, uninterpreted. What a frame changed
-        is in the layer's transaction, which commits it. An error a term meets processing a frame is annotated on it
-        (CAP-309). An error of no one frame is raised, its `frames` every frame the transaction gave, and those made of
-        the input frame it arose processing."""
-        inputs = [given] if isinstance(given, Mapping) else given  # a frame, or a stream of them, consumed as it arrives
-        made: list[Frame] = []
+        arrives, taken as the interpreter binds (`Transaction._taken`), extended through `remainder`, its frames given as
+        they are made of it, each a `References.OfFrame` value (`Transaction._give`), then a `References.OfEnd` value of
+        its scope, its id, which marks the end and carries nothing else. Each given back is its journal (CAP-318,
+        `_given_back`), whose id is the transaction's uid and the frame's position in the stream, carries its input
+        frame's id, `scope`, and, where it halted read-only, its `remainder`. A terminal frame is given too; an input
+        frame that is terminal is passed through, uninterpreted. What a frame changed is in the layer's transaction,
+        which commits it. An error a term meets processing a frame is annotated on it (CAP-309). An error of no one
+        frame is raised, its `frames` every frame the transaction gave, and those made of the input frame it arose
+        processing."""
+        from . import Builders
+
+        store = self.store
+        one = Builders._is_function(given) or isinstance(Proxies._deref(given), Proxies._RecordData)
+        inputs = [given] if one else given  # a frame, or a stream of them, consumed as it arrives
+        made: list[_Frame] = []
         try:
-            for index, frame in enumerate(inputs):
+            for index, value in enumerate(inputs):
                 txn._open()
-                scope = str(index) if getattr(frame, "scope", None) is None else frame.scope
-                if getattr(frame, "terminal", False):  # a routing mark, passed through
-                    ahead = [Frame(dict.items(frame), frame.errors, frame.remainder, scope, frame.journal, True)]
+                frame = txn._taken(store, value)
+                scope = str(index) if frame.scope is None else frame.scope
+                if frame.terminal:  # a routing mark, passed through
+                    ahead = [_Frame(dict.items(frame), frame.errors, frame.remainder, scope, frame.journal, True)]
                 else:
                     with self.savepoint():
                         ahead = self._extended(remainder, frame, write, scope, made)
                 made = []
                 for item in ahead:
-                    if item.terminal and not terminal:
-                        continue
                     if item.journal is not None:
-                        item.journal = _identified(self.store, item.journal, f"{self.uid()}#{txn._count}")
+                        item.journal = _identified(store, item.journal, f"{self.uid()}#{txn._count}")
                     txn._count += 1
-                    txn._given.append(item)
-                    yield item
+                    yield txn._give(store, item)
                 txn._count += 1
-                yield {"end": scope}
+                yield store.References.OfEnd(lambda e, s=scope: e.scope(s))
         except Exception as error:
             error.frames = txn._given + made  # type: ignore[attr-defined]
             raise
 
-    def _extended(self, remainder: Remainder, frame: Mapping[str, Any], write: bool, scope: str,
-                  made: list[Frame]) -> list[Frame]:
+    def _extended(self, remainder: _Remainder, frame: Mapping[str, Any], write: bool, scope: str,
+                  made: list[_Frame]) -> list[_Frame]:
         """The frames given back of one input frame, extended through `remainder`; `made` gathers them as made, for an
         error raised after."""
         made += self._one(remainder, frame, write, scope)
         return self._given_back(made, scope)
 
-    def _execute(self, transaction: Any) -> list[Frame]:
+    def _execute(self, transaction: Any) -> list[_Frame]:
         """Executes a transaction's expression over the layer, sequentially (object identity 85 to 89 in [FEA-030: clean mutation-based transactional API](mbse:mbse-basis/docs/features/FEA-030.md)): its
         stream starts as one frame, empty, which its root term transforms and passes on through `then`, within a
         savepoint of the transaction open. Gives the frames its chain ends with, as bound. Where a frame is annotated
         with an error, it writes nothing and raises the first error annotated (`_raised`)."""
         return _raised(self._frames(transaction))
 
-    def _frames(self, transaction: Any) -> list[Frame]:
+    def _frames(self, transaction: Any) -> list[_Frame]:
         """The frames a transaction's expression gives, raising nothing for an error a term meets processing a frame:
         that frame is annotated with it, as bound as it was, and the others go on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Gives the frames
         its chain ends with, then those annotated, in the order their errors arose; where one is, its writes are
@@ -1260,13 +1410,13 @@ class Interpreter(abc.ABC):
         before it runs, is raised, its `frames` none; one raised at the commit, which no frame made, is raised as it
         is, its `frames` all the frames, none annotated. What `txn.exec` gives, as a stream, is `_exec`'s."""
         root = _next(transaction, "mutations")
-        made: list[Frame] = []
+        made: list[_Frame] = []
         try:
             if root is not None:
                 _check(self.store, root, set())
             with self.savepoint():
                 run = _Run(transaction, True, None)
-                made = [Frame()] if root is None else self._run(root, [Frame()], ("mutations", 0, _kind(self.store, root)),
+                made = [_Frame()] if root is None else self._run(root, [_Frame()], ("mutations", 0, _kind(self.store, root)),
                                                                 run)
                 made = [frame for frame in made if not frame.terminal] + run.failed
                 if run.failed:
@@ -1278,8 +1428,8 @@ class Interpreter(abc.ABC):
             raise
         return made
 
-    def _given_back(self, frames: list[Frame], scope: str | None = None) -> list[Frame]:
-        """The frames a transaction gives back, made within it, each its journal (CAP-318, `Frame`): its symbols, each
+    def _given_back(self, frames: list[_Frame], scope: str | None = None) -> list[_Frame]:
+        """The frames a transaction gives back, made within it, each its journal (CAP-318, `_Frame`): its symbols, each
         bound object by its reference (CAP-315, `given`), a counted one left out and refused; and the state its path's
         clauses reference (`_referenced`), read through the layer's hooks and written in the journal language
         (`Changes.state`). Its bindings are read from its journal; each carries `scope`, and its remainder where it
@@ -1293,11 +1443,11 @@ class Interpreter(abc.ABC):
             journal = Changes.state(self, {symbol: (dict.__getitem__(frame, symbol), reference)
                                            for symbol, reference in references.items()}, properties, entries, removed)
             bound = Changes._bindings(journal)
-            given.append(Frame({symbol: bound.get(symbol, reference) for symbol, reference in references.items()},
+            given.append(_Frame({symbol: bound.get(symbol, reference) for symbol, reference in references.items()},
                                frame.errors, frame.remainder, scope, journal, frame.terminal))
         return given
 
-    def _referenced(self, frame: Frame, references: dict[str, Any]) -> tuple[
+    def _referenced(self, frame: _Frame, references: dict[str, Any]) -> tuple[
             list[tuple[str, str]], list[tuple[str, str, Any]], list[tuple[str, str, dict[str, Any], dict[str, Any]]]]:
         """The state a frame's path's clauses reference or change (CAP-318): of each term that made it, and each
         ancestor of that term (`_trail`), each a map, an upsert or an update, the properties each clause names of an
@@ -1343,7 +1493,7 @@ class Interpreter(abc.ABC):
 
     # --- The walk of the terms ---
 
-    def _one(self, remainder: Remainder, given: Mapping[str, Any], write: bool, scope: str) -> list[Frame]:
+    def _one(self, remainder: _Remainder, given: Mapping[str, Any], write: bool, scope: str) -> list[_Frame]:
         """The frames one input frame gives, within the transaction open: those the remainder's chain ends with, then
         those that halted read-only, then those annotated with an error. A frame given annotated is given back as it
         is, executed no further; one whose reference designates nothing is annotated so, but where a cache layer
@@ -1358,12 +1508,12 @@ class Interpreter(abc.ABC):
         made = self._run(term, [frame], remainder.at, run)
         return made + run.halted + run.failed
 
-    def _taken(self, given: Mapping[str, Any], remainder: Remainder, keep: bool = False) -> Frame:
+    def _taken(self, given: Mapping[str, Any], remainder: _Remainder, keep: bool = False) -> _Frame:
         """An input frame, as the interpreter binds: each symbol's object by what its reference designates, a schema
         object or a layer's object as itself; annotated where one designates nothing, or is refused (CAP-309); `keep`,
         a reference that designates nothing the layer holds kept as it is, unresolved (`_unresolved`). Its path, the
         terms before the remainder's, is derived from the expression and the remainder's position (`_ancestors`)."""
-        frame = Frame(errors=getattr(given, "errors", ()))
+        frame = _Frame(errors=getattr(given, "errors", ()))
         frame._trail = _ancestors(remainder.transaction, remainder.at)
         for name, value in given.items():  # a frame's as it holds them, a refused one's among them
             try:
@@ -1414,11 +1564,11 @@ class Interpreter(abc.ABC):
             raise _Halt()
         self._writes += 1
 
-    def _run(self, term: Any, frames: list[Frame], at: tuple[str | int, ...], run: _Run) -> list[Frame]:
+    def _run(self, term: Any, frames: list[_Frame], at: tuple[str | int, ...], run: _Run) -> list[_Frame]:
         """The frames a term, `at` its path in the expression's wire form, and those after it, make of `frames`: those
         its chain ends with. A frame a term fails to process is annotated with the error, as bound as it was, and added
         to `run.failed`, the others going on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Each frame a term makes has that term on its
-        path (`Frame._trail`), after the terms of the frame it was made of: what its journal's state is read for.
+        path (`_Frame._trail`), after the terms of the frame it was made of: what its journal's state is read for.
 
         Read-only (`run.write` false), a term is interpreted over each frame within a savepoint, and where it would
         write, or a map finds nothing the layer holds to bind a symbol, the frame halts, added to `run.halted` with its
@@ -1430,7 +1580,7 @@ class Interpreter(abc.ABC):
         if kind in ("map", "upsert", "update"):
             pattern = _pattern(term, {"map": "symbols", "upsert": "exists", "update": "apply"}[kind], kind)
             key = (store.member(term, "key") or self.uid()) if kind == "upsert" else None
-            made: list[Frame] = []
+            made: list[_Frame] = []
             for frame in frames:
                 if frame.terminal:  # a routing mark: passed through, not interpreted
                     made.append(frame)
@@ -1452,14 +1602,14 @@ class Interpreter(abc.ABC):
                         run.halt(frame, at)
                         continue
                     for partial in halted:  # a symbol nothing the layer holds binds: the frame halts within the term
-                        run.halt(_on([Frame(partial)], frame)[0], at)
+                        run.halt(_on([_Frame(partial)], frame)[0], at)
                 except Exception as error:
                     frame.errors.append(FrameError(Errors.path(*at), type(error).__name__, str(error), error))
                     run.failed.append(frame)
             frames = made
         elif kind == "reduce":
             dropped = set(next(iter(term.symbols)).collector.symbols)
-            unique: dict[tuple[Any, ...], Frame] = {}
+            unique: dict[tuple[Any, ...], _Frame] = {}
             passing = [frame for frame in frames if frame.terminal]
             frames = [frame for frame in frames if not frame.terminal]
             if not run.write and self.cache:
@@ -1467,7 +1617,7 @@ class Interpreter(abc.ABC):
                     run.halt(frame, at)  # a cache layer's: it cannot tell what it does not hold apart
                 frames = [frame for frame in frames if frame.remainder is None]
             for frame in frames:
-                (kept,) = _on([Frame({name: target for name, target in frame.items() if name not in dropped})], frame, term)
+                (kept,) = _on([_Frame({name: target for name, target in frame.items() if name not in dropped})], frame, term)
                 identity = tuple((name, self.key(target)) for name, target in kept.items())
                 if identity in unique:  # dropped, the same as one kept: terminal, where its path changed anything
                     passing += _terminal([frame])
@@ -1488,37 +1638,37 @@ class Interpreter(abc.ABC):
                 joined += _terminal(frames)
             for arm_at, arm in arms:
                 branch = run.arm()
-                joined += self._run(arm, [_on([Frame(frame)], frame, term)[0] for frame in frames], arm_at, branch)
+                joined += self._run(arm, [_on([_Frame(frame)], frame, term)[0] for frame in frames], arm_at, branch)
                 for partial in branch.halted:  # the layer that split keeps the join
                     joined += self._below(run, partial)
             frames = joined
         after = _next(term, "then")
         return frames if after is None else self._run(after, frames, (*at, "then", 0, _kind(store, after)), run)
 
-    def _term(self, kind: str, pattern: Any, frame: Frame, key: str | None,
-              halted: list[dict[str, Any]] | None) -> list[Frame]:
+    def _term(self, kind: str, pattern: Any, frame: _Frame, key: str | None,
+              halted: list[dict[str, Any]] | None) -> list[_Frame]:
         """The frames a map, an upsert or an update makes of one frame; `halted`, where it interprets read-only,
         gathers the frames a map halts within it."""
         if kind == "update":
             self._write_spec(pattern, frame)
             return [frame]
-        return [Frame(found) for found in self._bind(pattern, frame, kind == "upsert", key, halted)]
+        return [_Frame(found) for found in self._bind(pattern, frame, kind == "upsert", key, halted)]
 
-    def _below(self, run: _Run, partial: Frame) -> list[Frame]:
+    def _below(self, run: _Run, partial: _Frame) -> list[_Frame]:
         """The frames a branch ends with where a frame halted within it, the rest of the branch alone executed below,
         collected until the completion marker of the scope it was sent with, a branch's own: here by the loopback, the
         layer having no layer below ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). Those annotated with an error go on to
         `run.failed`, as they came."""
         partial.scope = f"{run.scope}/{next(run.sent)}"
-        joined: list[Frame] = []
+        joined: list[_Frame] = []
         stream = self._loopback(run, partial)
         item = next(stream)
-        while isinstance(item, Frame):  # until the completion marker, `{"end": scope}`
+        while isinstance(item, _Frame):  # until the completion marker, `{"end": scope}`
             (run.failed if item.errors else joined).append(item)
             item = next(stream)
         return joined
 
-    def _loopback(self, run: _Run, frame: Frame) -> Iterator[Any]:
+    def _loopback(self, run: _Run, frame: _Frame) -> Iterator[Any]:
         """What a layer with no layer below gives back for a frame sent below with its remainder: the frame executed
         again by the same layer, writing, within the transaction open; its frames, each carrying the frame's scope, then
         the completion marker, `{"end": scope}`."""
@@ -2072,8 +2222,7 @@ class InMemory(Interpreter):
 
     # --- Its stream, and a cache layer's ---
 
-    def exec(self, txn: Transaction, frame: Any, remainder: Any, allow_write: bool,
-             terminal: bool = False) -> Iterator[Any]:
+    def exec(self, txn: Transaction, frame: Any, remainder: Any, allow_write: bool) -> Iterator[Any]:
         """`txn.exec` (`Interpreter.exec`); `remainder` may be a callback building a transaction, built as an expression
         is, outside the transaction (94). A scope's transaction takes the first expression its `exec` is given as its
         own: its record's, and its uid (`Provenance`)."""
@@ -2082,10 +2231,10 @@ class InMemory(Interpreter):
         proposals = _outermost(store._proposals) if store._proposals is not None else None
         if proposals is not None and proposals.expression is None and proposals.uid is None:
             proposals.expression = remainder.transaction  # a scope's: its record's, and its uid (Provenance)
-        return self._exec(txn, frame, remainder, allow_write, terminal)
+        return self._exec(txn, frame, remainder, allow_write)
 
-    def _extended(self, remainder: Remainder, frame: Mapping[str, Any], write: bool, scope: str,
-                  made: list[Frame]) -> list[Frame]:
+    def _extended(self, remainder: _Remainder, frame: Mapping[str, Any], write: bool, scope: str,
+                  made: list[_Frame]) -> list[_Frame]:
         """A cache layer's, writing: an install, the layer below's first, executed there as it reaches this layer,
         then this layer's, as one with no layer below; else its frames, interpreted here as far as it can know, each
         sent below (`_cached`)."""
@@ -2094,21 +2243,21 @@ class InMemory(Interpreter):
             return super()._extended(remainder, frame, write, scope, made)
         if not _writes_schemas(store, remainder.transaction):
             return self._cached(remainder, frame, scope)
-        store._lower.run(Remainder(store._lower.copy(remainder.transaction), remainder.at), frame)
+        store._lower.run(store._lower.term(remainder), frame)
         store._installing += 1
         try:
             return super()._extended(remainder, frame, write, scope, made)
         finally:
             store._installing -= 1
 
-    def _given_back(self, frames: list[Frame], scope: str | None = None) -> list[Frame]:
+    def _given_back(self, frames: list[_Frame], scope: str | None = None) -> list[_Frame]:
         """The frames given back (`Interpreter._given_back`), once the owners the store gives are settled, so that each
         object has its path."""
         if self.store._unowned:
             self.store._settle_owners()
         return super()._given_back(frames, scope)
 
-    def _below(self, run: _Run, partial: Frame) -> list[Frame]:
+    def _below(self, run: _Run, partial: _Frame) -> list[_Frame]:
         """A cache layer's: the rest of the branch executed by the layer below's transaction, what comes back taken
         here, its path the partial frame's and the rest of the branch's chain; else the loopback
         (`Interpreter._below`)."""
@@ -2118,18 +2267,21 @@ class InMemory(Interpreter):
         scope = partial.scope = f"{run.scope}/{next(run.sent)}"
         rest = partial.remainder
         trail = (*partial._trail, *_chain(_term_at(rest.transaction, rest.at)))
-        joined: list[Frame] = []
+        joined: list[_Frame] = []
         (given,) = self._given_back([partial], scope)
         for item in self._from_below(given, rest, scope):
             if item.errors:
                 run.failed.append(item)
+                continue
+            if item.terminal:  # dropped below, its path having changed something: passed through the join
+                joined.append(item)
                 continue
             taken = self._taken(item, rest, True)
             taken._trail = trail
             joined.append(taken)
         return joined
 
-    def _cached(self, remainder: Remainder, given: Mapping[str, Any], scope: str) -> list[Frame]:
+    def _cached(self, remainder: _Remainder, given: Mapping[str, Any], scope: str) -> list[_Frame]:
         """The frames a cache layer gives of one input frame, writing ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)): it interprets it
         read-only over what it holds, as far as it can know (`_bind`, `knows`); each frame that halts, with its
         remainder, and each it completes, with nothing left to execute, goes to the layer below's transaction, which
@@ -2137,13 +2289,13 @@ class InMemory(Interpreter):
         given as it is. One it completed is given with its own journal, the layer below having executed nothing of
         it."""
         made = self._one(remainder, given, False, scope)
-        frames: list[Frame] = []
+        frames: list[_Frame] = []
         for local in self._given_back(made, scope):
             if local.errors:
                 frames.append(local)
                 continue
             complete = local.remainder is None
-            rest = local.remainder or Remainder(remainder.transaction, ())  # complete: down too, for the layer below
+            rest = local.remainder or _Remainder(remainder.transaction, ())  # complete: down too, for the layer below
             local.remainder = None
             for item in self._from_below(local, rest, scope):
                 if complete and not item.errors:
@@ -2151,31 +2303,29 @@ class InMemory(Interpreter):
                 frames.append(item)
         return frames
 
-    def _from_below(self, local: Frame, rest: Remainder, scope: str) -> list[Frame]:
+    def _from_below(self, local: _Frame, rest: _Remainder, scope: str) -> list[_Frame]:
         """What the layer below's transaction gives back of a frame a cache layer sends it with the rest of the
         expression to execute, writing: each frame annotated with an error, as it is; each complete, its journal, the
         state its path referenced or changed, applied to what the cache layer holds, and given as it is; each terminal,
-        its journal applied, and given to no caller; each partial, executed again by the cache layer, writing, its
-        writes sent below as it makes them (`Builders.Store._forward`), a frame of it that a term drops terminal and
-        sent straight down. Applying a journal the cache layer holds already changes nothing; what the layer below
-        commits reaches the cache layer by its follow, as it commits."""
+        its journal applied, and given as it is, for the outermost caller to leave out; each partial, executed again by
+        the cache layer, writing, its writes sent below as it makes them (`Builders.Store._forward`), a frame of it that
+        a term drops terminal, sent straight down, and given as it comes back. Applying a journal the cache layer holds
+        already changes nothing; what the layer below commits reaches the cache layer by its follow, as it commits."""
         store = self.store
-        frames: list[Frame] = []
+        frames: list[_Frame] = []
         for item in store._lower.forward(local, rest):
-            if not isinstance(item, Frame):
-                continue
             if item.errors:
                 frames.append(item)
                 continue
             self._apply_journal(item.journal)
-            if item.terminal or item.remainder is None:  # a terminal one, applied, and given to no caller
-                frames += [] if item.terminal else [item]
+            if item.terminal or item.remainder is None:  # complete, or terminal: applied, and given as it is
+                frames.append(item)
                 continue
             with store._proposing(store._forward):  # partial: executed again here, writing, its writes sent below
                 made = self._one(item.remainder, item, True, scope)
             for given in self._given_back(made, scope):
-                if given.terminal:  # sent straight down, a routing mark, to the layer that commits
-                    list(store._lower.forward(given, Remainder(item.remainder.transaction, ())))
+                if given.terminal:  # sent straight down, a routing mark, to the layer that commits, and given back
+                    frames += store._lower.forward(given, _Remainder(None, ()))
                 else:
                     frames.append(given)
         return frames
@@ -2198,7 +2348,6 @@ class _Lower:
         self.store, self.below = store, store._below
         self.closing = self.closed = False
         self.copies: dict[int, tuple[Any, Any]] = {}  # by an expression of the cache layer's: it, and its copy below
-        self.originals: dict[int, Any] = {}  # by a copy's id: the cache layer's expression
         self._scope = self.below.transaction()
         self.txn = self._scope.__enter__()
 
@@ -2229,14 +2378,22 @@ class _Lower:
             with Changes._as_committed(self.below):
                 copied = Plain.FromPlain(self.below).Transaction(plain)
             held = self.copies[id(transaction)] = (transaction, copied)
-            self.originals[id(copied)] = transaction
         return held[1]
 
-    def forward(self, frame: Frame, rest: Remainder) -> Iterator[Any]:
+    def term(self, rest: _Remainder) -> Any:
+        """The visitor of the term where `rest`, a remainder of the cache layer's, starts, in the layer below's copy of its
+        expression, whose positions are the same; None, nothing."""
+        return None if not rest.at else _term_at(self.copy(rest.transaction), rest.at)
+
+    def forward(self, frame: _Frame, rest: _Remainder) -> Iterator[Any]:
         """The items the layer below's transaction's `exec` gives of `frame`, a frame of the cache layer's given back,
-        and `rest`, writing, each a value of the cache layer's."""
-        for item in self.txn.exec(self.down(frame), Remainder(self.copy(rest.transaction), rest.at), True, True):
-            yield self.up(item) if isinstance(item, Frame) else item
+        and `rest`, writing: the frame as the layer below's `References.OfFrame` value, and the term where the rest
+        starts in its copy of the expression, as any layer below takes them (`exec`), each frame it gives as the cache
+        layer's, its remainder in the cache layer's expression; its completion markers left out."""
+        OfFrame = self.below.registered("References.OfFrame")
+        for item in self.txn.exec(self.down(frame), self.term(rest), True):
+            if item.as_schema() is OfFrame:
+                yield self.up(item, rest.transaction)
 
     def write(self, transaction: Any) -> None:
         """Executes a cache layer's own write, what it changed, a `Changes.Transaction` of the cache layer's whose id is
@@ -2249,46 +2406,34 @@ class _Lower:
                                              Plain.ToPlain(self.store)(schema, transaction))
         self.run(Changes._expression(self.below, copied))
 
-    def run(self, transaction: Any, frame: Mapping[str, Any] | None = None) -> None:
-        """Executes a transaction of the layer below's in its transaction, writing, over `frame`, one of the cache
-        layer's, else one empty: an install, the layer below's before the cache layer's, or a cache layer's own write;
-        raises the first error a frame of it is annotated with, as the layer below's interpreter annotated it."""
-        given = self.down(frame if isinstance(frame, Frame) else Frame(frame))
-        _raised([item for item in self.txn.exec(given, transaction, True) if isinstance(item, Frame)])
+    def run(self, remainder: Any, frame: Mapping[str, Any] | None = None) -> None:
+        """Executes a transaction of the layer below's in its transaction, writing, from `remainder`, a term of the layer
+        below's or its expression, over `frame`, one of the cache layer's, else one empty: an install, the layer
+        below's before the cache layer's, or a cache layer's own write; raises the first error a frame of it is
+        annotated with, as the layer below's interpreter annotated it."""
+        OfFrame = self.below.registered("References.OfFrame")
+        given = self.down(frame if isinstance(frame, _Frame) else _Frame(frame))
+        _raised([self.up(item) for item in self.txn.exec(given, remainder, True) if item.as_schema() is OfFrame])
 
-    def down(self, frame: Frame) -> Frame:
-        """A frame of the cache layer's as the layer below's: each object by its reference, a schema object by its
-        path. What it binds is what the cache layer's interpretation bound, or was given: an object it holds, by its
-        reference, or a schema object the layer below holds, every install having run there first."""
-        if frame.terminal:  # a routing mark: what it binds, the layer below does not interpret
-            return Frame(scope=frame.scope, terminal=True)
+    def down(self, frame: _Frame) -> Any:
+        """A frame of the cache layer's as the layer below's `References.OfFrame` value: each object by its reference, a
+        schema object by its path. What it binds is what the cache layer's interpretation bound, or was given: an object
+        it holds, by its reference, or a schema object the layer below holds, every install having run there first. A
+        terminal one is a routing mark, its scope alone: what it binds, the layer below does not interpret."""
+        from . import References
+
+        if frame.terminal:
+            return References.of(self.below, _Frame(scope=frame.scope, terminal=True))
         bound = {name: _carried(self.store, self.below, value) for name, value in dict.items(frame)}
-        return Frame(bound, frame.errors, scope=frame.scope)
+        return References.of(self.below, _Frame(bound, frame.errors, scope=frame.scope))
 
-    def up(self, frame: Frame) -> Frame:
-        """A frame the layer below gave back, as the cache layer's: its journal, its bindings read from it, a refused
-        one as refused, and its remainder in the cache layer's expression."""
-        from . import Changes
-
-        journal = None if frame.journal is None else self.journal(frame.journal)  # a terminal one passed through: none
-        held = {} if journal is None else Changes._bindings(journal)
-        bound: dict[str, Any] = {}
-        for name, value in dict.items(frame):
-            if name in held:
-                bound[name] = held[name]
-                continue
-            try:
-                bound[name] = _carried(self.below, self.store, value)
-            except LookupError as error:
-                bound[name] = Refused(str(error))
-        remainder = None if frame.remainder is None else Remainder(self.originals[id(frame.remainder.transaction)],
-                                                                   frame.remainder.at)
-        return Frame(bound, frame.errors, remainder, frame.scope, journal, frame.terminal)
-
-    def journal(self, journal: Any) -> Any:
-        """A journal the layer below gave, a `Changes.Transaction`, as the cache layer's."""
-        return Plain.FromPlain(self.store)(self.store.registered("Changes.Transaction"), Plain.ToPlain(self.below)(
-            self.below.registered("Changes.Transaction"), journal))
+    def up(self, value: Any, transaction: Any = None) -> _Frame:
+        """A `References.OfFrame` value the layer below gave back, as the cache layer's frame, read through its plain form
+        (`_frame_of`): its journal, its bindings read from it, its errors, and its remainder in `transaction`, the cache
+        layer's expression. A symbol bound to an object that has no reference, which the value leaves out of its
+        journal, it annotates as an error, as any frame's value does (`References.of`)."""
+        OfFrame = self.below.registered("References.OfFrame")
+        return _frame_of(self.store, Plain.ToPlain(self.below)(OfFrame, value), transaction)
 
 
 def _carried(source: Any, target: Any, value: Any) -> Any:

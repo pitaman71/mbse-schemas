@@ -2114,8 +2114,8 @@ class Store(Proxies.OfStore):
         """Executes a transaction (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)): a `Mutations.OfTransaction`, or a
         callback building one, its root term given through `mutations`. Every write it makes is held apart until it
         ends, and dropped where it raises. Gives the frames its chain of terms ends with, each the objects its symbols
-        bind, by symbol, by their references, each its journal (`Transactions.Frame`): its transaction's `exec` over
-        one input frame, empty, writing, collected. Where a term fails to process a frame, the frame is annotated with the error (its `errors`) and the others go
+        bind, by symbol, by their references, each its journal, with its `errors`: its transaction's `exec` over one
+        input frame, empty, writing, collected, the outermost caller, which leaves out each terminal frame. Where a term fails to process a frame, the frame is annotated with the error (its `errors`) and the others go
         on; then nothing is written, and the error that arose first is raised, its `frames` every frame, those annotated
         among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
 
@@ -2123,8 +2123,6 @@ class Store(Proxies.OfStore):
         builders write as they do anywhere, all or nothing, and `txn`, the transaction open
         (`Transactions.Transaction`), executes expressions over frames within it (`txn.exec`); where a frame its
         `exec` gave is annotated with an error, the scope commits nothing, and raises the first error annotated."""
-        from . import Transactions
-
         if spec is None:
             return self._scope()
         transaction = self.expressed(spec)
@@ -2132,8 +2130,9 @@ class Store(Proxies.OfStore):
         try:
             with self._scope() as txn:
                 self._proposals.expression = transaction  # what its record gives (Provenance)
-                frames += [item for item in txn.exec(Transactions.Frame(), transaction, True)
-                           if isinstance(item, Transactions.Frame)]
+                for item in txn.exec(lambda f: f, transaction, True):  # one empty input frame
+                    given = txn._made.get(id(item))  # a frame's, as its exec keeps it; a marker's, none
+                    frames += [] if given is None or given[1].terminal else [given[1]]  # terminal ones left out
         except Exception as error:
             if not hasattr(error, "frames"):  # one at the commit, which no frame made: every frame given
                 error.frames = frames  # type: ignore[attr-defined]

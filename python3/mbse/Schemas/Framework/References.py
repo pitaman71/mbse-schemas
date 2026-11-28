@@ -11,11 +11,12 @@ Value schemas, which every store holds, its own, as it holds `Paths`:
   decided: "frames contained journals which contained changes"): its symbols the frame's bindings, each an object by
   its `References.OfObject`, a schema object by its `References.OfSchema`, and its changes what its path's clauses
   referenced or changed, each property set or cleared, each relation entry inserted or removed; and, as an item of a
-  frame stream (`txn.exec`), its `scope`, the id of the input frame it descends from, its `remainder`, where the rest
-  of the expression begins, written as an error's `subterm` is, unset on a complete frame, and `terminal`, true where
-  a term dropped it and its path changed something, a routing mark, unset where false. It has no bindings, values or
-  entries of its own beside its journal;
-- `References.OfEnd`, a frame stream's completion marker, `{"end": scope}`: its `scope`, a branch's or an input
+  frame stream (`txn.exec`, which takes and gives frames as these values), its `scope`, the id of the input frame it
+  descends from, its `remainder`, where the rest of the expression begins, written as an error's `subterm` is, which
+  `Transactions.remainder` resolves to the term there, unset on a complete frame, and `terminal`, true where a term
+  dropped it and its path changed something, a routing mark, unset where false. It has no bindings, values or entries
+  of its own beside its journal;
+- `References.OfEnd`, a frame stream's completion marker, as `txn.exec` gives it: its `scope`, a branch's or an input
   frame's, unset where it ends the whole stream; it marks an end, and carries nothing else; and
   `References.OfItem`, an item of a frame stream, the union of a `frame` and an `end`. `Changes.install` defines both,
   after the `Changes` schemas their journals are, so that the built-in serialization carries a stream to another
@@ -36,8 +37,9 @@ Value schemas, which every store holds, its own, as it holds `Paths`:
   scope resolves it, not a store. It may stand in the place of a value of any schema, which `Visitors.OfAny.as_parameter`
   reads ([CAP-312: a parameter reference in place of anything with a schema](mbse:mbse-basis/docs/capabilities/CAP-312.md#decided)).
 
-`of(store, x)` gives the reference of an object, an entry, or a frame `store.transaction` or `txn.exec` gave back,
-its journal, errors, scope and remainder included, a symbol it binds that has no reference annotated as an error, and the `References.OfEnd` of a completion marker `txn.exec` gave. A reference is resolved within a transaction, as every read of a store's data is: a pattern's symbol given
+`of(store, x)` gives the reference of an object, an entry, or a frame `store.transaction` gave back, its journal,
+errors, scope and remainder included, a symbol it binds that has no reference annotated as an error: the value
+`txn.exec` gives for each frame it makes, as it gives a `References.OfEnd` value for each completion marker. A reference is resolved within a transaction, as every read of a store's data is: a pattern's symbol given
 an object's reference binds what it designates, and no function resolves one from outside the transaction
 ([CAP-315: every read within a transaction or through a follow](mbse:mbse-basis/docs/capabilities/CAP-315.md)). An entry's reference is matched by a pattern over the objects it links,
 and a frame's by a pattern whose symbols are given the references its journal binds. A counted object has no
@@ -199,13 +201,13 @@ def _object(store: Any, obj: Any) -> Any:
 
 def _frame(store: Any, frame: Mapping[str, Any]) -> Any:
     """A `References.OfFrame`'s callback: its journal (CAP-318), the one a frame the executor gave back is
-    (`Transactions.Frame`), else one of its bindings alone, each symbol's object by its reference, a schema object's a
+    (`Transactions._Frame`), else one of its bindings alone, each symbol's object by its reference, a schema object's a
     `References.OfSchema`; a symbol that binds an object with no reference, a counted one, left out of it and written
     as an error annotated on the frame, at `$`; and the errors annotated on it, its `scope`, and its `remainder`'s
     subterm where it halted."""
     from . import Changes, Transactions
 
-    journal = frame.journal if isinstance(frame, Transactions.Frame) else None
+    journal = frame.journal if isinstance(frame, Transactions._Frame) else None
     errors = [(error.subterm, error.kind, error.message) for error in getattr(frame, "errors", ())]
     symbols: dict[str, Any] = {}
     for name, target in dict.items(frame) if isinstance(frame, dict) else frame.items():
@@ -244,22 +246,6 @@ def _symbol(store: Any, target: Any) -> dict[str, Any]:
     return plain
 
 
-def _end(store: Any, marker: Mapping[str, Any]) -> Any:
-    """A `References.OfEnd`'s callback: a completion marker's scope, unset where it ends the whole stream
-    (`{"end": None}`). It marks an end, and carries nothing else."""
-    scope = marker["end"]
-    return lambda e: e if scope is None else e.scope(scope)
-
-
-def _is_end(x: Mapping[str, Any]) -> bool:
-    """Whether a mapping is a completion marker of a frame stream, `{"end": scope}`: not a frame, which binds objects,
-    never a scope, by its symbols."""
-    from . import Transactions
-
-    return (not isinstance(x, Transactions.Frame) and set(x) == {"end"}
-            and (x["end"] is None or isinstance(x["end"], str)))
-
-
 def _entry(store: Any, entry: Any) -> Any:
     """A `References.OfEntry`'s callback: its relation's path, each link's object's reference and each property's
     value."""
@@ -272,15 +258,13 @@ def _entry(store: Any, entry: Any) -> Any:
 
 def of(store: Any, x: Any) -> Any:
     """The reference of `x`, a value of the store's: of an object (`References.OfObject`), its path, refused for a
-    counted object; of a relation entry (`References.OfEntry`); of a frame `store.transaction` or `txn.exec` gave back,
-    a mapping of symbols to objects (`References.OfFrame`), its journal, or one of its bindings, a symbol that binds a
-    counted object left out of it and annotated as an error, with its errors, scope and remainder where it carries
-    them; of a completion marker `txn.exec` gave, `{"end": scope}`
-    (`References.OfEnd`). It gives no
-    `References.OfParameter`, since a parameter is not an object that a store holds: a parameter reference is built
-    by its name, `store.References.OfParameter(lambda p: p.name(...))`."""
+    counted object; of a relation entry (`References.OfEntry`); of a frame `store.transaction` gave back, a mapping of
+    symbols to objects (`References.OfFrame`), its journal, or one of its bindings, a symbol that binds a counted object
+    left out of it and annotated as an error, with its errors, scope and remainder where it carries them: the value
+    `txn.exec` gives for each frame. It gives no `References.OfParameter`, since a parameter is not an object that a
+    store holds: a parameter reference is built by its name, `store.References.OfParameter(lambda p: p.name(...))`."""
     if isinstance(x, Mapping):
-        return store.References.OfEnd(_end(store, x)) if _is_end(x) else store.References.OfFrame(_frame(store, x))
+        return store.References.OfFrame(_frame(store, x))
     if isinstance(x, Proxies._Entry):
         return store.References.OfEntry(_entry(store, x))
     return store.References.OfObject(_object(store, x))

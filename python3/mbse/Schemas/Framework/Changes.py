@@ -70,7 +70,7 @@ not what commits.
 `state` writes a frame given back as its journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)), read
 through the same hooks: its symbols the frame's bindings, by its own names, and its changes the state its path's
 clauses referenced or changed, each property set, or cleared where it holds none, each relation entry held inserted
-with its properties, each one removed, or found absent, removed, read or written alike (`Transactions.Frame`).
+with its properties, each one removed, or found absent, removed, read or written alike.
 
 A cache layer, a store given a layer below, applies to what it holds the journals that the frames the layer below gives
 back are, and those that the layer below's follow gives, as a transaction of its own (`Builders.Store._apply`): to the
@@ -164,12 +164,12 @@ def install(txn: Any) -> Any:
             }),
             # --- A frame stream's items as schema data, for a layer across a process boundary (CAP-318, stage 1) ---
             lambda _: _.OfFrame.name("References.OfFrame").properties({
-                "scope": S.OfStr,  # the id of the input frame it descends from, as `Transactions.Frame.scope`
+                "scope": S.OfStr,  # the id of the input frame it descends from, as `txn.exec` gives it
                 "remainder": S.OfStr,  # where the rest begins, as `References.OfError`'s subterm; unset where complete
                 "journal": _.Transaction,  # the frame itself: its bindings, and what its path referenced or changed (CAP-318)
                 "terminal": S.OfBool,  # dropped where its path changed something: a routing mark; unset where false
             }),
-            lambda _: _.OfEnd.name("References.OfEnd").properties({  # the completion marker, `{"end": scope}`
+            lambda _: _.OfEnd.name("References.OfEnd").properties({  # the completion marker of a scope
                 "scope": S.OfStr,  # a branch's or an input frame's; unset where it ends the whole stream
             }),
             lambda _: _.OfItem.name("References.OfItem").branches([  # an item of a frame stream

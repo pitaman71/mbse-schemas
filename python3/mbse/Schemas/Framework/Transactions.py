@@ -60,7 +60,6 @@ from __future__ import annotations
 import abc
 import contextlib
 import itertools
-import json
 import re
 import weakref
 from collections.abc import Iterable, Iterator, Mapping
@@ -568,7 +567,7 @@ class _Remainder:
         return Errors.path(*self.at)
 
 
-_STEP = re.compile(r'\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]')
+_STEP = re.compile(r"\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\]")  # a term's steps: adjacencies, kinds and indexes
 _TERMS = {"map", "reduce", "partition", "update", "upsert"}
 
 
@@ -581,8 +580,8 @@ def _at(subterm: str) -> tuple[str | int, ...]:
         match = _STEP.match(rest)
         if match is None:
             break
-        name, index, quoted = match.groups()
-        steps.append(name if name is not None else int(index) if index is not None else json.loads(quoted))
+        name, index = match.groups()
+        steps.append(name if name is not None else int(index))
         rest = rest[match.end():]
     if rest is None or rest or Errors.path(*steps) != subterm:
         raise ValueError(f"not a subterm: {subterm!r}")

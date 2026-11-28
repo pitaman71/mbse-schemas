@@ -29,18 +29,24 @@
  * nothing.
  *
  * Within a transaction, `store.transaction((txn: any = null) => { ... })`, the transaction open (`Transaction`, a first
- * piece of [the transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md)) executes the suffix of a transaction's expression, a `Remainder`, over
- * input frames with `txn.exec(frame, remainder, allow_write)`, giving a stream of frames, an observable of the
- * framework's own (`Observable`), and opening and committing no transaction of its own ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308); [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)):
- * each frame carries the id of its input frame, `scope`, and each input frame's frames end with its completion marker,
- * `{"end": scope}`, which marks the end and nothing else. Each frame given back is its journal, a
- * `Changes.Transaction`: its bindings, each object by its reference, and the state its path's clauses reference, read
- * or written ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318), `Frame`). Writing, it interprets the expression fully; `store.transaction(spec)` collects its stream over one
- * empty frame. Read-only, it interprets over what the store holds, writing nothing: where it holds nothing to bind a
- * symbol, or a term would write, the frame halts, given as bound so far, carrying its `remainder`; the same transaction
- * completes it, writing, as the loopback of a store with no layer below. A partition keeps its join: the rest of a
- * branch a frame halted in is executed by the loopback, within the transaction. All of it commits, or is dropped, with
- * the scope.
+ * piece of [the transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md)) executes the suffix of a transaction's expression over input frames with
+ * `txn.exec(frame, remainder, allow_write)`, giving a stream, an observable of the framework's own (`Observable`), and
+ * opening and committing no transaction of its own ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308); [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). What passes
+ * is visitors, as [PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004) has it: `frame` a `References.OfFrame` value, built fluently or read
+ * from the wire alike, or a stream of them; `remainder` the term of a `Mutations.OfTransaction` where execution
+ * starts, the suffix of the expression whose root is yet to be executed, the expression itself from its root, or null,
+ * nothing. The stream gives `References.OfFrame` values, each carrying the id of its input frame, `scope`, and each
+ * input frame's end with its completion marker, a `References.OfEnd` value of that scope, which marks the end and
+ * nothing else. Each frame given is its journal, a `Changes.Transaction`: its bindings, each object by its reference,
+ * and what its path's clauses referenced or changed, read or written ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)). Writing,
+ * it interprets the expression fully; `store.transaction(spec)` collects its stream over one empty frame, leaving out
+ * the terminal ones. Read-only, it interprets over what the store holds, writing nothing: where it holds nothing to
+ * bind a symbol, or a term would write, the frame halts, given as bound so far, its `remainder` the subterm where the
+ * rest begins, which `remainder(transaction, subterm)` resolves to the term there; the same transaction completes it,
+ * given it and that term, writing, as the loopback of a store with no layer below. A partition keeps its join: the rest
+ * of a branch a frame halted in is executed by the loopback, within the transaction. All of it commits, or is dropped,
+ * with the scope. `subterm(term)` and `expression(term)` say where a term is, as the wire writes it, and in what
+ * expression.
  *
  * A symbol of a meta-schema (`store.Schemas.OfObject`, ...) binds schema objects: a module's `install(txn)` upserts its
  * schemas, each found by its name, so that a transaction defines and extends schemas (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)).
@@ -98,7 +104,7 @@ export function _definition(store: any, schema: unknown, spec: unknown): any {
 /** The frame a spec is written over: its members are the pattern's symbols, each the recording visitor of the object it
  * binds. */
 class SpecFrame extends Shelled {
-  readonly [TYPE_NAME] = "_Frame";
+  readonly [TYPE_NAME] = "Frame";
   readonly _states = new Map<string, State>();
 
   constructor(readonly _store: any, readonly _symbols: Map<string, any>) {
@@ -607,38 +613,122 @@ export class FrameError {
   }
 }
 
-/** The suffix of a transaction's expression yet to be executed over a frame ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)): the term
- * at `at`, its path in the expression's wire form (`["mutations", 0, "map", "then", 0, "update"]`, which `subterm`
- * writes `$.mutations[0].map.then[0].update`), and the terms after it in its chain, through `then`, to the end of the
- * transaction, or of the branch it is in. A position in `transaction`, the original expression, not a copy of it: as it
- * is a suffix, no rewrite is required. Where a frame halts within a term, a map that bound some of its symbols and not
- * the rest, the term is the remainder's first, and the frame binds those symbols: executed again over it, the term binds
- * the rest, as a term binds only the symbols its frame does not. */
-export class Remainder {
+/** Private to the interpreters: the suffix of a transaction's expression yet to be executed over a frame ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)),
+ * what `txn.exec` resolves the term it is given to (`located`): the term at `at`, its path in the expression's wire form
+ * (`["mutations", 0, "map", "then", 0, "update"]`, which `subterm` writes `$.mutations[0].map.then[0].update`), and the
+ * terms after it in its chain, through `then`, to the end of the transaction, or of the branch it is in; at `[]`,
+ * nothing. A position in `transaction`, the original expression, not a copy of it: as it is a suffix, no rewrite is
+ * required. Where a frame halts within a term, a map that bound some of its symbols and not the rest, the term is the
+ * remainder's first, and the frame binds those symbols: executed again over it, the term binds the rest, as a term
+ * binds only the symbols its frame does not. */
+export class _Remainder {
   readonly at: readonly (string | number)[];
 
   constructor(readonly transaction: any, at: readonly (string | number)[]) {
     this.at = [...at];
   }
 
-  /** Where the remainder starts, as `FrameError.subterm` writes it; `$` for an expression of no term. */
+  /** Where the remainder starts, as `FrameError.subterm` writes it; `$` for nothing. */
   get subterm(): string {
     return plainPath(...this.at);
   }
+}
 
-  /** Whether `other` is the same position in the same expression. */
-  equals(other: unknown): boolean {
-    return other instanceof Remainder && other.transaction === this.transaction && other.at.length === this.at.length
-      && other.at.every((step, index) => step === this.at[index]);
+const STEP = /^(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\])/; // a term's steps: adjacencies, kinds and indexes
+const TERMS = new Set(["map", "reduce", "partition", "update", "upsert", "branch"]);
+
+/** The position a subterm names, `$.mutations[0].map.then[0].update`, the inverse of `Errors.path`; refused
+ * (`ValueError`) where it is no subterm. */
+function at(subterm: string): (string | number)[] {
+  const steps: (string | number)[] = [];
+  let rest: string | null = subterm.startsWith("$") ? subterm.slice(1) : null;
+  while (rest) {
+    const match = STEP.exec(rest);
+    if (match === null) break;
+    const [whole, name, index] = match;
+    steps.push(name ?? Number(index));
+    rest = rest.slice(whole.length);
   }
+  if (rest === null || rest || plainPath(...steps) !== subterm) throw new ValueError(`not a subterm: ${repr(subterm)}`);
+  return steps;
+}
 
-  toString(): string {
-    return `<remainder ${this.subterm}>`;
+/** The remainder a subterm names in `transaction`, a `Mutations.OfTransaction`: the visitor of the term it starts at,
+ * what `txn.exec` takes. `subterm` is where a frame halted, as `References.OfFrame`'s `remainder` writes it
+ * (`$.mutations[0].map.then[0].update`), so that a layer given a frame resolves it in its own copy of the expression,
+ * whose positions are the same, and no one reads a subterm's text; `$` is the expression itself, executed from its
+ * root; null, where a frame is complete, is null, nothing to execute. Refused (`ValueError`) where it names no term of
+ * the expression. */
+export function remainder(transaction: unknown, subterm: string | null): any {
+  if (subterm === null) return null;
+  const steps = at(subterm);
+  const target = Proxies._durable(transaction);
+  if (steps.length === 0) return target;
+  let where: [any, (string | number)[]] | null = null;
+  let term: any = null;
+  try {
+    term = termAt(target, steps);
+    where = located(Proxies._store_of(target), term);
+  } catch {
+    where = null;
+  }
+  if (where === null || where[0] !== target || plainPath(...where[1]) !== subterm) {
+    throw new ValueError(`${subterm} names no term of the transaction's expression`);
+  }
+  return term;
+}
+
+/** Where a term is: the `Mutations.OfTransaction` it is of, and its path in that expression's wire form, found by the
+ * entries that link it, each relation of the expression to the term before it; a whole transaction is at its root term,
+ * `[]` where it has none. Refused where it is no term, or of no transaction. */
+function located(store: any, term: unknown): [any, (string | number)[]] {
+  let target: any = Proxies._durable(term);
+  const name = Proxies._isObjectData(target) ? store.name_of(target.as_schema()) as string : null;
+  if (name === "Mutations.OfTransaction") {
+    const root = next(target, "mutations");
+    return [target, root === null ? [] : ["mutations", 0, kindOf(store, root)]];
+  }
+  if (name === null || !name.startsWith("Mutations.Of") || !TERMS.has(kindOf(store, target))) {
+    throw new TypeError("txn.exec takes a remainder: a term of a transaction's expression, the expression, a callback "
+      + `building one, or null, not ${repr(term)}`);
+  }
+  const steps: (string | number)[] = [];
+  const links: [string, string, string, string][] = [["Mutations.HasRoot", "term", "transaction", "mutations"],
+    ["Mutations.Then", "next", "term", "then"], ["Mutations.Otherwise", "next", "partition", "none"],
+    ["Mutations.Branching", "branch", "partition", "branches"]];
+  for (;;) {
+    const found = links.flatMap(([relation, me, before, adjacency]) =>
+      Proxies._linking(store.registered(relation), me, target, store)
+        .map((entry: any) => [adjacency, Proxies._durable(innerOf(entry)._links.get(before))] as [string, any]));
+    if (found.length === 0) throw new ValueError("a remainder is a term of a transaction's expression, and this one is of none");
+    const [adjacency, parent] = found[0]!;
+    steps.unshift(...(adjacency === "branches"
+      ? ["branches", [...parent.branches].map((e: any) => Proxies._durable(e.branch)).indexOf(target)]
+      : [adjacency, 0, kindOf(store, target)]));
+    if (adjacency === "mutations") return [parent, steps];
+    target = parent;
   }
 }
 
-/** A frame: the objects its symbols bind, by symbol, a `Map`; and its `errors`, each what failed as a term processed
- * it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)), none where none did.
+/** Where a term is in the transaction's expression it is of, as the wire writes it and `remainder` reads it,
+ * `$.mutations[0].map.then[0].update`; `$` for the expression itself. */
+export function subterm(term: unknown): string {
+  const target = Proxies._durable(term);
+  const [transaction, steps] = located(Proxies._store_of(target), target);
+  return transaction === target ? "$" : plainPath(...steps);
+}
+
+/** The transaction's expression, a `Mutations.OfTransaction`, that a term is of; the expression itself for one. */
+export function expression(term: unknown): any {
+  const target = Proxies._durable(term);
+  return located(Proxies._store_of(target), target)[0];
+}
+
+/** A frame, as the interpreters keep it, private to them ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): what `txn.exec` takes and gives is
+ * `References.OfFrame` values, and what it keeps of each it gave is this, so that one given back to it within the
+ * transaction is resumed as it was, a counted object it binds among it (`Transaction._made`). The objects its symbols
+ * bind, by symbol, a `Map`; and its `errors`, each what failed as a term processed it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)), none
+ * where none did. `store.transaction` gives these, each a map of its symbols to their objects' references.
  *
  * One `store.transaction` or `txn.exec` gives back is its `journal` ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318), as the
  * user decided: "frames contained journals which contained changes"): a `Changes.Transaction`, a value that outlives
@@ -656,18 +746,18 @@ export class Remainder {
  * on the frame.
  *
  * One `txn.exec` gives also carries `scope`, the id of the input frame it descends from, and, where it halted
- * unfinished, its `remainder`, the suffix of the expression yet to be executed over it (`Remainder`); null where it is
+ * unfinished, its `remainder`, the suffix of the expression yet to be executed over it (`_Remainder`); null where it is
  * complete. Given to `txn.exec`, a frame's `scope` is its id, where it has one. A frame the interpreter makes as it
  * walks the terms binds the objects themselves, and carries no journal.
  *
  * A frame a term drops (a map whose spec fails, a reduce or a partition discarding it) whose path changed anything is
  * `terminal`, a routing mark: every later term and every layer below passes it through, uninterpreted, down to the
- * layer that commits; no stream gives it to the caller, and `store.transaction` does not return it. Its writes are in
- * the committing layer's transaction already, which commits them; its journal is not what commits. A frame dropped
- * whose path changed nothing is dropped. */
-export class Frame extends Map<string, any> {
+ * layer that commits. `txn.exec` gives it, as it gives every frame; the outermost caller, `store.transaction`, leaves it
+ * out, and a layer above passes it down. Its writes are in the committing layer's transaction already, which commits
+ * them; its journal is not what commits. A frame dropped whose path changed nothing is dropped. */
+export class _Frame extends Map<string, any> {
   readonly errors: FrameError[];
-  remainder: Remainder | null;
+  remainder: _Remainder | null;
   scope: string | null;
   journal: any;
   terminal: boolean;
@@ -677,7 +767,7 @@ export class Frame extends Map<string, any> {
   declare _changed: boolean;
 
   constructor(bound: Iterable<readonly [string, any]> | null = null, errors: Iterable<FrameError> = [],
-    remainder: Remainder | null = null, scope: string | null = null, journal: any = null, terminal = false) {
+    remainder: _Remainder | null = null, scope: string | null = null, journal: any = null, terminal = false) {
     super(bound);
     Object.defineProperty(this, "_trail", { value: [], writable: true, enumerable: false });
     Object.defineProperty(this, "_changed", { value: false, writable: true, enumerable: false });
@@ -709,9 +799,31 @@ export class Refused {
   }
 }
 
-/** An item of `txn.exec`'s stream: a frame, or the completion marker of the input frame or branch whose id is its
- * `end`, `{"end": scope}`, a `Map`, carrying what the input frame changed, where it changed anything, `journal`. */
-export type Item = Frame | Map<string, any>;
+/** An item the interpreters' own stream gives, the loopback's: a frame, or the completion marker of the input frame or
+ * branch whose id is its `end`, `{"end": scope}`, a `Map`. */
+type Item = _Frame | Map<string, any>;
+
+const REFUSALS: Record<string, new (message: string) => Error> = { ValueError, TypeError, LookupError };
+
+/** The error an annotation read from a frame's value stands for, thrown where the scope commits nothing: of the kind it
+ * names, where it is one the framework throws (`ValueError`, `TypeError`, `LookupError`), else `Error`. */
+function refusal(kind: string, message: string): Error {
+  return new (REFUSALS[kind] ?? Error)(message);
+}
+
+/** The frame a `References.OfFrame` value is, from its plain form, as `store`'s: its bindings, its journal's symbols,
+ * each by its reference; its errors, each standing for an error of its kind (`refusal`); its scope; whether it is
+ * terminal; its journal; and, where `transaction` is the expression it was executed over, its remainder in it. */
+export function _frameOf(store: any, plain: Map<string, any>, transaction: unknown = null): _Frame {
+  const held = plain.get("journal");
+  const journal = held === undefined ? null : Plain.FromPlain(store)(store.registered("Changes.Transaction"), held);
+  const errors = ((plain.get("errors") ?? []) as Map<string, any>[]).map((e) => new FrameError(e.get("subterm") ?? "$",
+    e.get("kind") ?? "", e.get("message") ?? "", refusal(e.get("kind") ?? "", e.get("message") ?? "")));
+  const rest = plain.get("remainder") as string | undefined;
+  return new _Frame(journal === null ? null : Changes._bindings(journal), errors,
+    rest === undefined || transaction === null ? null : new _Remainder(transaction, at(rest)),
+    (plain.get("scope") as string | undefined) ?? null, journal, plain.get("terminal") === true);
+}
 
 /** Who is given a stream's items: its subscription by `start`, before any item, then each item by `next`, then
  * `complete`, or `error` where it ends with one. */
@@ -787,7 +899,7 @@ type Bound = Map<string, any>;
 
 /** `frames`, where none is annotated with an error; else the first error annotated is thrown, the one that arose
  * first, as it arose, its `frames` all the frames, those annotated among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). */
-export function _raised(frames: Frame[]): Frame[] {
+export function _raised(frames: _Frame[]): _Frame[] {
   const failed = frames.find((frame) => frame.errors.length > 0);
   if (failed !== undefined) {
     const error = failed.errors[0]!.error as any; // annotated here
@@ -800,24 +912,23 @@ export function _raised(frames: Frame[]): Frame[] {
 /** Executes a transaction's expression over the store, sequentially, by its interpreter (`Interpreter._execute`): the
  * library's own (a decoder's, a cache layer's applying what the layer below changed). A store standing in for another,
  * which reads and writes through it, as a test's recorder does, is interpreted as itself. */
-export function _execute(store: any, transaction: any): Frame[] {
+export function _execute(store: any, transaction: any): _Frame[] {
   let interpreter: Interpreter = store._interpreter();
   if (interpreter.store !== store) interpreter = new InMemory(store);
   return interpreter._execute(transaction);
 }
 
-/** What `txn.exec` is given to execute: a remainder as it is, or a whole transaction's expression, from its root term;
- * at `[]` where it has none. */
-/** What `txn.exec` is given to execute, as an expression: a callback building one, built as an expression is, outside
- * the transaction (94), given the store's schemas by name (`Builders.Store.expressed`); else as it is. */
-function expression(store: any, given: unknown): any {
+/** What `txn.exec` is given to execute, as an expression or a term: a callback building one, built as an expression is,
+ * outside the transaction (94), given the store's schemas by name (`Builders.Store.expressed`); else as it is. */
+function expressionOf(store: any, given: unknown): any {
   return Proxies._isFunction(given) ? store.expressed(given) : Proxies._durable(given);
 }
 
-export function _remainder(store: any, transaction: any): Remainder {
-  if (transaction instanceof Remainder) return transaction;
-  const root = next(transaction, "mutations");
-  return new Remainder(transaction, root === null ? [] : ["mutations", 0, kindOf(store, root)]);
+/** What `txn.exec` is given to execute, as the interpreters keep it: the term a visitor is of, where it is in its
+ * expression (`located`); a whole transaction's expression from its root term, at `[]` where it has none; null,
+ * nothing, at `[]`. */
+export function _remainder(store: any, given: unknown): _Remainder {
+  return given === null || given === undefined ? new _Remainder(null, []) : new _Remainder(...located(store, given));
 }
 
 /** The term at `at` in a transaction's expression, its path in the wire form: each step an adjacency of one entry
@@ -870,7 +981,7 @@ function chain(term: any): any[] {
 
 /** `frames`, made of `origin` by `term`, each with `origin`'s path and, where given, `term` after it; each having
  * changed something where `origin` had, or `term` changed something making them (`changed`). */
-function on(frames: Frame[], origin: Frame, term: any = null, changed = false): Frame[] {
+function on(frames: _Frame[], origin: _Frame, term: any = null, changed = false): _Frame[] {
   const trail = term === null ? origin._trail : [...origin._trail, term];
   for (const frame of frames) {
     frame._trail = trail;
@@ -882,7 +993,7 @@ function on(frames: Frame[], origin: Frame, term: any = null, changed = false): 
 /** Of `frames`, which a term drops, those whose path changed anything, or that the term changed something processing
  * (`changed`), marked terminal: passed through by every later term and layer, down to the layer that commits, and given
  * to no caller. The rest are dropped. */
-function terminal(frames: Frame[], changed = false): Frame[] {
+function terminal(frames: _Frame[], changed = false): _Frame[] {
   const kept = frames.filter((frame) => frame._changed || changed);
   for (const frame of kept) frame.terminal = true;
   return kept;
@@ -910,40 +1021,71 @@ function identified(store: any, journal: any, uid: string): any {
  * has ended: used after, it is refused. */
 export class Transaction {
   /** Every frame its `exec` gave, in order. */
-  readonly _given: Frame[] = [];
+  readonly _given: _Frame[] = [];
+  /** Each value its `exec` gave, and its frame: what it keeps of it. */
+  readonly _made = new Map<unknown, _Frame>();
   /** How many items its `exec` gave, frames and markers: the next one's position. */
   _count = 0;
 
   constructor(readonly _interpreter: Interpreter, readonly _life: { readonly ended: boolean }) {}
 
-  /** Executes the suffix of a transaction's expression over input frames, within this transaction, giving a stream of
-   * frames, an observable, produced as each subscriber subscribes ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308), [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). It
-   * opens and commits no transaction of its own.
+  /** Executes the suffix of a transaction's expression over input frames, within this transaction, giving a stream, an
+   * observable, produced as each subscriber subscribes ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308), [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). It
+   * opens and commits no transaction of its own. What it takes and gives is visitors ([PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)).
    *
-   * `frame` is the current execution frame, the symbols bound so far, each by its reference, a schema object as itself
-   * (`Frame`, or any `Map`); or a stream of them, an iterable each item of which is taken as it arrives. `remainder` is
-   * what is yet to be executed: a `Remainder`, as a frame that halted carries it, or a whole transaction, as
-   * `store.transaction` takes it. Where `allow_write` is true, the expression is interpreted fully, writing; where false,
-   * read-only, over what the store holds: where it holds nothing to bind a symbol, or a term would write, the frame
-   * halts, and is given as bound so far, carrying its `remainder`, which `txn.exec(halted, halted.remainder, true)`
-   * completes, in the same transaction, a counted object it binds among it. A partition keeps its join: a frame that
-   * halts within one of its branches, the rest of that branch alone is executed below it, by the loopback, this store
-   * having no layer below, writing within this transaction, and what each branch ends with is joined.
+   * `frame` is the current execution frame, a `References.OfFrame` value: its journal's symbols the symbols bound so
+   * far, each by its reference, a schema object's a `References.OfSchema`, built fluently
+   * (`store.References.OfFrame((f: any) => f.journal(...))`, or the callback itself), read from the wire
+   * (`Plain.FromPlain`, `JSON.FromJSON`), or given by an `exec` before; or a stream of them, an iterable each item of
+   * which is taken as it arrives. `remainder` is the visitor of the term where execution starts, of a
+   * `Mutations.OfTransaction`: the suffix of the expression whose root is yet to be executed, which `remainder` resolves
+   * from where a frame halted; the expression itself, from its root, or a callback building one, as `store.transaction`
+   * takes it; or null, nothing, each frame given back as it is. Where `allow_write` is true, the expression is
+   * interpreted fully, writing; where false, read-only, over what the store holds: where it holds nothing to bind a
+   * symbol, or a term would write, the frame halts, and is given as bound so far, carrying its `remainder`, which
+   * `txn.exec(halted, Transactions.remainder(expression, ...), true)` completes, in the same transaction, a counted
+   * object it binds among it. A partition keeps its join: a frame that halts within one of its branches, the rest of
+   * that branch alone is executed below it, by the loopback, this store having no layer below, writing within this
+   * transaction, and what each branch ends with is joined.
    *
-   * Each input frame gives the frames made of it, each its journal (CAP-318), carrying its `scope`, the input frame's
-   * id (its own `scope`, else its position in the stream, `"0"`, `"1"`, ...), then the completion marker
-   * `{"end": scope}`, a `Map`; the stream ends where the observable completes. A terminal frame, dropped where its path
-   * changed something, is given only where `terminal` is true, as a layer above asks for it; one given is passed
-   * through, uninterpreted. An error a term meets is annotated on the frame it processed (CAP-309); an error of no one
-   * frame is the observable's error. Unsubscribed from before it completes, it is given nothing more, and what it wrote
-   * is the transaction's. */
-  exec(frame: unknown, remainder: unknown, allow_write: boolean, terminal = false): Observable<Item> {
-    return this._interpreter.exec(this, frame, remainder, allow_write, terminal);
+   * Each input frame gives the frames made of it, each a `References.OfFrame` value, its journal (CAP-318), carrying
+   * its `scope`, the input frame's id (its own `scope`, else its position in the stream, `"0"`, `"1"`, ...), then its
+   * completion marker, a `References.OfEnd` value of that scope; the stream ends where the observable completes. Every
+   * frame is given, a terminal one among them, dropped where its path changed something: the outermost caller leaves
+   * it out, as `store.transaction` does, and a layer above passes it down; one given is passed through,
+   * uninterpreted. An error a term meets is annotated on the frame it processed (CAP-309); an error of no one frame is
+   * the observable's error. Unsubscribed from before it completes, it is given nothing more, and what it wrote is the
+   * transaction's. */
+  exec(frame: unknown, remainder: unknown, allow_write: boolean): Observable<any> {
+    return this._interpreter.exec(this, frame, remainder, allow_write);
   }
 
   /** Refuses a transaction that has ended. */
   _open(): void {
     if (this._life.ended) throw new ValueError("a transaction's exec runs within it: this one has ended (store.transaction)");
+  }
+
+  /** A frame its `exec` gives, as its `References.OfFrame` value (`References.of`), kept so that given back to it, it
+   * is taken as it was. */
+  _give(store: any, frame: _Frame): any {
+    const value = References.of(store, frame);
+    this._given.push(frame);
+    this._made.set(value, frame);
+    return value;
+  }
+
+  /** An input frame, a `References.OfFrame` value, or a callback building one: one its `exec` gave, as it was; else as
+   * its plain form reads (`_frameOf`). */
+  _taken(store: any, given: unknown): _Frame {
+    const value = Proxies._isFunction(given) ? store.References.OfFrame(given) : given;
+    const held = this._made.get(value);
+    if (held !== undefined) return held;
+    const target = Proxies._durable(value);
+    const inner = innerOf(target);
+    if (!(inner instanceof Proxies._internals._RecordData && inner._schema === store.registered("References.OfFrame"))) {
+      throw new TypeError(`txn.exec takes frames, each a References.OfFrame value or a callback building one, not ${repr(given)}`);
+    }
+    return _frameOf(store, Plain.ToPlain(store)(inner._schema, target) as Map<string, any>);
   }
 
   /** At the end of its scope: the first error annotated on a frame its `exec` gave, thrown (`_raised`). */
@@ -956,8 +1098,8 @@ export class Transaction {
  * halting; the frames a term failed to process (`failed`) and those that halted (`halted`), each carrying its
  * remainder; the input frame's id (`scope`); and how many branches it sent below (`sent`), each a scope of its own. */
 class Run {
-  failed: Frame[] = [];
-  readonly halted: Frame[] = [];
+  failed: _Frame[] = [];
+  readonly halted: _Frame[] = [];
 
   constructor(readonly transaction: any, readonly write: boolean, readonly scope: string | null,
     readonly sent: { count: number } = { count: 0 }) {}
@@ -969,8 +1111,8 @@ class Run {
     return branch;
   }
 
-  halt(frame: Frame, at: (string | number)[]): void {
-    frame.remainder = new Remainder(this.transaction, at);
+  halt(frame: _Frame, at: (string | number)[]): void {
+    frame.remainder = new _Remainder(this.transaction, at);
     this.halted.push(frame);
   }
 }
@@ -1115,7 +1257,7 @@ function meta(store: any, schema: any): boolean {
 /** Whether an expression writes schemas: an upsert or an update of it binds a symbol of a meta-schema. A cache layer
  * runs such a transaction, an install, itself, after the layer below has, as a store with no layer below does. */
 export function _writesSchemas(store: any, transaction: any): boolean {
-  const terms: any[] = [next(transaction, "mutations")];
+  const terms: any[] = transaction === null ? [] : [next(transaction, "mutations")];
   while (terms.length > 0) {
     const term = terms.pop();
     if (term === null) continue;
@@ -1350,50 +1492,51 @@ export abstract class Interpreter {
 
   // --- The stream ---
 
-  /** `txn.exec`: the stream of the frames `remainder`, a `Remainder`, a whole transaction's expression or a callback
-   * building one (`Builders.Store.expressed`), makes of `frame`, a frame or a stream of them, within `txn`; terminal
-   * frames among them where `terminal` asks for them. */
-  exec(txn: Transaction, frame: unknown, remainder: unknown, allow_write: boolean, terminal = false): Observable<Item> {
-    return this._exec(txn, frame, _remainder(this.store, expression(this.store, remainder)), allow_write, terminal);
+  /** `txn.exec`: the stream of the frames `remainder`, the visitor of a term, a whole transaction's expression, a
+   * callback building one (`Builders.Store.expressed`) or null, makes of `frame`, a `References.OfFrame` value or a
+   * stream of them, within `txn`. */
+  exec(txn: Transaction, frame: unknown, remainder: unknown, allow_write: boolean): Observable<any> {
+    return this._exec(txn, frame, _remainder(this.store, expressionOf(this.store, remainder)), allow_write);
   }
 
   /** `txn.exec`'s stream ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)), within the transaction `txn` holds, produced as each subscriber
-   * subscribes: each input frame, as it arrives, extended through `remainder`, its frames given as they are made of it,
-   * then `{"end": scope}`, `scope` its id, which marks the end and carries nothing else. Each given back is its journal
-   * (CAP-318, `_givenBack`), whose id is the transaction's uid and the frame's position in the stream, carries its input
-   * frame's id, `scope`, and, where it halted read-only, its `remainder`. A terminal frame (`Frame`) is given only where
-   * `terminal` asks for it, as a layer above does; an input frame that is terminal is passed through, uninterpreted.
-   * What a frame changed is in the layer's transaction, which commits it. An error a term meets processing a frame is
-   * annotated on it (CAP-309). An error of no one frame is the stream's error, its `frames` every frame the transaction
-   * gave, and those made of the input frame it arose processing. */
-  _exec(txn: Transaction, given: unknown, remainder: Remainder, write: boolean, terminal = false): Observable<Item> {
-    return new Observable<Item>((observer) => {
-      const made: Frame[] = [];
-      const emit = (item: Item): void => {
+   * subscribes: each input frame, as it arrives, taken as the interpreter binds (`Transaction._taken`), extended through
+   * `remainder`, its frames given as they are made of it, each a `References.OfFrame` value (`Transaction._give`), then
+   * a `References.OfEnd` value of its scope, its id, which marks the end and carries nothing else. Each given back is
+   * its journal (CAP-318, `_givenBack`), whose id is the transaction's uid and the frame's position in the stream,
+   * carries its input frame's id, `scope`, and, where it halted read-only, its `remainder`. A terminal frame is given
+   * too; an input frame that is terminal is passed through, uninterpreted. What a frame changed is in the layer's
+   * transaction, which commits it. An error a term meets processing a frame is annotated on it (CAP-309). An error of no
+   * one frame is the stream's error, its `frames` every frame the transaction gave, and those made of the input frame
+   * it arose processing. */
+  _exec(txn: Transaction, given: unknown, remainder: _Remainder, write: boolean): Observable<any> {
+    return new Observable<any>((observer) => {
+      const store = this.store;
+      const made: _Frame[] = [];
+      const emit = (item: unknown): void => {
         observer.next!(item);
         if (observer.closed) throw new Unsubscribed();
       };
       try {
         let index = 0;
-        // a frame, or a stream of them, consumed as it arrives
-        for (const frame of (given instanceof Map ? [given] : given as Iterable<Map<string, any>>)) {
+        const one = Proxies._isFunction(given) || innerOf(given) instanceof Proxies._internals._RecordData;
+        for (const value of (one ? [given] : given as Iterable<unknown>)) { // a frame, or a stream, taken as it arrives
           txn._open();
-          const scope = (frame instanceof Frame ? frame.scope : null) ?? String(index);
+          const frame = txn._taken(store, value);
+          const scope = frame.scope ?? String(index);
           index += 1;
-          const ahead: Frame[] = frame instanceof Frame && frame.terminal // a routing mark, passed through
-            ? [new Frame(Map.prototype.entries.call(frame) as IterableIterator<[string, any]>, frame.errors,
+          const ahead: _Frame[] = frame.terminal // a routing mark, passed through
+            ? [new _Frame(Map.prototype.entries.call(frame) as IterableIterator<[string, any]>, frame.errors,
               frame.remainder, scope, frame.journal, true)]
             : this.savepoint(() => this._extended(remainder, frame, write, scope, made));
           made.length = 0;
           for (const item of ahead) {
-            if (item.terminal && !terminal) continue;
-            if (item.journal !== null) item.journal = identified(this.store, item.journal, `${this.uid()}#${txn._count}`);
+            if (item.journal !== null) item.journal = identified(store, item.journal, `${this.uid()}#${txn._count}`);
             txn._count += 1;
-            txn._given.push(item);
-            emit(item);
+            emit(txn._give(store, item));
           }
           txn._count += 1;
-          emit(new Map([["end", scope]]));
+          emit(store.References.OfEnd((e: any) => e.scope(scope)));
         }
       } catch (error) {
         if (error instanceof Unsubscribed) return;
@@ -1407,7 +1550,7 @@ export abstract class Interpreter {
 
   /** The frames given back of one input frame, extended through `remainder`; `made` gathers them as made, for an error
    * thrown after. */
-  _extended(remainder: Remainder, frame: Map<string, any>, write: boolean, scope: string, made: Frame[]): Frame[] {
+  _extended(remainder: _Remainder, frame: _Frame, write: boolean, scope: string, made: _Frame[]): _Frame[] {
     made.push(...this._one(remainder, frame, write, scope));
     return this._givenBack(made, scope);
   }
@@ -1416,7 +1559,7 @@ export abstract class Interpreter {
    * starts as one frame, empty, which its root term transforms and passes on through `then`, within a savepoint of the
    * transaction open. Gives the frames its chain ends with, as bound. Where a frame is annotated with an error, it writes
    * nothing and throws the first error annotated (`_raised`). */
-  _execute(transaction: any): Frame[] {
+  _execute(transaction: any): _Frame[] {
     return _raised(this._frames(transaction));
   }
 
@@ -1426,13 +1569,13 @@ export abstract class Interpreter {
    * (CAP-124), else committed into the transaction open. An error in the expression itself, found before it runs, is
    * thrown, its `frames` none; one thrown at the commit, which no frame made, is thrown as it is, its `frames` all the
    * frames, none annotated. What `txn.exec` gives, as a stream, is `_exec`'s. */
-  _frames(transaction: any): Frame[] {
+  _frames(transaction: any): _Frame[] {
     const root = next(transaction, "mutations");
-    let made: Frame[] = [];
+    let made: _Frame[] = [];
     const write = (): void => {
       const state = new Run(transaction, true, null);
-      made = root === null ? [new Frame()]
-        : this._run(root, [new Frame()], ["mutations", 0, kindOf(this.store, root)], state);
+      made = root === null ? [new _Frame()]
+        : this._run(root, [new _Frame()], ["mutations", 0, kindOf(this.store, root)], state);
       made = [...made.filter((frame) => !frame.terminal), ...state.failed];
       if (state.failed.length > 0) throw new Uncommitted();
     };
@@ -1447,11 +1590,11 @@ export abstract class Interpreter {
     return made;
   }
 
-  /** The frames a transaction gives back, made within it, each its journal (CAP-318, `Frame`): its symbols, each bound
+  /** The frames a transaction gives back, made within it, each its journal (CAP-318, `_Frame`): its symbols, each bound
    * object by its reference (CAP-315, `given`), a counted one left out and refused; and the state its path's clauses
    * reference (`_referenced`), read through the layer's hooks and written in the journal language (`Changes.state`).
    * Its bindings are read from its journal; each carries `scope`, and its remainder where it halted. */
-  _givenBack(frames: Frame[], scope: string | null = null): Frame[] {
+  _givenBack(frames: _Frame[], scope: string | null = null): _Frame[] {
     return frames.map((frame) => {
       const entries = [...Map.prototype.entries.call(frame) as IterableIterator<[string, any]>];
       const references = new Map(entries.map(([symbol, target]) => [symbol, this.given(target)]));
@@ -1459,7 +1602,7 @@ export abstract class Interpreter {
       const journal = Changes.state(this, new Map(entries.map(([symbol, target]) => [symbol, [target,
         references.get(symbol)]] as [string, [any, any]])), properties, held, removed);
       const bound = Changes._bindings(journal);
-      return new Frame([...references].map(([symbol, reference]) => [symbol, bound.has(symbol) ? bound.get(symbol)
+      return new _Frame([...references].map(([symbol, reference]) => [symbol, bound.has(symbol) ? bound.get(symbol)
         : reference] as [string, any]), frame.errors, frame.remainder, scope, journal, frame.terminal);
     });
   }
@@ -1469,7 +1612,7 @@ export abstract class Interpreter {
    * has a reference, `[symbol, name]`, and the relation entries it names on an adjacency of one that are held,
    * `[symbol, adjacency, entry]`, an entry's that links a symbol the frame does not bind, or one refused, left out. The
    * schema is not consulted for more. */
-  _referenced(frame: Frame, references: Map<string, any>):
+  _referenced(frame: _Frame, references: Map<string, any>):
     [[string, string][], [string, string, any][], [string, string, Plain.PlainMap, Plain.PlainMap][]] {
     const properties = new Map<string, [string, string]>();
     const entries: [string, string, any][] = [];
@@ -1517,7 +1660,7 @@ export abstract class Interpreter {
    * no further; one whose reference designates nothing is annotated so, but where a cache layer interprets read-only,
    * where it holds the reference, unresolved, and halts. An error in the expression, as the frame's symbols leave it, is
    * thrown. */
-  _one(remainder: Remainder, given: Map<string, any>, write: boolean, scope: string): Frame[] {
+  _one(remainder: _Remainder, given: _Frame, write: boolean, scope: string): _Frame[] {
     const frame = this._taken(given, remainder, !write && this.cache);
     if (frame.errors.length > 0 || remainder.at.length === 0) return [frame];
     const term = termAt(remainder.transaction, remainder.at);
@@ -1531,8 +1674,8 @@ export abstract class Interpreter {
    * a layer's object as itself; annotated where one designates nothing, or is refused (CAP-309); `keep`, a reference that
    * designates nothing the layer holds kept as it is, unresolved (`_unresolved`). Its path, the terms before the
    * remainder's, is derived from the expression and the remainder's position (`ancestors`). */
-  _taken(given: Map<string, any>, remainder: Remainder, keep = false): Frame {
-    const frame = new Frame(null, given instanceof Frame ? given.errors : []);
+  _taken(given: _Frame, remainder: _Remainder, keep = false): _Frame {
+    const frame = new _Frame(null, given.errors);
     frame._trail = ancestors(remainder.transaction, remainder.at);
     for (const [name, value] of Map.prototype.entries.call(given) as IterableIterator<[string, any]>) {
       try {
@@ -1594,20 +1737,20 @@ export abstract class Interpreter {
   /** The frames a term, `at` its path in the expression's wire form, and those after it, make of `frames`: those its
    * chain ends with. A frame a term fails to process is annotated with the error, as bound as it was, and added to
    * `state.failed`, the others going on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Each frame a term makes has that term on its
-   * path (`Frame._trail`), after the terms of the frame it was made of: what its journal's state is read for.
+   * path (`_Frame._trail`), after the terms of the frame it was made of: what its journal's state is read for.
    *
    * Read-only (`state.write` false), a term is interpreted over each frame within a savepoint, and where it would write,
    * or a map finds nothing the layer holds to bind a symbol, the frame halts, added to `state.halted` with its
    * remainder: as it was given to the term, or, where a map bound some of its symbols, binding those. A partition keeps
    * its join: a frame halted within a branch is sent below with the rest of the branch alone, and what comes back is
    * joined (`_below`). */
-  _run(term: any, frames: Frame[], at: (string | number)[], state: Run): Frame[] {
+  _run(term: any, frames: _Frame[], at: (string | number)[], state: Run): _Frame[] {
     const store = this.store;
     const kind = kindOf(store, term);
     if (kind === "map" || kind === "upsert" || kind === "update") {
       const pattern = patternOf(term, kind === "map" ? "symbols" : kind === "upsert" ? "exists" : "apply", kind);
       const key = kind === "upsert" ? (store.member(term, "key") || this.uid()) : null;
-      const made: Frame[] = [];
+      const made: _Frame[] = [];
       for (const frame of frames) {
         if (frame.terminal) { // a routing mark: passed through, not interpreted
           made.push(frame);
@@ -1634,7 +1777,7 @@ export abstract class Interpreter {
             state.halt(frame, at); // it would write: the frame halts at the term, as it was given to it
             continue;
           }
-          for (const partial of halted) state.halt(on([new Frame(partial)], frame)[0]!, at); // a symbol nothing binds
+          for (const partial of halted) state.halt(on([new _Frame(partial)], frame)[0]!, at); // a symbol nothing binds
         } catch (error) {
           frame.errors.push(new FrameError(plainPath(...at), (error as Error).name, (error as Error).message, error));
           state.failed.push(frame);
@@ -1643,7 +1786,7 @@ export abstract class Interpreter {
       frames = made;
     } else if (kind === "reduce") {
       const dropped: string[] = [...term.symbols][0].collector.symbols;
-      const unique = new Map<string, Frame>();
+      const unique = new Map<string, _Frame>();
       const passing = frames.filter((frame) => frame.terminal);
       frames = frames.filter((frame) => !frame.terminal);
       if (!state.write && this.cache) {
@@ -1653,7 +1796,7 @@ export abstract class Interpreter {
         frames = frames.filter((frame) => frame.remainder === null);
       }
       for (const frame of frames) {
-        const [kept] = on([new Frame([...frame].filter(([name]) => !dropped.includes(name)))], frame, term) as [Frame];
+        const [kept] = on([new _Frame([...frame].filter(([name]) => !dropped.includes(name)))], frame, term) as [_Frame];
         const identity = JSON.stringify([...kept].map(([name, target]) => [name, this.key(target)]));
         if (unique.has(identity)) passing.push(...terminal([frame])); // the same as one kept: terminal, where it changed
         else unique.set(identity, kept);
@@ -1673,7 +1816,7 @@ export abstract class Interpreter {
       if (arms.length === 0) joined.push(...terminal(frames)); // no branch: its frames end, a changed one terminal
       for (const [armAt, arm] of arms) {
         const branch = state.arm();
-        joined.push(...this._run(arm, frames.map((frame) => on([new Frame(frame)], frame, term)[0]!), armAt, branch));
+        joined.push(...this._run(arm, frames.map((frame) => on([new _Frame(frame)], frame, term)[0]!), armAt, branch));
         for (const partial of branch.halted) joined.push(...this._below(state, partial)); // the layer that split keeps the join
       }
       frames = joined;
@@ -1684,25 +1827,25 @@ export abstract class Interpreter {
 
   /** The frames a map, an upsert or an update makes of one frame; `halted`, where it interprets read-only, gathers the
    * frames a map halts within it. */
-  _term(kind: string, pattern: any, frame: Frame, key: unknown, halted: Bound[] | null): Frame[] {
+  _term(kind: string, pattern: any, frame: _Frame, key: unknown, halted: Bound[] | null): _Frame[] {
     if (kind === "update") {
       this._writeSpec(pattern, frame);
       return [frame];
     }
-    return this._bind(pattern, frame, kind === "upsert", key, halted).map((found) => new Frame(found));
+    return this._bind(pattern, frame, kind === "upsert", key, halted).map((found) => new _Frame(found));
   }
 
   /** The frames a branch ends with where a frame halted within it, the rest of the branch alone executed below,
    * collected until the completion marker of the scope it was sent with, a branch's own: here by the loopback, the layer
    * having no layer below ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). Those annotated with an error go on to `state.failed`, as
    * they came. */
-  _below(state: Run, partial: Frame): Frame[] {
+  _below(state: Run, partial: _Frame): _Frame[] {
     partial.scope = `${state.scope}/${state.sent.count}`;
     state.sent.count += 1;
-    const joined: Frame[] = [];
+    const joined: _Frame[] = [];
     const stream = this._loopback(state, partial);
     let item = stream.next().value as Item;
-    while (item instanceof Frame) { // until the completion marker, `{"end": scope}`
+    while (item instanceof _Frame) { // until the completion marker, `{"end": scope}`
       (item.errors.length > 0 ? state.failed : joined).push(item);
       item = stream.next().value as Item;
     }
@@ -1712,7 +1855,7 @@ export abstract class Interpreter {
   /** What a layer with no layer below gives back for a frame sent below with its remainder: the frame executed again by
    * the same layer, writing, within the transaction open; its frames, each carrying the frame's scope, then the
    * completion marker, `{"end": scope}`. */
-  *_loopback(state: Run, frame: Frame): Generator<Item> {
+  *_loopback(state: Run, frame: _Frame): Generator<Item> {
     for (const made of this._one(frame.remainder!, frame, true, frame.scope!)) {
       made.scope = frame.scope;
       yield made;
@@ -2125,8 +2268,8 @@ function entryOf(entry: any): any {
 }
 
 /** The items of a stream, as it gives them, synchronously; its error thrown. */
-function collected(stream: Observable<Item>): Item[] {
-  const given: Item[] = [];
+function collected(stream: Observable<any>): any[] {
+  const given: any[] = [];
   let failure: { error: unknown } | null = null;
   stream.subscribe({ next: (item) => given.push(item), error: (error) => { failure = { error }; } });
   if (failure !== null) throw (failure as { error: unknown }).error;
@@ -2316,25 +2459,24 @@ export class InMemory extends Interpreter {
   /** `txn.exec` (`Interpreter.exec`); `remainder` may be a callback building a transaction, built as an expression is,
    * outside the transaction (94). A scope's transaction takes the first expression its `exec` is given as its own: its
    * record's, and its uid (`Provenance`). */
-  override exec(txn: Transaction, frame: unknown, remainder: unknown, allow_write: boolean,
-    terminal = false): Observable<Item> {
+  override exec(txn: Transaction, frame: unknown, remainder: unknown, allow_write: boolean): Observable<any> {
     const store = this.store;
-    const given = _remainder(store, expression(store, remainder));
+    const given = _remainder(store, expressionOf(store, remainder));
     const proposals = store._proposals === null ? null : outermost(store._proposals);
     if (proposals !== null && proposals.expression === null && proposals.uid === null) {
       proposals.expression = given.transaction; // a scope's: its record's, and its uid (Provenance)
     }
-    return this._exec(txn, frame, given, allow_write, terminal);
+    return this._exec(txn, frame, given, allow_write);
   }
 
   /** A cache layer's, writing: an install, the layer below's first, executed there as it reaches this layer, then this
    * layer's, as one with no layer below; else its frames, interpreted here as far as it can know, each sent below
    * (`_cached`). */
-  override _extended(remainder: Remainder, frame: Map<string, any>, write: boolean, scope: string, made: Frame[]): Frame[] {
+  override _extended(remainder: _Remainder, frame: _Frame, write: boolean, scope: string, made: _Frame[]): _Frame[] {
     const store = this.store;
     if (!write || store._lower === null || store._installing > 0) return super._extended(remainder, frame, write, scope, made);
     if (!_writesSchemas(store, remainder.transaction)) return this._cached(remainder, frame, scope);
-    store._lower.run(new Remainder(store._lower.copy(remainder.transaction), remainder.at), frame);
+    store._lower.run(store._lower.term(remainder), frame);
     store._installing += 1;
     try {
       return super._extended(remainder, frame, write, scope, made);
@@ -2345,25 +2487,29 @@ export class InMemory extends Interpreter {
 
   /** The frames given back (`Interpreter._givenBack`), once the owners the store gives are settled, so that each object
    * has its path. */
-  override _givenBack(frames: Frame[], scope: string | null = null): Frame[] {
+  override _givenBack(frames: _Frame[], scope: string | null = null): _Frame[] {
     if (this.store._unowned.length > 0) this.store._settle_owners();
     return super._givenBack(frames, scope);
   }
 
   /** A cache layer's: the rest of the branch executed by the layer below's transaction, what comes back taken here, its
    * path the partial frame's and the rest of the branch's chain; else the loopback (`Interpreter._below`). */
-  override _below(state: Run, partial: Frame): Frame[] {
+  override _below(state: Run, partial: _Frame): _Frame[] {
     const store = this.store;
     if (store._lower === null || store._installing > 0) return super._below(state, partial);
     const scope = partial.scope = `${state.scope}/${state.sent.count}`;
     state.sent.count += 1;
     const rest = partial.remainder!;
     const trail = [...partial._trail, ...chain(termAt(rest.transaction, rest.at))];
-    const joined: Frame[] = [];
+    const joined: _Frame[] = [];
     const [given] = this._givenBack([partial], scope);
     for (const item of this._fromBelow(given!, rest, scope)) {
       if (item.errors.length > 0) {
         state.failed.push(item);
+        continue;
+      }
+      if (item.terminal) { // dropped below, its path having changed something: passed through the join
+        joined.push(item);
         continue;
       }
       const taken = this._taken(item, rest, true);
@@ -2378,16 +2524,16 @@ export class InMemory extends Interpreter {
    * completes, with nothing left to execute, goes to the layer below's transaction, which executes it, writing; and each
    * that comes back is given (`_fromBelow`). A frame annotated with an error here is given as it is. One it completed is
    * given with its own journal, the layer below having executed nothing of it. */
-  _cached(remainder: Remainder, given: Map<string, any>, scope: string): Frame[] {
+  _cached(remainder: _Remainder, given: _Frame, scope: string): _Frame[] {
     const made = this._one(remainder, given, false, scope);
-    const frames: Frame[] = [];
+    const frames: _Frame[] = [];
     for (const local of this._givenBack(made, scope)) {
       if (local.errors.length > 0) {
         frames.push(local);
         continue;
       }
       const complete = local.remainder === null;
-      const rest = local.remainder ?? new Remainder(remainder.transaction, []); // complete: down too, for the layer below
+      const rest = local.remainder ?? new _Remainder(remainder.transaction, []); // complete: down too, for the layer below
       local.remainder = null;
       for (const item of this._fromBelow(local, rest, scope)) {
         if (complete && item.errors.length === 0) item.journal = local.journal;
@@ -2400,29 +2546,28 @@ export class InMemory extends Interpreter {
   /** What the layer below's transaction gives back of a frame a cache layer sends it with the rest of the expression to
    * execute, writing: each frame annotated with an error, as it is; each complete, its journal, the state its path
    * referenced or changed, applied to what the cache layer holds, and given as it is; each terminal, its journal
-   * applied, and given to no caller; each partial, executed again by the cache layer, writing, its writes sent below as
-   * it makes them (`Builders.Store._forward`), a frame of it that a term drops terminal and sent straight down. Applying
-   * a journal the cache layer holds already changes nothing; what the layer below commits reaches the cache layer by
-   * its follow, as it commits. */
-  _fromBelow(local: Frame, rest: Remainder, scope: string): Frame[] {
+   * applied, and given as it is, for the outermost caller to leave out; each partial, executed again by the cache layer,
+   * writing, its writes sent below as it makes them (`Builders.Store._forward`), a frame of it that a term drops
+   * terminal, sent straight down, and given as it comes back. Applying a journal the cache layer holds already changes
+   * nothing; what the layer below commits reaches the cache layer by its follow, as it commits. */
+  _fromBelow(local: _Frame, rest: _Remainder, scope: string): _Frame[] {
     const store = this.store;
-    const frames: Frame[] = [];
-    for (const item of store._lower.forward(local, rest) as Item[]) {
-      if (!(item instanceof Frame)) continue;
+    const frames: _Frame[] = [];
+    for (const item of store._lower.forward(local, rest) as _Frame[]) {
       if (item.errors.length > 0) {
         frames.push(item);
         continue;
       }
       this._applyJournal(item.journal);
-      if (item.terminal || item.remainder === null) { // a terminal one, applied, and given to no caller
-        if (!item.terminal) frames.push(item);
+      if (item.terminal || item.remainder === null) { // complete, or terminal: applied, and given as it is
+        frames.push(item);
         continue;
       }
       const made = store._proposing(() => this._one(item.remainder!, item, true, scope), // partial: executed
         (proposals: Proposals.OfStore) => store._forward(proposals)); // again here, writing, its writes sent below
       for (const given of this._givenBack(made, scope)) {
-        if (given.terminal) { // sent straight down, a routing mark, to the layer that commits
-          store._lower.forward(given, new Remainder(item.remainder!.transaction, []));
+        if (given.terminal) { // sent straight down, a routing mark, to the layer that commits, and given back
+          frames.push(...store._lower.forward(given, new _Remainder(null, [])));
         } else {
           frames.push(given);
         }
@@ -2451,8 +2596,6 @@ export class _Lower {
   txn: any = null;
   /** By an expression of the cache layer's: its copy below. */
   readonly copies = new Map<unknown, unknown>();
-  /** By a copy: the cache layer's expression. */
-  readonly originals = new Map<unknown, unknown>();
 
   constructor(readonly store: any) {
     this.below = store._below;
@@ -2483,16 +2626,24 @@ export class _Lower {
       plain.set("uid", _transaction_uid(this.store));
       copied = Changes._as_committed(this.below, () => Plain.FromPlain(this.below).Transaction(plain));
       this.copies.set(transaction, copied);
-      this.originals.set(copied, transaction);
     }
     return copied;
   }
 
-  /** The items the layer below's transaction's `exec` gives of `frame`, a frame of the cache layer's given back, and
-   * `rest`, writing, each a value of the cache layer's. */
-  forward(frame: Frame, rest: Remainder): Item[] {
-    return collected(this.txn.exec(this.down(frame), new Remainder(this.copy(rest.transaction), rest.at), true, true))
-      .map((item) => item instanceof Frame ? this.up(item) : item);
+  /** The visitor of the term where `rest`, a remainder of the cache layer's, starts, in the layer below's copy of its
+   * expression, whose positions are the same; null, nothing. */
+  term(rest: _Remainder): unknown {
+    return rest.at.length === 0 ? null : termAt(this.copy(rest.transaction), rest.at);
+  }
+
+  /** The frames the layer below's transaction's `exec` gives of `frame`, a frame of the cache layer's given back, and
+   * `rest`, writing: the frame as the layer below's `References.OfFrame` value, and the term where the rest starts in
+   * its copy of the expression, as any layer below takes them (`exec`), each frame it gives as the cache layer's, its
+   * remainder in the cache layer's expression; its completion markers left out. */
+  forward(frame: _Frame, rest: _Remainder): _Frame[] {
+    const OfFrame = this.below.registered("References.OfFrame");
+    return collected(this.txn.exec(this.down(frame), this.term(rest), true))
+      .filter((item: any) => item.as_schema() === OfFrame).map((item) => this.up(item, rest.transaction));
   }
 
   /** Executes a cache layer's own write, what it changed, a `Changes.Transaction` of the cache layer's whose id is its
@@ -2504,50 +2655,35 @@ export class _Lower {
     this.run(Changes._expression(this.below, copied));
   }
 
-  /** Executes a transaction of the layer below's in its transaction, writing, over `frame`, one of the cache layer's,
-   * else one empty: an install, the layer below's before the cache layer's, or a cache layer's own write; throws the
-   * first error a frame of it is annotated with, as the layer below's interpreter annotated it. */
-  run(transaction: unknown, frame: Map<string, any> | null = null): void {
-    const given = this.down(frame instanceof Frame ? frame : new Frame(frame));
-    _raised(collected(this.txn.exec(given, transaction, true)).filter((item) => item instanceof Frame) as Frame[]);
+  /** Executes a transaction of the layer below's in its transaction, writing, from `remainder`, a term of the layer
+   * below's or its expression, over `frame`, one of the cache layer's, else one empty: an install, the layer below's
+   * before the cache layer's, or a cache layer's own write; throws the first error a frame of it is annotated with, as
+   * the layer below's interpreter annotated it. */
+  run(remainder: unknown, frame: Map<string, any> | null = null): void {
+    const OfFrame = this.below.registered("References.OfFrame");
+    const given = this.down(frame instanceof _Frame ? frame : new _Frame(frame));
+    _raised(collected(this.txn.exec(given, remainder, true)).filter((item: any) => item.as_schema() === OfFrame)
+      .map((item) => this.up(item)));
   }
 
-  /** A frame of the cache layer's as the layer below's: each object by its reference, a schema object by its path. What
-   * it binds is what the cache layer's interpretation bound, or was given: an object it holds, by its reference, or a
-   * schema object the layer below holds, every install having run there first. */
-  down(frame: Frame): Frame {
-    if (frame.terminal) return new Frame(null, [], null, frame.scope, null, true); // a routing mark: not interpreted
+  /** A frame of the cache layer's as the layer below's `References.OfFrame` value: each object by its reference, a
+   * schema object by its path. What it binds is what the cache layer's interpretation bound, or was given: an object it
+   * holds, by its reference, or a schema object the layer below holds, every install having run there first. A terminal
+   * one is a routing mark, its scope alone: what it binds, the layer below does not interpret. */
+  down(frame: _Frame): unknown {
+    if (frame.terminal) return References.of(this.below, new _Frame(null, [], null, frame.scope, null, true));
     const bound = [...Map.prototype.entries.call(frame) as IterableIterator<[string, any]>]
       .map(([name, value]) => [name, carried(this.store, this.below, value)] as [string, any]);
-    return new Frame(bound, frame.errors, null, frame.scope);
+    return References.of(this.below, new _Frame(bound, frame.errors, null, frame.scope));
   }
 
-  /** A frame the layer below gave back, as the cache layer's: its journal, its bindings read from it, a refused one as
-   * refused, and its remainder in the cache layer's expression. */
-  up(frame: Frame): Frame {
-    const journal = frame.journal === null ? null : this.journal(frame.journal); // a terminal one passed through: none
-    const held: Map<string, any> = journal === null ? new Map() : Changes._bindings(journal);
-    const bound: [string, any][] = [];
-    for (const [name, value] of Map.prototype.entries.call(frame) as IterableIterator<[string, any]>) {
-      if (held.has(name)) {
-        bound.push([name, held.get(name)]);
-        continue;
-      }
-      try {
-        bound.push([name, carried(this.below, this.store, value)]);
-      } catch (error) {
-        bound.push([name, new Refused((error as Error).message)]);
-      }
-    }
-    const remainder = frame.remainder === null ? null
-      : new Remainder(this.originals.get(frame.remainder.transaction), frame.remainder.at);
-    return new Frame(bound, frame.errors, remainder, frame.scope, journal, frame.terminal);
-  }
-
-  /** A journal the layer below gave, a `Changes.Transaction`, as the cache layer's. */
-  journal(journal: unknown): unknown {
-    return Plain.FromPlain(this.store)(this.store.registered("Changes.Transaction"),
-      Plain.ToPlain(this.below)(this.below.registered("Changes.Transaction"), journal) as Plain.PlainData);
+  /** A `References.OfFrame` value the layer below gave back, as the cache layer's frame, read through its plain form
+   * (`_frameOf`): its journal, its bindings read from it, its errors, and its remainder in `transaction`, the cache
+   * layer's expression. A symbol bound to an object that has no reference, which the value leaves out of its journal, it
+   * annotates as an error, as any frame's value does (`References.of`). */
+  up(value: any, transaction: unknown = null): _Frame {
+    return _frameOf(this.store, Plain.ToPlain(this.below)(this.below.registered("References.OfFrame"), value) as
+      Map<string, any>, transaction);
   }
 }
 

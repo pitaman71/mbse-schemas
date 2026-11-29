@@ -27,7 +27,7 @@ import dataclasses
 import itertools
 import weakref
 from types import SimpleNamespace
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Generic, TypeVar
 
@@ -1982,7 +1982,7 @@ class Store(Proxies.OfStore):
         self._applying += 1
         try:
             expression = Changes._expression(self, present)
-            with self._joined() if joined else self.transaction():
+            with self._joined() if joined else self._scope():
                 uid = present.id.get()
                 if not joined and uid is not None:  # its followers given its journal under the id it arrived with
                     self._proposals.uid = uid
@@ -2118,34 +2118,87 @@ class Store(Proxies.OfStore):
             self._place(data)
         return data
 
-    def transaction(self, spec: Any = None) -> Any:
-        """Executes a transaction (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)): a `Mutations.OfTransaction`, or a
-        callback building one, its root term given through `mutations`. Every write it makes is held apart until it
-        ends, and dropped where it raises. Gives the frames its chain of terms ends with, each the objects its symbols
-        bind, by symbol, by their references, each its journal, with its `errors`: its transaction's `exec` over one
-        input frame, empty, writing, collected, the outermost caller, which leaves out each terminal frame. Where a term fails to process a frame, the frame is annotated with the error (its `errors`) and the others go
-        on; then nothing is written, and the error that arose first is raised, its `frames` every frame, those annotated
-        among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
+    def transduce(self, spec: Any) -> Callable[..., Iterator[Any]]:
+        """A transaction as a transducer, as the user decided (2026-11-29, [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)): `spec`, a
+        `Mutations.OfTransaction` or a callback building one (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)), its root term
+        given through `mutations`, gives a callable; nothing is executed until it is called, and its stream consumed.
 
-        With no `spec`, a transaction's imperative scope (98), `with store.transaction() as txn: ...`, within which
-        builders write as they do anywhere, all or nothing, and `txn`, the transaction open
+        Called on a stream of frames, `References.OfFrame` values (an iterable, a frame, or a callback building one, as
+        `txn.exec` takes them; none, one empty frame), it gives a stream, an iterator, of `References.OfItem` values,
+        each made as it is given, none held: each frame as it is made, its errors annotated on it
+        ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)), terminal ones among them; each input frame's end
+        marker, a `References.OfEnd` value of its scope; and last, the end of the whole stream, a `References.OfEnd`
+        value of no scope, which carries the transaction's outcome: `committed`, true, or false, and then why, its
+        `refusal`, a `References.OfError`, the error that refused it, annotated on a frame or raised as it ran or at its
+        commit. An end marker in the input passes through. Each call is one transaction, the layer's, as its
+        interpreter gives it (`Transactions.Interpreter.transaction`): it opens as its stream starts, executing its expression over the input frames by its transaction's `exec`, writing, commits as the
+        stream is exhausted, and is dropped where the stream is abandoned (closed before its end), the input stream
+        closed with it. Nothing is raised for a refusal. Transducers cascade by composition, `second(first(inputs))`,
+        two transactions, each with its outcome: each over a store of its own, as a store has one transaction open at a
+        time, stream functions between them as a caller likes (each item read into the other store through its plain
+        form)."""
+        def transducer(inputs: Any = None) -> Iterator[Any]:
+            return self._transduced(spec, inputs)
+        return transducer
+
+    def _transduced(self, spec: Any, inputs: Any, kept: list[Any] | None = None) -> Iterator[Any]:
+        """`store.transduce`'s stream over `inputs`; `kept`, where given, the deprecated `store.transaction(spec)`'s,
+        collecting every frame given, then the error that refused it, or None."""
+        from . import Transactions
+
+        refusal: Exception | None = None
+        why: Any = None  # the refusal as a frame's annotation gives it, where one does
+        txn: Any = None
+        try:
+            transaction = self.expressed(spec)  # built outside the transaction open, as any expression is (94)
+            with self._scope() as txn:  # the layer's transaction (`Interpreter.transaction`), committed at its end
+                txn._kept = kept
+                yield from txn.exec((lambda f: f) if inputs is None else inputs, transaction, True)
+        except Exception as error:  # refused: dropped, and reported as its outcome
+            refusal = error
+            noted = None if txn is None else txn.refusal
+            why = noted if noted is not None and noted.error is error else Transactions.FrameError(
+                "$", type(error).__name__, str(error), error)
+        finally:
+            if isinstance(inputs, Generator):  # a stream abandoned, or refused: its transaction, where it has one, dropped
+                inputs.close()
+        if kept is not None:
+            kept.append(refusal)
+        yield self.References.OfEnd(lambda e: e.committed(True) if why is None else e.committed(False).refusal(
+            lambda r: r.subterm(why.subterm).kind(why.kind).message(why.message)))
+
+    def transaction(self, spec: Any = None) -> Any:
+        """Deprecated, and to be removed: `store.transduce(spec)`, called on no input, gives the same frames as a
+        stream, and its outcome without raising. Executes a transaction (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)): a `Mutations.OfTransaction`, or a
+        callback building one, its root term given through `mutations`, as `store.transduce(spec)` over one empty frame,
+        collected. Every write it makes is held apart until it ends, and dropped where it is refused. Gives the frames
+        its chain of terms ends with, each the objects its symbols bind, by symbol, by their references, each its
+        journal, with its `errors`, the terminal ones left out. Where it is refused, it raises the error that refused
+        it: where a term failed to process a frame, the frame is annotated with the error (its `errors`) and the
+        others go on; then nothing is written, and the error that arose first is raised, its `frames` every frame,
+        those annotated among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
+
+        With no `spec`, a transaction's imperative scope (98), deprecated too: `with store.transaction() as txn: ...`,
+        within which builders write as they do anywhere, all or nothing, and `txn`, the transaction open
         (`Transactions.Transaction`), executes expressions over frames within it (`txn.exec`); where a frame its
-        `exec` gave is annotated with an error, the scope commits nothing, and raises the first error annotated."""
+        `exec` gave is annotated with an error, the scope commits nothing, and raises the first error annotated. Both
+        open the layer's transaction as its interpreter gives it (`Transactions.Interpreter.transaction`): a layer gives
+        its transaction there, and does not override this method."""
         if spec is None:
             return self._scope()
-        transaction = self.expressed(spec)
-        frames: list[Any] = []
-        try:
-            with self._scope() as txn:
-                self._proposals.expression = transaction  # what its record gives (Provenance)
-                for item in txn.exec(lambda f: f, transaction, True):  # one empty input frame
-                    given = txn._made.get(id(item))  # a frame's, as its exec keeps it; a marker's, none
-                    frames += [] if given is None or given[1].terminal else [given[1]]  # terminal ones left out
-        except Exception as error:
-            if not hasattr(error, "frames"):  # one at the commit, which no frame made: every frame given
-                error.frames = frames  # type: ignore[attr-defined]
-            raise
-        return frames
+        kept: list[Any] = []
+        for _ in self._transduced(spec, None, kept):
+            pass
+        *frames, error = kept
+        if error is not None:
+            if hasattr(error, "frames"):  # raised by exec: the frames given, then those made of its input frame
+                error.frames = frames + error.frames
+            elif not any(e.error is error for frame in frames for e in frame.errors):  # at the commit, of no frame
+                error.frames = [frame for frame in frames if not frame.terminal]
+            else:  # annotated: every frame, those annotated among them
+                error.frames = frames
+            raise error
+        return [frame for frame in frames if not frame.terminal]  # terminal ones left out
 
     def expressed(self, spec: Any) -> Any:
         """A transaction's expression: one given, as it is; or the one a callback builds, given the store's schemas by
@@ -2162,20 +2215,10 @@ class Store(Proxies.OfStore):
                 transaction = self.Mutations.OfTransaction(spec) if callable(spec) else spec
         return Proxies._durable(transaction)
 
-    @contextlib.contextmanager
-    def _scope(self) -> Iterator[Any]:
-        """A transaction's imperative scope, giving the transaction open (`Transactions.Transaction`); where a frame its
-        `exec` gave is annotated with an error, it commits nothing, raising the first error annotated (CAP-309); nor
-        where a write within it failed having written and was caught (`Proposals.OfStore.refused`, `txn._raise`): what
-        it wrote stays until the transaction aborts, raising that error."""
-        from . import Transactions
-
-        with self._transacting() as proposals:
-            txn = Transactions.Transaction(self._interpreter(), self._life)
-            yield txn
-            if proposals.refused is not None:
-                raise proposals.refused
-            txn._raise()
+    def _scope(self) -> Any:
+        """The layer's transaction, as its interpreter gives it (`Transactions.Interpreter.transaction`): what
+        `store.transduce` and the deprecated `store.transaction` open, a layer giving its own by its interpreter's."""
+        return self._interpreter().transaction()
 
     def _defers(self, builder: _Builder[Any]) -> bool:
         """Whether a builder's update of a schema object waits for the commit of the transaction open: where the object

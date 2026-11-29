@@ -18,7 +18,8 @@
  *   dropped it and its path changed something, a routing mark, unset where false. It has no bindings, values or entries
  *   of its own beside its journal;
  * - `References.OfEnd`, a frame stream's completion marker, as `txn.exec` gives it: its `scope`, a branch's or an input
- *   frame's, unset where it ends the whole stream; it marks an end, and carries nothing else; and
+ *   frame's, unset where it ends the whole stream, which `store.transduce` gives last, carrying the transaction's outcome,
+ *   `committed` and, where refused, its `refusal`, a `References.OfError`; any other marks an end, and carries nothing else; and
  *   `References.OfItem`, an item of a frame stream, the union of a `frame` and an `end`. `Changes.install` defines both,
  *   after the `Changes` schemas their journals are, so that the built-in serialization carries a stream to another
  *   process as it carries any value;
@@ -38,7 +39,7 @@
  *   scope resolves it, not a store. It may stand in the place of a value of any schema, which `Visitors.OfAny.as_parameter`
  *   reads ([CAP-312: a parameter reference in place of anything with a schema](mbse:mbse-basis/docs/capabilities/CAP-312.md#decided)).
  *
- * `of(store, x)` gives the reference of an object, an entry, or a frame `store.transaction` gave back, its journal,
+ * `of(store, x)` gives the reference of an object, an entry, or a frame the deprecated `store.transaction` gave back, its journal,
  * errors, scope and remainder included, a symbol it binds that has no reference annotated as an error: the value
  * `txn.exec` gives for each frame it makes, as it gives a `References.OfEnd` value for each completion marker. A reference is resolved within a transaction, as every read of a store's data is: a pattern's symbol given
  * an object's reference binds what it designates, and no function resolves one from outside the transaction
@@ -259,7 +260,7 @@ export function implied(store: any, pathPlain: unknown): any {
 }
 
 /** The reference of `x`, a value of the store's: of an object (`References.OfObject`), its path, refused for a counted
- * object; of a relation entry (`References.OfEntry`); of a frame `store.transaction` gave back, a map of symbols to
+ * object; of a relation entry (`References.OfEntry`); of a frame the deprecated `store.transaction` gave back, a map of symbols to
  * objects (`References.OfFrame`), its journal, or one of its bindings, a symbol that binds a counted object left out of
  * it and annotated as an error, with its errors, scope and remainder where it carries them: the value `txn.exec` gives
  * for each frame. It gives no `References.OfParameter`, since a parameter is not an object that a store holds: a

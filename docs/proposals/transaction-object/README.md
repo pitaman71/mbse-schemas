@@ -90,8 +90,24 @@ The user's answers (2026-11-17) to the questions below, in their words:
   alternate 'frame transducer' callback form should actually be a mutation kind of its own. One that is in most cases
   non-delegatable across `mbse-rest`. This non-delegation should also be cleanly defined."
 
-Open: question 6, what the frame transducer's callback is given; how the frame transducer is written as a mutation
-kind; and the clean definition of what is not delegated across mbse-rest, and when.
+The user's decision (2026-11-29), recorded in mbse-basis'
+[stacked stores proposal](https://github.com/pitaman71/mbse-basis/blob/main/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)
+("A transaction as a transducer"): "I want store.transaction to return a callable that can be invoked on a frame
+stream", named "`store.transduce()`", and "If we do this I think it subsumes transducer as a mutation term kind". So:
+
+- **The frame transducer is `store.transduce`, not a mutation kind of its own.** `store.transduce(spec)` takes the
+  callback that builds a transaction's expression (question 5's only form) and gives a callable, executing nothing until
+  it is called on a stream of frames and its stream consumed: one transaction, streaming each frame as it is made, each
+  input frame's end, and last the whole stream's end, carrying its outcome, committed or refused and why, as schema data
+  (`References.OfEnd`'s `committed` and `refusal`); nothing is raised for a refusal, and no frame is held. Transducers
+  cascade by composition, `second(first(inputs))`. The mutation kind deferred here is not to be built; question 6 and the
+  definition of what is not delegated across mbse-rest go with it.
+- **`store.transaction` is deprecated**, and to be removed: `store.transaction(spec)` collects `store.transduce(spec)`,
+  raising a refusal as it did; the imperative scope is deprecated likewise (question 4's "deprecate now, remove later").
+- **`txn.exec` stays** what a layer's interpreter uses within a transaction open, and what stacking composes; a layer's
+  commit reads `txn.refusal`.
+
+Built in mbse-schemas 0.41.0 (`Builders.Store.transduce`, suite TRD).
 
 ## Questions for the user
 

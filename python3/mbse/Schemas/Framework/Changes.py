@@ -33,7 +33,9 @@ The journal language's value schemas, which every store holds, its own, as it ho
 `install` also extends `References.OfFrame` with its `journal`, a `Changes.Transaction`, which a frame is, and a frame
 stream's parts, `scope` and `remainder`, and defines `References.OfEnd`, the stream's completion marker, and `References.OfItem`, an
 item of the stream, a frame or an end ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318),
-stage 1): `References.install` runs before the journal language is defined, and a frame's journal is one.
+stage 1): `References.install` runs before the journal language is defined, and a frame's journal is one. The end of a
+whole stream `store.transduce` gives carries its transaction's outcome: `committed`, true or false, and where false,
+its `refusal`, a `References.OfError`, the error that refused it.
 
 Every `Changes` schema is a value object. A value, a property's in a change, an entry's or a counted object's, is a
 payload (`Mutations.Payload`), written by the schema of the property it is the value of, and marked with its schema
@@ -170,6 +172,8 @@ def install(txn: Any) -> Any:
             }),
             lambda _: _.OfEnd.name("References.OfEnd").properties({  # the completion marker of a scope
                 "scope": S.OfStr,  # a branch's or an input frame's; unset where it ends the whole stream
+                "committed": S.OfBool,  # the whole stream's, of `store.transduce`: its transaction's outcome
+                "refusal": R.OfError,  # why it was refused, where it was: the error that refused it
             }),
             lambda _: _.OfItem.name("References.OfItem").branches([  # an item of a frame stream
                 lambda t: t.name("frame").schema([_.OfFrame]),

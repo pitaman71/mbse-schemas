@@ -2166,6 +2166,9 @@ function clashes(schema: S.OfObject.Data, names: (string | null)[]): string[] {
   return problems;
 }
 
+/** A stream `store.transduce` gave, abandoned: its transaction dropped. */
+class Left extends Error {}
+
 /** A store of schema objects and data. No reference object is built outside a store, a schema object included.
  *
  * The canonical form of building is `store.moduleName.[...moduleName].schemaName(...)`, each part of a schema's name a
@@ -2346,55 +2349,113 @@ export class Store extends Proxies.OfStore {
     }
   }
 
-  /** Executes a transaction (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)): a `Mutations.OfTransaction`, or a callback
-   * building one, its root term given through `mutations`. Every write it makes is held apart until it ends, and dropped
-   * where it throws. Gives the frames its chain of terms ends with, each the objects its symbols bind, by symbol, by
-   * their references, each its journal, with its `errors`: its transaction's `exec` over one input frame, empty,
-   * writing, collected, the outermost caller, which leaves out each terminal frame. Where a term fails
-   * to process a frame, the frame is annotated with the error (its `errors`) and the others go on; then nothing is
-   * written, and the error that arose first is thrown, its `frames` every frame, those annotated among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
+  /** A transaction as a transducer, as the user decided (2026-11-29, [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)): `spec`, a
+   * `Mutations.OfTransaction` or a callback building one (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)), its root term given
+   * through `mutations`, gives a callable; nothing is executed until it is called, and its stream subscribed to.
    *
-   * Given a function that declares no parameter, a transaction's imperative scope (98), within which builders write as
-   * they do anywhere, all or nothing; it gives what the function returns. The function is given the transaction open
-   * (`Transactions.Transaction`), which executes expressions over frames within it (`txn.exec`), and names it with a
-   * default, so that it still declares none: `store.transaction((txn: any = null) => { ... })`. Where a frame its `exec`
-   * gave is annotated with an error, the scope commits nothing, and throws the first error annotated. */
-  transaction(spec: unknown): any {
-    if (Proxies._isFunction(spec) && spec.length === 0) return this._scope(spec as (txn: unknown) => unknown); // (98)
-    const transaction = this.expressed(spec);
-    const frames: Transactions._Frame[] = [];
-    try {
-      this._scope((open) => {
-        this._proposals!.expression = transaction; // what its record gives (Provenance)
-        let failure: { error: unknown } | null = null;
-        open.exec((f: any) => f, transaction, true).subscribe({ // one empty input frame
-          next: (item) => { // a frame's, as its exec keeps it; a marker's, none; terminal ones left out
-            const given = open._made.get(item);
-            if (given !== undefined && !given.terminal) frames.push(given);
-          },
-          error: (error) => { failure = { error }; },
-        });
-        if (failure !== null) throw (failure as { error: unknown }).error;
-      });
-    } catch (error) {
-      // one at the commit, which no frame made: every frame given
-      if ((error as any).frames === undefined) (error as any).frames = frames;
-      throw error;
-    }
-    return frames;
+   * Called on a stream of frames, `References.OfFrame` values (an observable, an iterable, a frame, or a callback
+   * building one, as `txn.exec` takes them; none, one empty frame), it gives a stream, an observable, of
+   * `References.OfItem` values, each made as it is given, none held: each frame as it is made, its errors annotated on
+   * it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)), terminal ones among them; each input frame's end marker, a
+   * `References.OfEnd` value of its scope; and last, the end of the whole stream, a `References.OfEnd` value of no
+   * scope, which carries the transaction's outcome: `committed`, true, or false, and then why, its `refusal`, a
+   * `References.OfError`, the error that refused it, annotated on a frame or thrown as it ran or at its commit. An end
+   * marker in the input passes through. Each subscription is one transaction, the layer's, as its interpreter gives it
+   * (`Transactions.Interpreter.transaction`): it opens as its stream starts, executing
+   * its expression over the input frames by its transaction's `exec`, writing, commits as the stream completes, and is
+   * dropped where the stream is abandoned (unsubscribed from before its end), the input stream unsubscribed from with
+   * it. Nothing is thrown for a refusal. Transducers cascade by composition, `second(first(inputs))`, two
+   * transactions, each with its outcome: each over a store of its own, as a store has one transaction open at a time,
+   * stream functions between them as a caller likes (each item read into the other store through its plain form). */
+  transduce(spec: unknown): (inputs?: unknown) => Transactions.Observable<any> {
+    return (inputs: unknown = null) => this._transduced(spec, inputs, null);
   }
 
-  /** A transaction's imperative scope, `body` given the transaction open (`Transactions.Transaction`); where a frame its
-   * `exec` gave is annotated with an error, it commits nothing, throwing the first error annotated (CAP-309). */
-  _scope<T>(body: (txn: Transactions.Transaction) => T): T {
-    return this._transacting(() => {
-      const txn = new Transactions.Transaction(this._interpreter(), this._life!);
-      const result = body(txn);
-      const refused = this._proposals!.refused;
-      if (refused !== null) throw refused;
-      txn._raise();
-      return result;
+  /** `store.transduce`'s stream over `inputs`; `kept`, where given, the deprecated `store.transaction(spec)`'s,
+   * collecting every frame given, then the error that refused it, or null. */
+  _transduced(spec: unknown, inputs: unknown, kept: any[] | null): Transactions.Observable<any> {
+    return new Transactions.Observable<any>((observer) => {
+      let refusal: unknown = null;
+      let why: Transactions.FrameError | null = null; // the refusal as a frame's annotation gives it, where one does
+      let open: Transactions.Transaction | null = null;
+      let left = false;
+      try {
+        const transaction = this.expressed(spec); // built outside the transaction open, as any expression is (94)
+        this._scope((txn) => { // the layer's transaction (`Interpreter.transaction`), committed at its end
+          open = txn as Transactions.Transaction;
+          open._kept = kept;
+          let failure: { error: unknown } | null = null;
+          let subscription: Transactions.Subscription | null = null;
+          open.exec(inputs ?? ((f: any) => f), transaction, true).subscribe({
+            start: (given) => { subscription = given; },
+            next: (item) => {
+              observer.next!(item);
+              if (observer.closed) { // abandoned: it is given nothing more, and dropped
+                left = true;
+                subscription!.unsubscribe();
+              }
+            },
+            error: (error) => { failure = { error }; },
+          });
+          if (left) throw new Left();
+          if (failure !== null) throw (failure as { error: unknown }).error;
+        });
+      } catch (error) {
+        if (left) return;
+        refusal = error; // refused: dropped, and reported as its outcome
+        const noted = open === null ? null : (open as Transactions.Transaction).refusal;
+        why = noted !== null && noted.error === error ? noted
+          : new Transactions.FrameError("$", (error as Error).name, (error as Error).message, error);
+      }
+      kept?.push(refusal);
+      const outcome = why;
+      observer.next!(this.References.OfEnd((e: any) => outcome === null ? e.committed(true) : e.committed(false)
+        .refusal((r: any) => r.subterm(outcome.subterm).kind(outcome.kind).message(outcome.message))));
+      if (!observer.closed) observer.complete!();
     });
+  }
+
+  /** Deprecated, and to be removed: `store.transduce(spec)`, called on no input, gives the same frames as a stream, and
+   * its outcome without throwing. Executes a transaction (object identity 85 to 97 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)): a
+   * `Mutations.OfTransaction`, or a callback building one, its root term given through `mutations`, as
+   * `store.transduce(spec)` over one empty frame, collected. Every write it makes is held apart until it ends, and
+   * dropped where it is refused. Gives the frames its chain of terms ends with, each the objects its symbols bind, by
+   * symbol, by their references, each its journal, with its `errors`, the terminal ones left out. Where it is refused,
+   * it throws the error that refused it: where a term failed to process a frame, the frame is annotated with the error
+   * (its `errors`) and the others go on; then nothing is written, and the error that arose first is thrown, its
+   * `frames` every frame, those annotated among them ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
+   *
+   * Given a function that declares no parameter, a transaction's imperative scope (98), deprecated too, within which
+   * builders write as they do anywhere, all or nothing; it gives what the function returns. The function is given the
+   * transaction open (`Transactions.Transaction`), which executes expressions over frames within it (`txn.exec`), and
+   * names it with a default, so that it still declares none: `store.transaction((txn: any = null) => { ... })`. Where a
+   * frame its `exec` gave is annotated with an error, the scope commits nothing, and throws the first error annotated.
+   * Both open the layer's transaction as its interpreter gives it (`Transactions.Interpreter.transaction`): a layer
+   * gives its transaction there, and does not override this method. */
+  transaction(spec: unknown): any {
+    if (Proxies._isFunction(spec) && spec.length === 0) return this._scope(spec as (txn: unknown) => unknown); // (98)
+    const kept: any[] = [];
+    this._transduced(spec, null, kept).subscribe({});
+    const error = kept.pop();
+    const frames = kept as Transactions._Frame[];
+    if (error !== null) {
+      if ((error as any).frames !== undefined) { // thrown by exec: the frames given, then those made of its input frame
+        (error as any).frames = [...frames, ...(error as any).frames];
+      } else if (!frames.some((frame) => frame.errors.some((e) => e.error === error))) { // at the commit, of no frame
+        (error as any).frames = frames.filter((frame) => !frame.terminal);
+      } else { // annotated: every frame, those annotated among them
+        (error as any).frames = frames;
+      }
+      throw error;
+    }
+    return frames.filter((frame) => !frame.terminal); // terminal ones left out
+  }
+
+  /** The layer's transaction, as its interpreter gives it (`Transactions.Interpreter.transaction`), `body` given the
+   * transaction open: what `store.transduce` and the deprecated `store.transaction` open, a layer giving its own by its
+   * interpreter's. */
+  _scope<T>(body: (txn: Transactions.Transaction) => T): T {
+    return this._interpreter().transaction(body);
   }
 
   /** A transaction's expression: one given, as it is; or the one a callback builds, given the store's schemas by name
@@ -2627,7 +2688,7 @@ export class Store extends Proxies.OfStore {
         this._made(store._proposals);
       };
       if (joined) store._joined(write);
-      else store.transaction(write);
+      else store._scope(write);
     } finally {
       this._applying -= 1;
     }

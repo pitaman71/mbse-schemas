@@ -96,7 +96,8 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    own end alone is the key of a unique clause, so that it holds one entry at most, sets that entry, replacing the one
    held, as it always has.) An adjacency iterates its entries, each link the linked object itself; `project(name)` gives
    each entry's link or property, and `at(key)` the entry by the key its relation declares. Write within
-   `store.transaction`; a write outside one is refused, and one that raises writes nothing. Read within one too: an
+   `store.transaction`, the imperative scope, deprecated, as `store.transaction(spec)` is for `store.transduce(spec)`
+   (practice 10); a write outside one is refused, and one that raises writes nothing. Read within one too: an
    object, and every visitor read from it (a member, an adjacency, an entry, a value it holds), lives only within the
    transaction that made it, and any use after it ends is refused, so a later transaction reads the store again,
    finding an object from a singleton or by a reference kept. What you copy out (a `str`, plain data) is yours, stale
@@ -173,6 +174,12 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    language and store, and an upsert that finds before it creates can run again harmlessly. *When*: finding,
    filtering, traversing or writing data by a pattern. Load [Querying with transactions](references/queries.md).
    [FEA-027: mutations as queries](mbse:mbse-basis/docs/features/FEA-027.md).
+   *How*: `store.transduce(spec)` gives a callable, which executes nothing until it is called on a stream of frames, or
+   none, and its stream consumed: one transaction, its frames streamed as they are made, and last the whole stream's
+   end, which says whether it committed and, where refused, why, raising nothing; `store.transaction(spec)`, which
+   collects it and raises a refusal, is deprecated.
+   - Python: [TRD-01: A transducer is lazy](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-01) · TypeScript: [TRD-01: A transducer is lazy](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-01)
+   - Python: [TRD-03: Refused, an error annotated on a frame](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-03) · TypeScript: [TRD-03: Refused, an error annotated on a frame](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-03)
    - Python: [T10.1: A transaction as an expression](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.1) · TypeScript: [T10.1: A transaction as an expression](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.1)
 11. **Exchange data as documents, journals and snapshots, strictly.** *Why*: what one program writes, another must
    read exactly, never by guessing. *When*: saving, loading, sending or replaying data. Load
@@ -218,7 +225,7 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    snapshot taken or moved; whatever keeps it, in memory, a database or another process over a network, is the same
    to the program. *When*: data kept elsewhere than in the program's memory, or shared with other programs. *How*:
    give the store the one below it, `Builders.Store(below)`, and install its schemas in it, which runs each install
-   below first, however it reaches the store, by `store.transaction` or a layer above's `txn.exec`; write and query with transactions (`store.transaction(spec)`, `txn.exec`). Its transaction holds one
+   below first, however it reaches the store, by `store.transduce` or a layer above's `txn.exec`; write and query with transactions (`store.transduce(spec)`, `txn.exec`). Its transaction holds one
    transaction of the layer below open, which commits first, a refusal there refusing both. It reads what it holds
    alone, loading nothing: a frame it cannot bind, as far as it can know what it holds is all there is, goes below with
    the rest of the expression, and the frames that come back are given, each its journal, what its path referenced or
@@ -234,6 +241,7 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    [CAP-285: writes through, others' writes in](mbse:mbse-basis/docs/capabilities/README.md#CAP-285),
    [CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308),
    [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below).
+   - Python: [TRD-08: A cache layer under `transduce`](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-08) · TypeScript: [TRD-08: A cache layer under `transduce`](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-08)
    - Python: [BLW-01: A store given a layer below is a cache layer, `store._below`: an install runs below first, then in it, one the layer below refuses refused before it runs in it; it loads nothing on a read, holding none of what the layer below held before it, which a visitor of it does not find; a transaction's frames come from below, the same as a store with no layer below gives, each by its reference](mbse:mbse-schemas/python3/tests/36_Below.ipynb#BLW-01) · TypeScript: [BLW-01: A store given a layer below is a cache layer, `store._below`: an install runs below first, then in it, one the layer below refuses refused before it runs in it; it loads nothing on a read, holding none of what the layer below held before it, which a visitor of it does not find; a transaction's frames come from below, the same as a store with no layer below gives, each by its reference](mbse:mbse-schemas/typescript5/tests/36_Below.ipynb#BLW-01)
    - Python: [BLW-02: Writes go through: a frame that halts where a term would write goes below with its remainder, and the layer below's transaction writes it; what it made comes back as the frame's journal, applied to what the cache layer holds, within the same transaction, so that an object made through the cache layer is held by it, all of it; the frame given carries the cache layer's journal, under the transaction's uid; what changed only what the cache layer does not hold changes nothing in it](mbse:mbse-schemas/python3/tests/36_Below.ipynb#BLW-02) · TypeScript: [BLW-02: Writes go through: a frame that halts where a term would write goes below with its remainder, and the layer below's transaction writes it; what it made comes back as the frame's journal, applied to what the cache layer holds, within the same transaction, so that an object made through the cache layer is held by it, all of it; the frame given carries the cache layer's journal, under the transaction's uid; what changed only what the cache layer does not hold changes nothing in it](mbse:mbse-schemas/typescript5/tests/36_Below.ipynb#BLW-02)
    - Python: [BLW-04: The layer below commits first: the cache layer's transaction holds one transaction of the layer below open for its whole duration, which commits within the cache layer's commit, before it; a refusal below, a unique clause broken against an entry the cache layer does not hold, refuses both, and where the cache layer's raises, the layer below's is dropped](mbse:mbse-schemas/python3/tests/36_Below.ipynb#BLW-04) · TypeScript: [BLW-04: The layer below commits first: the cache layer's transaction holds one transaction of the layer below open for its whole duration, which commits within the cache layer's commit, before it; a refusal below, a unique clause broken against an entry the cache layer does not hold, refuses both, and where the cache layer's raises, the layer below's is dropped](mbse:mbse-schemas/typescript5/tests/36_Below.ipynb#BLW-04)
@@ -297,7 +305,9 @@ difference (mbse-schemas' [Equivalence of the implementations](mbse:mbse-schemas
   - Python: [VIS-06: Scalar dunders](mbse:mbse-schemas/python3/tests/02_Visitors.ipynb#VIS-06) · TypeScript: [VIS-06: Scalar sugar](mbse:mbse-schemas/typescript5/tests/02_Visitors.ipynb#VIS-06)
 - **The store and its builders.** Python makes a store with `Builders.Store()` and writes within
   `with store.transaction():`; TypeScript with `new Builders.Store()`, declared `any`, its callbacks annotated
-  `(x: any) =>`, and writes within `store.transaction(() => ...)`, which gives back what the function returns. A
+  `(x: any) =>`, and writes within `store.transaction(() => ...)`, which gives back what the function returns: the
+  imperative scope, deprecated. `store.transduce(spec)(inputs)` gives a generator in Python, an observable in
+  TypeScript, consumed by subscribing, abandoned by unsubscribing. A
   schema builder is `Builders.OfObject.Builder(schema, store=store)` in Python, `new Builders.OfObject.Builder(schema,
   true, store)` in TypeScript.
   - Python: [T01.5: Changing things: one call, three meanings](mbse:mbse-schemas/python3/tutorials/01_A_Contact_Card.ipynb#T01.5) · TypeScript: [T01.5: Changing things: one call, three meanings](mbse:mbse-schemas/typescript5/tutorials/01_A_Contact_Card.ipynb#T01.5)

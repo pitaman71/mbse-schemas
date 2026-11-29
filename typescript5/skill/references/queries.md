@@ -1,6 +1,7 @@
 # Querying with transactions
 
-To find, filter, traverse and write data, give `store.transaction` an expression: a transaction whose `mutations` are
+To find, filter, traverse and write data, give `store.transduce` an expression, and call what it gives on the frames
+to start from, or on none (`store.transaction`, which collects it, is deprecated): a transaction whose `mutations` are
 its terms. Its terms pass on a stream of *frames*: each frame binds the symbols that the terms before it declared,
 each symbol to one object. A pattern's *spec* says what must be true of a frame. A map keeps the frames where it
 holds, and an upsert or an update writes it where it does not. The transaction gives back the frames at the end of its
@@ -39,7 +40,8 @@ binds keeps its object.
   - Python: [T10.5: Reduce and partition](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.5) · TypeScript: [T10.5: Reduce and partition](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.5)
   - Python: [TXN-08: Reduce and partition](mbse:mbse-schemas/python3/tests/31_Transactions.ipynb#TXN-08) · TypeScript: [TXN-08: Reduce and partition](mbse:mbse-schemas/typescript5/tests/31_Transactions.ipynb#TXN-08)
 
-`store.transaction` gives back the frames its chain ends with, each a mapping from symbol to object: with no terms,
+`store.transduce`'s stream gives the frames its chain ends with, and the deprecated `store.transaction` gives them
+back, each a mapping from symbol to object: with no terms,
 one empty frame; where nothing matches, none. A frame given back holds no object itself, since what reads one lives
 only within its transaction ([CAP-315: every read within a transaction or through a follow](mbse:mbse-basis/docs/capabilities/CAP-315.md)): a frame is its
 `journal`, a `Changes.Transaction` in the journal language, a value that outlives the transaction
@@ -120,7 +122,8 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   `References.OfFrame` value, as `References.of(store, frame)` writes a frame `store.transaction` gave: its `journal`,
   its `scope`, and its `remainder` where it halted, written as an error's subterm is, a position in the expression the
   receiver already holds, and `terminal` where it is one; and each completion marker as a `References.OfEnd` value,
-  its scope unset where it ends the whole stream, which marks an end and carries nothing else.
+  its scope unset where it ends the whole stream; the whole stream's end `store.transduce` gives carries its outcome,
+  `committed` and, where refused, its `refusal`, and every other marks an end and carries nothing else.
   `References.OfItem` holds either one. A `References.OfFrame` written before a frame was its journal, with `binds`
   and `assigns`, is refused where it is read.
   - Python: [REF-21: A frame's scope, remainder, journal and terminal mark](mbse:mbse-schemas/python3/tests/33_References.ipynb#REF-21) · TypeScript: [REF-21: A frame's scope, remainder, journal and terminal mark](mbse:mbse-schemas/typescript5/tests/33_References.ipynb#REF-21)
@@ -135,6 +138,36 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   ([CAP-133: no durable references to counted objects](mbse:mbse-basis/docs/capabilities/CAP-133.md)).
   - Python: [REF-03: A counted object has no reference; a frame that binds one leaves it out of its journal](mbse:mbse-schemas/python3/tests/33_References.ipynb#REF-03) · TypeScript: [REF-03: A counted object has no reference; a frame that binds one leaves it out of its journal](mbse:mbse-schemas/typescript5/tests/33_References.ipynb#REF-03)
 
+## A transaction as a transducer: `store.transduce`
+
+- **Run a transaction's expression with `store.transduce(spec)`**, which gives a callable and executes nothing until
+  it is called and its stream consumed, as the user decided ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). Called on a stream of
+  `References.OfFrame` values (an iterable, an observable in TypeScript, one frame, or none: one empty frame), it gives
+  a stream of `References.OfItem` values, a generator in Python, an observable in TypeScript: each frame as it is made,
+  its errors annotated on it, each input frame's end marker, and last the whole stream's end, a `References.OfEnd` of
+  no scope carrying the outcome, `committed`, and where it was refused, its `refusal`, a `References.OfError`: the
+  error a frame's annotation, or an error raised as it ran or at its commit, stands for. Nothing is raised for a
+  refusal, and no frame is held. Each call is one transaction, opened as its stream starts, committed as it ends,
+  dropped where it is abandoned, its input stream closed with it. End markers in the input pass through.
+  - Python: [TRD-01: A transducer is lazy](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-01) · TypeScript: [TRD-01: A transducer is lazy](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-01)
+  - Python: [TRD-02: Over input frames](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-02) · TypeScript: [TRD-02: Over input frames](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-02)
+  - Python: [TRD-03: Refused, an error annotated on a frame](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-03) · TypeScript: [TRD-03: Refused, an error annotated on a frame](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-03)
+  - Python: [TRD-04: Refused, an error after a write](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-04) · TypeScript: [TRD-04: Refused, an error after a write](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-04)
+  - Python: [TRD-05: Abandoned](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-05) · TypeScript: [TRD-05: Abandoned](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-05)
+  - Python: [TRD-07: End markers in the input pass through](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-07) · TypeScript: [TRD-07: End markers in the input pass through](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-07)
+- **Cascade transducers by composition**, `second(first(inputs))`: two transactions, each with its outcome, the first's
+  items passed through the second's stream, its outcome among them. A store has one transaction open at a time, so each
+  is over a store of its own, with a stream function between them as you like, such as one reading each item into the
+  other store through its plain form. A cache layer under `transduce` reports the whole stack's outcome.
+  - Python: [TRD-06: Composition, `second(first(inputs))`](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-06) · TypeScript: [TRD-06: Composition, `second(first(inputs))`](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-06)
+  - Python: [TRD-08: A cache layer under `transduce`](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-08) · TypeScript: [TRD-08: A cache layer under `transduce`](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-08)
+- **`store.transaction` is deprecated**, to be removed: `store.transaction(spec)` collects `store.transduce(spec)` over
+  one empty frame, raising the error that refused it as it did; the imperative scope, `with store.transaction() as
+  txn:` (TypeScript `store.transaction((txn: any = null) => { ... })`), is deprecated likewise. Within a transaction
+  open, `txn.refusal` says what refuses it, a `Transactions.FrameError`, what a layer's commit reads; a layer gives its
+  transaction by its interpreter's `transaction()`, which `store.transduce` opens.
+  - Python: [TRD-09: What a layer reads, and what is deprecated](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-09) · TypeScript: [TRD-09: What a layer reads, and what is deprecated](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-09)
+
 ## A transaction's stream of frames: `txn.exec`
 
 - Within a transaction, the transaction open executes what is left of a transaction's expression over input frames,
@@ -146,12 +179,13 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   commits with the scope, or is dropped where the scope raises. `frame` is a `References.OfFrame` value, its journal's
   symbols the symbols bound so far, by their references, built fluently (`store.References.OfFrame(...)`, or the callback
   that builds one), read from the wire (`JSON.FromJSON`), or given by an `exec` before; or a stream of such frames, each
-  executed as it arrives. `remainder` is the visitor of the term of a `Mutations.OfTransaction` where execution starts;
+  executed as it arrives, a `References.OfEnd` among them passed through. `remainder` is the visitor of the term of a `Mutations.OfTransaction` where execution starts;
   the expression itself, or a callback building one, as `store.transaction` takes it, from its root; or None (null),
   nothing, each frame given back as it is. Each frame given is a `References.OfFrame` value carrying `scope`, the id of
   the input frame it descends from, and each input frame's frames end with its completion marker, a
-  `References.OfEnd` value of that scope. `store.transaction(spec)` is `txn.exec` over one empty frame, writing,
-  collected, its terminal frames left out
+  `References.OfEnd` value of that scope. `exec` is what a layer's interpreter uses within a transaction open, and what
+  stacking composes; `store.transduce(spec)` runs it over its input frames, writing, within a transaction of its own,
+  and the deprecated `store.transaction(spec)` collects that over one empty frame, its terminal frames left out
   ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308)).
   - Python: [EXE-01: The transaction open, `txn`, its `exec` writing over one empty input frame, is `store.transaction`](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-01) · TypeScript: [EXE-01: The transaction open, `txn`, its `exec` writing over one empty input frame, is `store.transaction`](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-01)
   - Python: [EXE-07: An input stream consumed as it arrives](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-07) · TypeScript: [EXE-07: An input stream consumed as it arrives](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-07)
@@ -185,15 +219,22 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   the interpreter drives, reading and writing the layer directly, not through the Store interface: its reads
   (`candidates`, `named`, `designated`, `schema_of`, `key`, `value`, `entries`, `link`, `linking`, `part`, `shown`,
   `given`, an object's reference or a `Transactions.Refused`), its writes (`assign`, `insert`, `remove`, `create`, `upserted`), its transaction's `uid`,
+  its transaction itself, `transaction()` (a context manager in Python, a function given the scope's body in
+  TypeScript), which gives the `Transactions.Transaction` and commits at its end, or commits nothing where
+  `txn.refusal` is set or a write failed having written,
   and, where it is a cache layer, `cache` and `knows`. Every write is made in the layer's one transaction, which no
-  other is made within: a frame's writes are visible to the frames after it, and where `txn.exec` raises having
-  written, the transaction commits nothing, the end of its scope raising the error
+  other is made within: a frame's writes are visible to the frames after it; where a frame `txn.exec` gives is
+  annotated with an error, or it raises having written, the transaction is refused, `txn.refusal`, a
+  `Transactions.FrameError`, the error itself its `error`, which the layer's commit reads, committing nothing
   ([LAY-06](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-06) ·
   [LAY-06](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-06)). `Transactions.Transaction(interpreter, life)` is its
-  transaction open, whose `exec` the interpreter runs. A store in memory's is `Transactions.InMemory`
+  transaction open, whose `exec` the interpreter runs. `store.transduce`, and the deprecated `store.transaction`, open
+  their transaction by the store's interpreter's `transaction()`: a layer gives its transaction there, never by
+  overriding the store's methods. A store in memory's is `Transactions.InMemory`
   ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)).
   - Python: [LAY-01: The base class and a layer's](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-01) · TypeScript: [LAY-01: The base class and a layer's](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-01)
   - Python: [LAY-02: A layer not built on proxies interprets as a store in memory does](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-02) · TypeScript: [LAY-02: A layer not built on proxies interprets as a store in memory does](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-02)
+  - Python: [LAY-07: A layer gives its transaction by its interpreter's `Interpreter.transaction()`](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-07) · TypeScript: [LAY-07: A layer gives its transaction by its interpreter's `Interpreter.transaction()`](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-07)
 - **What your layer needs is public, one copy every layer shares**, each taking what the layer gives through its
   hooks: its `given` refuses an object with no reference with `Transactions.Refused(message, target, life)`; its
   `insert` replaces the one entry held where `Transactions.single(relation, me)`; its commit checks each relation it
@@ -203,9 +244,10 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   path implies is `References.implied(store, path)`; and a callback is built into an expression by `store.expressed(spec)`,
   as `txn.exec` builds one, so that `Changes.apply` works within it in any layer.
   - Python: [LAY-05: What every layer shares, public](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-05) · TypeScript: [LAY-05: What every layer shares, public](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-05)
-- **An error is annotated on its frame, in the stream**, not raised by `exec`; the scope then commits nothing, and
-  raises the first error annotated, as `store.transaction` does. An error no one frame made, in the expression, ends
-  the stream with it.
+- **An error is annotated on its frame, in the stream**, not raised by `exec`; the transaction is then refused
+  (`txn.refusal`) and commits nothing: `store.transduce` reports it as its outcome, and the deprecated scope raises
+  the first error annotated, as the deprecated `store.transaction` does. An error no one frame made, in the expression,
+  ends the stream with it, carrying the frames made of its input frame and not given.
   - Python: [EXE-06: Errors annotated in the stream](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-06) · TypeScript: [EXE-06: Errors annotated in the stream](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-06)
 
 ## Limits and traps
@@ -243,8 +285,9 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
 - **Every error is reported, on the frame it concerns.** An error a term meets on a frame (a path that resolves to
   nothing, ...) does not stop the others: that frame is annotated with it (`frame.errors`, each its `subterm`, the
   failing term's path in the expression's wire form, its `kind` and its `message`) and kept as bound as it was. Then
-  nothing is written, and `store.transaction` raises the first such error, of its own class, with every frame in
-  `error.frames`: read them to report all that failed, not only the first. An error in the expression itself is
+  nothing is written: `store.transduce`'s stream has given every frame, and its end reports the first such error as
+  its `refusal`; the deprecated `store.transaction` raises it, of its own class, with every frame in `error.frames`:
+  read them to report all that failed, not only the first. An error in the expression itself is
   raised before any frame is made (`frames` empty); one at the commit carries the frames unannotated
   ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)).
   - Python: [TXN-18: A transaction whose frames partly fail is uncommitted, whole](mbse:mbse-schemas/python3/tests/31_Transactions.ipynb#TXN-18) · TypeScript: [TXN-18: A transaction whose frames partly fail is uncommitted, whole](mbse:mbse-schemas/typescript5/tests/31_Transactions.ipynb#TXN-18)

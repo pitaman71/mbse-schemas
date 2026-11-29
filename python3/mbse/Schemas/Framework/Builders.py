@@ -1970,7 +1970,7 @@ class Store(Proxies.OfStore):
     def _apply(self, transaction: Any, joined: bool = False) -> None:
         """Applies a transaction of the layer below's, a `Changes.Transaction` of this store's, to the objects present
         alone, as a transaction of this store's that checks nothing and sends nothing below, its followers told what it
-        changed (CAP-285); `joined`, within the transaction open, a savepoint of it. What it creates the store holds all
+        changed (CAP-285); `joined`, within the transaction open, as one write of it. What it creates the store holds all
         of; an object present an entry left out names, not all of (`_knows`)."""
         from . import Changes, Transactions
 
@@ -1986,8 +1986,8 @@ class Store(Proxies.OfStore):
                 uid = present.id.get()
                 if not joined and uid is not None:  # its followers given its journal under the id it arrived with
                     self._proposals.uid = uid
-                with self._proposing(self._made):
-                    Transactions._execute(self, expression)
+                Transactions._execute(self, expression)
+                self._made(self._proposals)
         finally:
             self._applying -= 1
 
@@ -2007,22 +2007,30 @@ class Store(Proxies.OfStore):
     @contextlib.contextmanager
     def _writing(self) -> Iterator[None]:
         """A builder's write (`Proxies.OfStore._writing`). A cache layer's, made in its transaction directly, by no
-        interpretation of an expression, is written through as it is made: within a savepoint, whose changes are sent to
-        the layer below's transaction, as a mutation transaction executed there, writing (`_forward`)."""
-        from . import Proposals
-
+        interpretation of an expression nor the library's own write (`_joined`), goes through as it is made: once it
+        ends, what the transaction has changed is sent to the layer below's transaction, as a mutation transaction
+        executed there, writing (`_forward`)."""
         proposals = self._proposals
-        if (self._lower is None or self._building != 1 or self._applying or self._installing or proposals is None
-                or isinstance(proposals.base, Proposals.OfStore)):
+        if self._lower is None or self._building != 1 or self._applying or self._installing or proposals is None:
             with super()._writing():
                 yield
             return
-        with self._proposing(self._forward):
+        with super()._writing():
             yield
+        self._forward(proposals)
 
     def _forward(self, proposals: Any) -> None:
-        """Sends what a cache layer's own write changed, a savepoint's, to the layer below's transaction, writing, as
-        its effect, under the transaction's uid: a refusal there raises here."""
+        """Sends what a cache layer's transaction has changed so far, net, to the layer below's transaction, writing, as
+        its effect, under the transaction's uid: every change it made, those sent before among them, which change
+        nothing there again, as a journal applied twice changes nothing the second time (`Changes`). A refusal there
+        raises here, and the transaction commits nothing (`Proposals.OfStore.refused`)."""
+        try:
+            self._send(proposals)
+        except BaseException as error:
+            proposals.refuse(error)
+            raise
+
+    def _send(self, proposals: Any) -> None:
         from . import Changes
 
         self._made(proposals)
@@ -2157,12 +2165,16 @@ class Store(Proxies.OfStore):
     @contextlib.contextmanager
     def _scope(self) -> Iterator[Any]:
         """A transaction's imperative scope, giving the transaction open (`Transactions.Transaction`); where a frame its
-        `exec` gave is annotated with an error, it commits nothing, raising the first error annotated (CAP-309)."""
+        `exec` gave is annotated with an error, it commits nothing, raising the first error annotated (CAP-309); nor
+        where a write within it failed having written and was caught (`Proposals.OfStore.refused`, `txn._raise`): what
+        it wrote stays until the transaction aborts, raising that error."""
         from . import Transactions
 
-        with self._transacting():
+        with self._transacting() as proposals:
             txn = Transactions.Transaction(self._interpreter(), self._life)
             yield txn
+            if proposals.refused is not None:
+                raise proposals.refused
             txn._raise()
 
     def _defers(self, builder: _Builder[Any]) -> bool:
@@ -2180,7 +2192,7 @@ class Store(Proxies.OfStore):
         """A schema object as the transaction open has made it: the working copy of its last deferred update, else
         itself."""
         proposals = self._proposals
-        builder = proposals.deferred_of(original) if proposals is not None else None
+        builder = proposals.deferred.get(id(original)) if proposals is not None else None
         return original if builder is None else builder._working
 
     def _saved(self) -> dict[str, Any]:

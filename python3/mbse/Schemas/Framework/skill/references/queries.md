@@ -184,8 +184,12 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   layer's commit (`check_uniques`), and the stream `txn.exec` gives. The class gives what only its layer knows, which
   the interpreter drives, reading and writing the layer directly, not through the Store interface: its reads
   (`candidates`, `named`, `designated`, `schema_of`, `key`, `value`, `entries`, `link`, `linking`, `part`, `shown`,
-  `given`, an object's reference or a `Transactions.Refused`), its writes (`assign`, `insert`, `remove`, `create`, `upserted`), its transaction's `savepoint` and `uid`,
-  and, where it is a cache layer, `cache` and `knows`. `Transactions.Transaction(interpreter, life)` is its
+  `given`, an object's reference or a `Transactions.Refused`), its writes (`assign`, `insert`, `remove`, `create`, `upserted`), its transaction's `uid`,
+  and, where it is a cache layer, `cache` and `knows`. Every write is made in the layer's one transaction, which no
+  other is made within: a frame's writes are visible to the frames after it, and where `txn.exec` raises having
+  written, the transaction commits nothing, the end of its scope raising the error
+  ([LAY-06](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-06) ·
+  [LAY-06](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-06)). `Transactions.Transaction(interpreter, life)` is its
   transaction open, whose `exec` the interpreter runs. A store in memory's is `Transactions.InMemory`
   ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)).
   - Python: [LAY-01: The base class and a layer's](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-01) · TypeScript: [LAY-01: The base class and a layer's](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-01)

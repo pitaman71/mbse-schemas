@@ -1,14 +1,15 @@
 """Proposals: a transaction's writes, held apart from the store they change until the transaction commits
 (object identity 89, 96, 99 in [CAP-124: writes all-or-nothing in transactions](mbse:mbse-basis/docs/capabilities/CAP-124.md#decided), 100 in [CAP-149: data accessed through the store protocol](mbse:mbse-basis/docs/capabilities/CAP-149.md#decided)).
 
-`OfStore` implements `Visitors.OfStore` over a base, the store or another `OfStore`: a data object's property values,
-a value object's, and the entry tables of an object are copied from the base when first written, and read in its place
-while the proposals are open; what they do not hold, they read through to the base. Committed, they write what they
-hold into the base; aborted, they are dropped, and the store's registries are as they were when they began. Proposals
-over proposals are a savepoint: a write within a transaction that may fail alone, as a decoder's does.
+`OfStore` implements `Visitors.OfStore` over what the store holds as committed, its base: a data object's property
+values, a value object's, and the entry tables of an object are copied from the base when first written, and read in
+its place while the proposals are open; what they do not hold, they read through to the base. Committed, they write
+what they hold into the store; aborted, they are dropped, and the store's registries are as they were when they began.
+A transaction has one, and nothing makes proposals over another's: a write within a transaction that fails leaves what
+it wrote until the transaction aborts, and where it is caught, the transaction commits nothing (`refused`).
 
 The updates of schema objects that existed before the transaction began wait in its proposals too, and are applied when
-it commits; a savepoint's are its transaction's once it commits.
+it commits.
 """
 
 from __future__ import annotations
@@ -20,11 +21,11 @@ __all__ = ["OfStore"]
 
 
 class OfStore:
-    """A transaction's proposals over `base`, the store whose data they change (`store`) or the proposals of the
-    transaction a savepoint is within."""
+    """A transaction's proposals for `store`, the store whose data they change, over what it holds as committed
+    (`base`)."""
 
-    def __init__(self, base: Any, store: Any) -> None:
-        self.base, self.store = base, store
+    def __init__(self, store: Any) -> None:
+        self.base, self.store = store._committed, store
         self.values_: dict[int, tuple[Any, dict[str, Any]]] = {}  # each holder's values, by its id
         self.entries_: dict[int, tuple[Any, dict[Hashable, dict[Hashable, Any]]]] = {}  # each holder's entry tables
         self.deferred: dict[int, Any] = {}  # each schema object's last builder, whose update waits for commit
@@ -35,9 +36,11 @@ class OfStore:
         self.written: dict[int, Any] = {}
         self.expression: Any = None  # the transaction's expression, where it has one: its record's data (Provenance)
         self.uid: str | None = None  # the transaction's uid, once asked for (`Provenance._uid`)
-        outer = base if isinstance(base, OfStore) else None
+        self.writes = 0  # how many writes it holds: whether a write that failed left any (`Proxies.OfStore._joined`)
+        # a write within it that failed, having written, and was caught: what its commit raises, committing nothing
+        self.refused: BaseException | None = None
         # the schema objects held when the transaction began, numbered below it: those its updates of wait for its commit
-        self.existing: int = outer.existing if outer is not None else store._existing()
+        self.existing: int = store._existing()
         self.saved = store._saved()  # the store's registries, restored where the proposals are aborted
         self.pending = (len(store._unowned), len(store._orphaned))  # the ownership to settle, as it was
 
@@ -75,26 +78,28 @@ class OfStore:
     def values(self, holder: Any, write: bool = False) -> dict[str, Any]:
         """A data object's or a value object's property values as the proposals have them: to write, their copy, made
         the first time from the base's."""
+        if write:
+            self.store._written()
         held = self.values_.get(id(holder))
         if held is not None:
             return held[1]
         below = self.base.values(holder)
         if not write:
             return below
-        self.store._written()
         copied = self.values_[id(holder)] = (holder, dict(below))
         return copied[1]
 
     def entries(self, holder: Any, write: bool = False) -> dict[Hashable, dict[Hashable, Any]]:
         """The entry tables of an object as the proposals have them: to write, their copy, made the first time from the
         base's."""
+        if write:
+            self.store._written()
         held = self.entries_.get(id(holder))
         if held is not None:
             return held[1]
         below = self.base.entries(holder)
         if not write:
             return below
-        self.store._written()
         copied = self.entries_[id(holder)] = (holder, {key: dict(table) for key, table in below.items()})
         return copied[1]
 
@@ -104,31 +109,23 @@ class OfStore:
         if not self.store._restoring:
             (self.created if created else self.written)[id(target)] = target
 
-    def deferred_of(self, original: Any) -> Any:
-        """The last builder whose update of a schema object waits, in these proposals or those they are over."""
-        found = self.deferred.get(id(original))
-        if found is None and isinstance(self.base, OfStore):
-            return self.base.deferred_of(original)
-        return found
+    def refuse(self, error: BaseException) -> None:
+        """Notes a write within the transaction that failed, having written, so that its commit raises the first such
+        error, committing nothing, where a caller caught it."""
+        if self.refused is None:
+            self.refused = error
 
     # --- Ending ---
 
     def commit(self) -> None:
-        """Writes what the proposals hold into their base: a savepoint's into its transaction's proposals, a
-        transaction's into the store, the updates of schema objects that waited first; where one of those is refused,
-        nothing is written, and the store's registries are as they were."""
-        if not isinstance(self.base, OfStore):
-            try:
-                with self.store._expression():  # its commit
-                    self.store._commit_schemas(self)
-            except BaseException:
-                self.store._restore(self.saved)
-                raise
-        else:
-            self.base.deferred.update(self.deferred)  # in order: each waits for the transaction's commit
-            self.base.created.update(self.created)
-            self.base.written.update(self.written)
-            self.base.missed.update(self.missed)
+        """Writes what the proposals hold into the store, the updates of schema objects that waited first; where one of
+        those is refused, nothing is written, and the store's registries are as they were."""
+        try:
+            with self.store._expression():  # its commit
+                self.store._commit_schemas(self)
+        except BaseException:
+            self.store._restore(self.saved)
+            raise
         for holder, values in self.values_.values():
             into = self.base.values(holder, True)
             into.clear()

@@ -243,7 +243,7 @@ class OfStore(Stores.Catalog):
         self._keys: dict[tuple[int, int, str], int] = {}  # the last number a key's pattern gave, by relation, owner, key
         self._expressing = 0  # how deep in building an expression, or in making the store, a write is (`_written`)
         self._interpreting: Any = None  # the transaction interpreter coupled with it (`_interpreter`)
-        self._proposals: Any = None  # the proposals of the transaction open on it, and its savepoints', if any
+        self._proposals: Any = None  # the proposals of the transaction open on it, if any
         self._framework_entries: dict[int, dict[Hashable, dict[Hashable, Any]]] = {}  # entries linking its own schemas
         self._committed = _Committed(self)  # what it holds as committed
         self._below: Any = None  # the layer below it, where it is a cache layer (CAP-283)
@@ -306,19 +306,30 @@ class OfStore(Stores.Catalog):
     def _written(self) -> None:
         """Refuses a write outside a transaction of this store (object identity 44 in [CAP-124: writes all-or-nothing in transactions](mbse:mbse-basis/docs/capabilities/CAP-124.md#decided)), but while a
         transaction's expression is built (94), the store is made, or a transaction commits."""
-        if self._proposals is None and not self._expressing:
+        if self._proposals is not None:
+            self._proposals.writes += 1
+        elif not self._expressing:
             raise ValueError("a store is written only within a transaction (store.transaction)")
 
     @contextlib.contextmanager
     def _joined(self) -> Iterator[None]:
-        """The library's own writes (a decoder's, an adapter's): within the transaction of this store open, else one of
-        their own."""
-        if self._proposals is None:
+        """The library's own writes (a decoder's, an adapter's): within the transaction of this store open, as one write,
+        else one of their own. Where they fail within the open one, having written, what they wrote stays until it
+        aborts, and it commits nothing: its commit raises the error (`Proposals.OfStore.refused`), so that a caller
+        that catches it cannot commit them."""
+        proposals = self._proposals
+        if proposals is None:
             with self._transacting():
                 yield
             return
-        with self._proposing():  # a savepoint: its writes all or nothing within the transaction
-            yield
+        writes = proposals.writes
+        try:
+            with OfStore._writing(self):  # one write: a cache layer sends below its own writes alone
+                yield
+        except BaseException as error:
+            if proposals.writes != writes:
+                proposals.refuse(error)
+            raise
 
     @contextlib.contextmanager
     def _expression(self) -> Iterator[None]:
@@ -337,38 +348,26 @@ class OfStore(Stores.Catalog):
         before it began. One is open on a store at a time; each store's is its own."""
         if self._proposals is not None:
             raise ValueError("a transaction is open: transactions do not nest")
-        outer, self._life = self._life, _Life()
-        try:
-            with self._proposing() as proposals:
-                yield proposals
-        finally:
-            self._life.end()
-            self._life = outer
-
-    @contextlib.contextmanager
-    def _proposing(self, settled: Any = None) -> Iterator[Any]:
-        """Proposals over what the store holds, or over the transaction open's (a savepoint): committed when the block
-        ends, dropped where it raises; `settled`, where given, is called with them once their ownership is settled, just
-        before they commit (a savepoint's changes, gathered: `Transactions`' frames' journals)."""
         from . import Proposals
 
-        below = self._proposals
-        proposals = self._proposals = Proposals.OfStore(self._committed if below is None else below, self)
+        outer, self._life = self._life, _Life()
+        proposals = self._proposals = Proposals.OfStore(self)
         try:
-            with self._writing():  # ownership is settled within the outermost
-                yield proposals
-            if settled is not None:
-                settled(proposals)
-            if below is None:
+            try:
+                with self._writing():  # ownership is settled within the outermost
+                    yield proposals
                 if not self._applying:  # nor does applying what it committed: it was checked there (CAP-285)
                     _check_uniques(proposals)
                 self._settled(proposals)
-        except BaseException:
-            self._proposals = below
-            proposals.abort()
-            raise
-        self._proposals = below
-        proposals.commit()
+            except BaseException:
+                self._proposals = None
+                proposals.abort()
+                raise
+            self._proposals = None
+            proposals.commit()
+        finally:
+            self._life.end()
+            self._life = outer
 
     def _settled(self, proposals: Any) -> None:
         """A transaction's writes, its ownership settled, just before they commit: nothing, in a store of proxies
@@ -774,15 +773,8 @@ def _note_missed(store: Any, relation: RelationSchema) -> None:
 
 
 def _missed(store: Any, relation: RelationSchema) -> bool:
-    """Whether a removal from `relation` removed nothing in the transaction open on `store`, or a savepoint of it."""
-    from . import Proposals
-
-    at = store._proposals
-    while isinstance(at, Proposals.OfStore):
-        if id(relation) in at.missed:
-            return True
-        at = at.base
-    return False
+    """Whether a removal from `relation` removed nothing in the transaction open on `store`."""
+    return store._proposals is not None and id(relation) in store._proposals.missed
 
 
 def _linking(relation: RelationSchema, link: str, target: Any, store: Any = None) -> list[_Entry]:

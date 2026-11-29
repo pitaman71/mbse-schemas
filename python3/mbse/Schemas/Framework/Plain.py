@@ -6,7 +6,7 @@ written, and builds the objects read. JSON and YAML are thin text encodings of p
 
 A reference object is written as a document (`ToPlain(store).OfObject`, `.Reachable`): one transaction, whose upsert's
 symbols are the objects the document holds, numbered in the order it meets them, the root `"0"`; what it does not hold
-is referred to by its path. Reading one executes it, within the open transaction as a savepoint, and gives its root. A
+is referred to by its path. Reading one executes it, within the open transaction, and gives its root. A
 store is written as its snapshot (`ToPlain(store).Snapshot()`): two transactions, its schemas, then its data, which
 `FromPlain(store).Snapshot` executes in order. A transaction's expression is written nested
 (`ToPlain(store).Transaction`). See [CAP-129: journals replayed by execution](mbse:mbse-basis/docs/capabilities/CAP-129.md), [CAP-128: graphs sent as one-transaction documents](mbse:mbse-basis/docs/capabilities/CAP-128.md) and [CAP-127: snapshots made of transactions](mbse:mbse-basis/docs/capabilities/CAP-127.md).
@@ -1031,8 +1031,8 @@ _READS = itertools.count(1)  # documents read with no uid of their own, each key
 
 
 def _read_document(store: Any, schema: Schemas.OfObject.Data, plain: PlainData) -> Any:
-    """Reads a document (`_Document`): executes its transaction, within the store's open one as a savepoint, else as a
-    transaction of its own, and gives its root, the object its symbol `"0"` binds. A document with no uid is keyed afresh
+    """Reads a document (`_Document`): executes its transaction, within the store's open one, else as a transaction of
+    its own, and gives its root, the object its symbol `"0"` binds. A document with no uid is keyed afresh
     by each read, so that reading it gives new counted objects (object identity 55 in [CAP-118: singletons, owned and counted objects](mbse:mbse-basis/docs/capabilities/CAP-118.md#decided))."""
     from . import Transactions
 
@@ -1047,7 +1047,7 @@ def _read_document(store: Any, schema: Schemas.OfObject.Data, plain: PlainData) 
             and isinstance(plain["mutations"][0], dict) and isinstance(plain["mutations"][0].get("upsert"), dict):
         plain = {**plain, "mutations": [{"upsert": {**plain["mutations"][0]["upsert"], "key": f"\0{next(_READS)}"}}]}
     transaction = FromPlain(store).Transaction(plain)
-    with store._joined():  # what it writes, kept only where its root is what is asked for
+    with store._joined():  # what it writes, kept only where its root is what is asked for: else, the transaction aborts
         frames = Transactions._execute(store, transaction)
         if len(frames) != 1 or "0" not in frames[0]:
             raise DecodeError("a document binds its root, the symbol '0', in one frame", path="$")
@@ -1280,7 +1280,7 @@ _SNAPSHOTS = itertools.count(1)  # snapshots read, each keyed afresh
 
 def _read_snapshot(store: Any, transactions: PlainData, ignored: list[dict[str, str]] | None) -> list[Any]:
     """Reads a store's snapshot (`_StoreSnapshot`): executes each transaction in order, each a transaction of its own, or
-    a savepoint of the one open, and gives the objects the last binds, its data, which the caller holds. What needs an
+    within the one open, and gives the objects the last binds, its data, which the caller holds. What needs an
     extension the store lacks, a member of a schema it was made holding, is ignored, and added to `ignored`, where
     given (Store overhaul, Decided, 19)."""
     from . import Builders, Transactions
@@ -1301,7 +1301,8 @@ def _read_snapshot(store: Any, transactions: PlainData, ignored: list[dict[str, 
             schema = store.registered("Mutations.OfTransaction")
             transaction = store.Mutations.OfTransaction(lambda t, p=plain, at=(i,): _built(store, t, schema, p, at,
                                                                                             ignored))
-            frames = Transactions._execute(store, transaction)
+            with store._joined():
+                frames = Transactions._execute(store, transaction)
             bound = [target for target in frames[0].values() if isinstance(target, Proxies._ObjectData)]
     finally:
         store._restoring -= 1

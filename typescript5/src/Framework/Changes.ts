@@ -63,8 +63,7 @@
  * its ownership is settled, so that what it deleted in cascade, and every entry linking it, is among them; what an object
  * was before is read from what the store holds as committed. `gather` builds them as a `Changes.Transaction`, from what
  * a layer changed, net, read through its interpreter's hooks, a value that outlives the transaction: a store in
- * memory's (`_gather`) and any other layer's alike. A savepoint's changes are gathered alike, relative to the
- * transaction it is within. An expression's terms, and the entries linking schema objects, are no data, and are left
+ * memory's (`_gather`) and any other layer's alike. An expression's terms, and the entries linking schema objects, are no data, and are left
  * out. What a transaction commits is what its layer's transaction holds, gathered at its commit: a frame's journal is
  * not what commits.
  *
@@ -77,9 +76,9 @@
  * back are, and those that the layer below's follow gives, as a transaction of its own (`Builders.Store._apply`): to the
  * objects present in it alone. `_present_only` reads the layer below's `Changes.Transaction` through the visitors, and
  * builds the one that changes those objects alone, making an object created under one present, and leaving out an entry
- * that names one not present. What the cache layer writes itself, by builders, it sends below as the
- * `Changes.Transaction` of the savepoint that wrote it, which the layer below's transaction executes as the mutation
- * transaction that makes those changes (`_expression`).
+ * that names one not present. What the cache layer writes itself, by builders, it sends below, as each write ends, as
+ * the `Changes.Transaction` of what its transaction has changed so far, which the layer below's transaction executes as
+ * the mutation transaction that makes those changes (`_expression`): what it sent before changes nothing there again.
  */
 
 import * as Builders from "./Builders.js";
@@ -376,18 +375,6 @@ export function _expression(store: any, transaction: any): any {
 
 // --- Gathering: what a transaction changed, as a `Changes.Transaction`, built through the builders ---
 
-/** Reads what the store held before `proposals`: their base, the transaction open's where they are a savepoint's, else
- * what it holds as committed. */
-export function _before<T>(store: any, proposals: Proposals.OfStore, read: () => T): T {
-  const held = store._proposals;
-  store._proposals = "entries_" in (proposals.base as object) ? proposals.base : null;
-  try {
-    return read();
-  } finally {
-    store._proposals = held;
-  }
-}
-
 /** Reads what the store holds as committed, while a transaction is open: its state before the transaction. */
 export function _as_committed<T>(store: any, read: () => T): T {
   const proposals = store._proposals;
@@ -469,17 +456,17 @@ export function _gather(store: any, proposals: Proposals.OfStore, uid: string): 
     const holder = (state as any)._proxy; // proposals hold an object's data: read it through its proxy
     const names = [...new Set([...(base.values(state) as Map<string, unknown>).keys(), ...(values as Map<string, unknown>).keys()])];
     const after = new Map(names.map((name) => [name, value(store, holder, name)[0]]));
-    const before = _before(store, proposals, () => new Map(names.map((name) =>
+    const before = _as_committed(store, () => new Map(names.map((name) =>
       [name, madeStates.has(state) ? null : value(store, holder, name)[0]])));
     for (const name of names) if (!same(before.get(name), after.get(name))) changed.push([holder, name]);
   }
   const relationOf = (entry: unknown): [any, unknown] => [(Proxies._innerOf(entry) as any)._relation, entry];
   return gather(new Transactions.InMemory(store), uid, made, [...deleted.values()], [...removed.values()].map(relationOf),
     [...inserted.values()].map(relationOf), changed,
-    (x) => _before(store, proposals, () => pathOf(store, References.of(store, x))));
+    (x) => _as_committed(store, () => pathOf(store, References.of(store, x))));
 }
 
-/** What a transaction, or a savepoint of it, changed, as a `Changes.Transaction` of id `uid`, a value of the store whose
+/** What a transaction changed, as a `Changes.Transaction` of id `uid`, a value of the store whose
  * schemas `interpreter` reads by (`interpreter.store`), that outlives the transaction; null where it changed nothing.
  * Every layer's journal is gathered by it, a store in memory's (`Transactions.InMemory`) and any other's, the layer
  * giving what it changed, net, of its own objects and entries, as its interpreter's hooks give them, and read through

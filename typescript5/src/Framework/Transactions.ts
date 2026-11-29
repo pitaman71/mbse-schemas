@@ -879,9 +879,6 @@ export class Observable<T> {
   }
 }
 
-/** A transaction a frame of which is annotated with an error: dropped, whole (CAP-124). */
-class Uncommitted extends Error {}
-
 /** A stream unsubscribed from: given nothing more. */
 class Unsubscribed extends Error {}
 
@@ -1026,6 +1023,8 @@ export class Transaction {
   readonly _made = new Map<unknown, _Frame>();
   /** How many items its `exec` gave, frames and markers: the next one's position. */
   _count = 0;
+  /** The first error its `exec` threw having written (`_refuse`). */
+  _refused: unknown = null;
 
   constructor(readonly _interpreter: Interpreter, readonly _life: { readonly ended: boolean }) {}
 
@@ -1088,8 +1087,15 @@ export class Transaction {
     return _frameOf(store, Plain.ToPlain(store)(inner._schema, target) as Map<string, any>);
   }
 
-  /** At the end of its scope: the first error annotated on a frame its `exec` gave, thrown (`_raised`). */
+  /** Notes an error its `exec` threw having written, the first: what the end of its scope throws. */
+  _refuse(error: unknown): void {
+    if (this._refused === null) this._refused = error;
+  }
+
+  /** At the end of its scope: the first error its `exec` threw having written, which a caller caught (`_exec`), else the
+   * first error annotated on a frame its `exec` gave, thrown (`_raised`): either way, it commits nothing. */
   _raise(): void {
+    if (this._refused !== null) throw this._refused;
     _raised(this._given);
   }
 }
@@ -1373,7 +1379,9 @@ export function single(relation: any, me: string): boolean {
  *
  * Each kind of layer's class, coupled with the layer, gives what only that layer knows, as the hooks below: its reads of
  * its own storage, which the interpreter drives as the walk needs them, not through the Store interface; its writes;
- * and its transaction's savepoints. `store` is the store whose schemas the expressions are read by. An object the layer
+ * and its transaction's uid. `store` is the store whose schemas the expressions are read by. Every write is made in the
+ * layer's transaction open, its one proposals: a frame's writes are visible to the frames interpreted after it, and an
+ * error annotated on any frame aborts the transaction, whole (CAP-124). An object the layer
  * holds is, to the interpreter, what its hooks give for it, compared by identity
  * ([CAP-315: every read within a transaction or through a follow](mbse:mbse-basis/docs/capabilities/CAP-315.md#design)): a store in memory's are its proxies' durable objects (`InMemory`). */
 export abstract class Interpreter {
@@ -1463,10 +1471,6 @@ export abstract class Interpreter {
 
   // --- What a layer gives: its transaction ---
 
-  /** `body`, within a savepoint of the layer's transaction open: its writes kept where it returns, dropped where it
-   * throws. */
-  abstract savepoint<T>(body: () => T): T;
-
   /** The uid of the transaction open, as its record and its journal give it: an upsert that gives no key is keyed by it
    * (102 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)). */
   abstract uid(): string;
@@ -1508,11 +1512,13 @@ export abstract class Interpreter {
    * too; an input frame that is terminal is passed through, uninterpreted. What a frame changed is in the layer's
    * transaction, which commits it. An error a term meets processing a frame is annotated on it (CAP-309). An error of no
    * one frame is the stream's error, its `frames` every frame the transaction gave, and those made of the input frame
-   * it arose processing. */
+   * it arose processing; where that input frame's interpretation had written, what it wrote stays until the transaction
+   * aborts, and the transaction commits nothing, throwing the error at the end of its scope (`Transaction._raise`). */
   _exec(txn: Transaction, given: unknown, remainder: _Remainder, write: boolean): Observable<any> {
     return new Observable<any>((observer) => {
       const store = this.store;
       const made: _Frame[] = [];
+      let writes = this._writes;
       const emit = (item: unknown): void => {
         observer.next!(item);
         if (observer.closed) throw new Unsubscribed();
@@ -1521,6 +1527,7 @@ export abstract class Interpreter {
         let index = 0;
         const one = Proxies._isFunction(given) || innerOf(given) instanceof Proxies._internals._RecordData;
         for (const value of (one ? [given] : given as Iterable<unknown>)) { // a frame, or a stream, taken as it arrives
+          writes = this._writes;
           txn._open();
           const frame = txn._taken(store, value);
           const scope = frame.scope ?? String(index);
@@ -1528,7 +1535,7 @@ export abstract class Interpreter {
           const ahead: _Frame[] = frame.terminal // a routing mark, passed through
             ? [new _Frame(Map.prototype.entries.call(frame) as IterableIterator<[string, any]>, frame.errors,
               frame.remainder, scope, frame.journal, true)]
-            : this.savepoint(() => this._extended(remainder, frame, write, scope, made));
+            : this._extended(remainder, frame, write, scope, made);
           made.length = 0;
           for (const item of ahead) {
             if (item.journal !== null) item.journal = identified(store, item.journal, `${this.uid()}#${txn._count}`);
@@ -1541,6 +1548,7 @@ export abstract class Interpreter {
       } catch (error) {
         if (error instanceof Unsubscribed) return;
         (error as any).frames = [...txn._given, ...made];
+        if (this._writes !== writes) txn._refuse(error); // a frame's partial writes: the transaction commits nothing
         observer.error!(error);
         return;
       }
@@ -1556,34 +1564,29 @@ export abstract class Interpreter {
   }
 
   /** Executes a transaction's expression over the layer, sequentially (object identity 85 to 89 in [FEA-030: clean mutation-based transactional API](mbse:mbse-basis/docs/features/FEA-030.md)): its stream
-   * starts as one frame, empty, which its root term transforms and passes on through `then`, within a savepoint of the
-   * transaction open. Gives the frames its chain ends with, as bound. Where a frame is annotated with an error, it writes
-   * nothing and throws the first error annotated (`_raised`). */
+   * starts as one frame, empty, which its root term transforms and passes on through `then`, within the transaction
+   * open. Gives the frames its chain ends with, as bound. Where a frame is annotated with an error, it throws the first
+   * error annotated (`_raised`), what it wrote staying until the transaction aborts. */
   _execute(transaction: any): _Frame[] {
     return _raised(this._frames(transaction));
   }
 
   /** The frames a transaction's expression gives, throwing nothing for an error a term meets processing a frame: that
    * frame is annotated with it, as bound as it was, and the others go on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Gives the frames its chain
-   * ends with, then those annotated, in the order their errors arose; where one is, its writes are dropped, whole
-   * (CAP-124), else committed into the transaction open. An error in the expression itself, found before it runs, is
+   * ends with, then those annotated, in the order their errors arose; what it wrote is the transaction open's, which an
+   * annotated frame's error aborts, whole (CAP-124). An error in the expression itself, found before it runs, is
    * thrown, its `frames` none; one thrown at the commit, which no frame made, is thrown as it is, its `frames` all the
    * frames, none annotated. What `txn.exec` gives, as a stream, is `_exec`'s. */
   _frames(transaction: any): _Frame[] {
     const root = next(transaction, "mutations");
     let made: _Frame[] = [];
-    const write = (): void => {
+    try {
+      if (root !== null) check(this.store, root, new Set());
       const state = new Run(transaction, true, null);
       made = root === null ? [new _Frame()]
         : this._run(root, [new _Frame()], ["mutations", 0, kindOf(this.store, root)], state);
       made = [...made.filter((frame) => !frame.terminal), ...state.failed];
-      if (state.failed.length > 0) throw new Uncommitted();
-    };
-    try {
-      if (root !== null) check(this.store, root, new Set());
-      this.savepoint(write);
     } catch (error) {
-      if (error instanceof Uncommitted) return made;
       (error as any).frames = made;
       throw error;
     }
@@ -1739,8 +1742,8 @@ export abstract class Interpreter {
    * `state.failed`, the others going on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Each frame a term makes has that term on its
    * path (`_Frame._trail`), after the terms of the frame it was made of: what its journal's state is read for.
    *
-   * Read-only (`state.write` false), a term is interpreted over each frame within a savepoint, and where it would write,
-   * or a map finds nothing the layer holds to bind a symbol, the frame halts, added to `state.halted` with its
+   * Read-only (`state.write` false), a term is interpreted over each frame, and where it would write, before it writes
+   * anything, or a map finds nothing the layer holds to bind a symbol, the frame halts, added to `state.halted` with its
    * remainder: as it was given to the term, or, where a map bound some of its symbols, binding those. A partition keeps
    * its join: a frame halted within a branch is sent below with the rest of the branch alone, and what comes back is
    * joined (`_below`). */
@@ -1769,9 +1772,8 @@ export abstract class Interpreter {
             continue;
           }
           const halted: Bound[] = [];
-          try { // a savepoint: what a halted term began, dropped
-            made.push(...on(this.savepoint(() => this._readOnly(() => this._term(kind, pattern, frame, key, halted))),
-              frame, term));
+          try { // it halts before its first write: nothing to drop
+            made.push(...on(this._readOnly(() => this._term(kind, pattern, frame, key, halted)), frame, term));
           } catch (error) {
             if (!(error instanceof Halt)) throw error;
             state.halt(frame, at); // it would write: the frame halts at the term, as it was given to it
@@ -2223,13 +2225,7 @@ export abstract class Interpreter {
  * keyed by it, so that a counted object it makes is found again where the same transaction is replayed, and by no other
  * transaction (102 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)). */
 export function _transaction_uid(store: any): string {
-  return Provenance._uid(store, outermost(store._proposals));
-}
-
-/** The proposals of the transaction open, those of a savepoint within it given: the outermost. */
-function outermost(proposals: Proposals.OfStore): Proposals.OfStore {
-  while (proposals.base instanceof Proposals.OfStore) proposals = proposals.base; // a savepoint's: the outermost
-  return proposals;
+  return Provenance._uid(store, store._proposals);
 }
 
 /** A visitor of an object, to read: a schema object's builder, read-only, which sees what the transaction open has made
@@ -2434,10 +2430,6 @@ export class InMemory extends Interpreter {
 
   // --- Its transaction ---
 
-  savepoint<T>(body: () => T): T {
-    return this.store._joined(body);
-  }
-
   uid(): string {
     return _transaction_uid(this.store);
   }
@@ -2462,7 +2454,7 @@ export class InMemory extends Interpreter {
   override exec(txn: Transaction, frame: unknown, remainder: unknown, allow_write: boolean): Observable<any> {
     const store = this.store;
     const given = _remainder(store, expressionOf(store, remainder));
-    const proposals = store._proposals === null ? null : outermost(store._proposals);
+    const proposals = store._proposals;
     if (proposals !== null && proposals.expression === null && proposals.uid === null) {
       proposals.expression = given.transaction; // a scope's: its record's, and its uid (Provenance)
     }
@@ -2563,8 +2555,9 @@ export class InMemory extends Interpreter {
         frames.push(item);
         continue;
       }
-      const made = store._proposing(() => this._one(item.remainder!, item, true, scope), // partial: executed
-        (proposals: Proposals.OfStore) => store._forward(proposals)); // again here, writing, its writes sent below
+      const made = Proxies.OfStore.prototype._writing.call(store, // partial: executed again here, writing, as one write
+        () => this._one(item.remainder!, item, true, scope)) as _Frame[];
+      store._forward(store._proposals); // what it wrote, sent below
       for (const given of this._givenBack(made, scope)) {
         if (given.terminal) { // sent straight down, a routing mark, to the layer that commits, and given back
           frames.push(...store._lower.forward(given, new _Remainder(null, [])));

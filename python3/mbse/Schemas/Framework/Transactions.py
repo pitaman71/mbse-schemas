@@ -63,7 +63,6 @@ import itertools
 import re
 import weakref
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -754,10 +753,6 @@ def _frame_of(store: Any, plain: Mapping[str, Any], transaction: Any = None) -> 
                   plain.get("scope"), journal, bool(plain.get("terminal")))
 
 
-class _Uncommitted(Exception):
-    """A transaction a frame of which is annotated with an error: dropped, whole (CAP-124)."""
-
-
 class _Halt(Exception):
     """A term that would write, interpreted read-only: its frame halts at it, writing nothing (`Interpreter._written`)."""
 
@@ -887,6 +882,7 @@ class Transaction:
         self._given: list[_Frame] = []  # every frame its `exec` gave, in order
         self._made: dict[int, tuple[Any, _Frame]] = {}  # by the id of each value its `exec` gave: it, and its frame
         self._count = 0  # how many items its `exec` gave, frames and markers: the next one's position
+        self._refused: Exception | None = None  # the first error its `exec` raised having written (`_refuse`)
 
     def exec(self, frame: Any, remainder: Any, allow_write: bool) -> Iterator[Any]:
         """Executes the suffix of a transaction's expression over input frames, within this transaction, giving a
@@ -947,8 +943,17 @@ class Transaction:
                             f"{given!r}")
         return _frame_of(store, Plain.ToPlain(store)(target._schema, target))
 
+    def _refuse(self, error: Exception) -> None:
+        """Notes an error its `exec` raised having written, the first: what the end of its scope raises."""
+        if self._refused is None:
+            self._refused = error
+
     def _raise(self) -> None:
-        """At the end of its scope: the first error annotated on a frame its `exec` gave, raised (`_raised`)."""
+        """At the end of its scope: the first error its `exec` raised having written, which a caller caught (`_exec`),
+        else the first error annotated on a frame its `exec` gave, raised (`_raised`): either way, it commits
+        nothing."""
+        if self._refused is not None:
+            raise self._refused
         _raised(self._given)
 
 
@@ -1211,7 +1216,9 @@ class Interpreter(abc.ABC):
 
     Each kind of layer's class, coupled with the layer, gives what only that layer knows, as the hooks below: its
     reads of its own storage, which the interpreter drives as the walk needs them, not through the Store interface;
-    its writes; and its transaction's savepoints. `store` is the store whose schemas the expressions are read by.
+    its writes; and its transaction's uid. `store` is the store whose schemas the expressions are read by. Every write
+    is made in the layer's transaction open, its one proposals: a frame's writes are visible to the frames interpreted
+    after it, and an error annotated on any frame aborts the transaction, whole (CAP-124).
     An object the layer holds is, to the interpreter, what its hooks give for it, compared by identity
     ([CAP-315: every read within a transaction or through a follow](mbse:mbse-basis/docs/capabilities/CAP-315.md#design)): a store in memory's are its proxies'
     durable objects (`InMemory`)."""
@@ -1318,11 +1325,6 @@ class Interpreter(abc.ABC):
     # --- What a layer gives: its transaction ---
 
     @abc.abstractmethod
-    def savepoint(self) -> AbstractContextManager[None]:
-        """A savepoint within the layer's transaction open: its writes kept where the block ends, dropped where it
-        raises."""
-
-    @abc.abstractmethod
     def uid(self) -> str:
         """The uid of the transaction open, as its record and its journal give it: an upsert that gives no key is keyed
         by it (102 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided))."""
@@ -1359,23 +1361,25 @@ class Interpreter(abc.ABC):
         frame that is terminal is passed through, uninterpreted. What a frame changed is in the layer's transaction,
         which commits it. An error a term meets processing a frame is annotated on it (CAP-309). An error of no one
         frame is raised, its `frames` every frame the transaction gave, and those made of the input frame it arose
-        processing."""
+        processing; where that input frame's interpretation had written, what it wrote stays until the transaction
+        aborts, and the transaction commits nothing, raising the error at the end of its scope (`Transaction._raise`)."""
         from . import Builders
 
         store = self.store
         one = Builders._is_function(given) or isinstance(Proxies._deref(given), Proxies._RecordData)
         inputs = [given] if one else given  # a frame, or a stream of them, consumed as it arrives
         made: list[_Frame] = []
+        writes = self._writes
         try:
             for index, value in enumerate(inputs):
+                writes = self._writes
                 txn._open()
                 frame = txn._taken(store, value)
                 scope = str(index) if frame.scope is None else frame.scope
                 if frame.terminal:  # a routing mark, passed through
                     ahead = [_Frame(dict.items(frame), frame.errors, frame.remainder, scope, frame.journal, True)]
                 else:
-                    with self.savepoint():
-                        ahead = self._extended(remainder, frame, write, scope, made)
+                    ahead = self._extended(remainder, frame, write, scope, made)
                 made = []
                 for item in ahead:
                     if item.journal is not None:
@@ -1386,6 +1390,8 @@ class Interpreter(abc.ABC):
                 yield store.References.OfEnd(lambda e, s=scope: e.scope(s))
         except Exception as error:
             error.frames = txn._given + made  # type: ignore[attr-defined]
+            if self._writes != writes:  # a frame's partial writes: the transaction commits nothing
+                txn._refuse(error)
             raise
 
     def _extended(self, remainder: _Remainder, frame: Mapping[str, Any], write: bool, scope: str,
@@ -1397,16 +1403,16 @@ class Interpreter(abc.ABC):
 
     def _execute(self, transaction: Any) -> list[_Frame]:
         """Executes a transaction's expression over the layer, sequentially (object identity 85 to 89 in [FEA-030: clean mutation-based transactional API](mbse:mbse-basis/docs/features/FEA-030.md)): its
-        stream starts as one frame, empty, which its root term transforms and passes on through `then`, within a
-        savepoint of the transaction open. Gives the frames its chain ends with, as bound. Where a frame is annotated
-        with an error, it writes nothing and raises the first error annotated (`_raised`)."""
+        stream starts as one frame, empty, which its root term transforms and passes on through `then`, within the
+        transaction open. Gives the frames its chain ends with, as bound. Where a frame is annotated with an error, it
+        raises the first error annotated (`_raised`), what it wrote staying until the transaction aborts."""
         return _raised(self._frames(transaction))
 
     def _frames(self, transaction: Any) -> list[_Frame]:
         """The frames a transaction's expression gives, raising nothing for an error a term meets processing a frame:
         that frame is annotated with it, as bound as it was, and the others go on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Gives the frames
-        its chain ends with, then those annotated, in the order their errors arose; where one is, its writes are
-        dropped, whole (CAP-124), else committed into the transaction open. An error in the expression itself, found
+        its chain ends with, then those annotated, in the order their errors arose; what it wrote is the transaction
+        open's, which an annotated frame's error aborts, whole (CAP-124). An error in the expression itself, found
         before it runs, is raised, its `frames` none; one raised at the commit, which no frame made, is raised as it
         is, its `frames` all the frames, none annotated. What `txn.exec` gives, as a stream, is `_exec`'s."""
         root = _next(transaction, "mutations")
@@ -1414,15 +1420,10 @@ class Interpreter(abc.ABC):
         try:
             if root is not None:
                 _check(self.store, root, set())
-            with self.savepoint():
-                run = _Run(transaction, True, None)
-                made = [_Frame()] if root is None else self._run(root, [_Frame()], ("mutations", 0, _kind(self.store, root)),
-                                                                run)
-                made = [frame for frame in made if not frame.terminal] + run.failed
-                if run.failed:
-                    raise _Uncommitted()
-        except _Uncommitted:
-            pass
+            run = _Run(transaction, True, None)
+            made = [_Frame()] if root is None else self._run(root, [_Frame()], ("mutations", 0, _kind(self.store, root)),
+                                                            run)
+            made = [frame for frame in made if not frame.terminal] + run.failed
         except Exception as error:
             error.frames = made  # type: ignore[attr-defined]
             raise
@@ -1570,8 +1571,8 @@ class Interpreter(abc.ABC):
         to `run.failed`, the others going on ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)). Each frame a term makes has that term on its
         path (`_Frame._trail`), after the terms of the frame it was made of: what its journal's state is read for.
 
-        Read-only (`run.write` false), a term is interpreted over each frame within a savepoint, and where it would
-        write, or a map finds nothing the layer holds to bind a symbol, the frame halts, added to `run.halted` with its
+        Read-only (`run.write` false), a term is interpreted over each frame, and where it would write, before it writes
+        anything, or a map finds nothing the layer holds to bind a symbol, the frame halts, added to `run.halted` with its
         remainder: as it was given to the term, or, where a map bound some of its symbols, binding those. A partition
         keeps its join: a frame halted within a branch is sent below with the rest of the branch alone, and what comes
         back is joined (`_below`)."""
@@ -1596,7 +1597,7 @@ class Interpreter(abc.ABC):
                         continue
                     halted: list[dict[str, Any]] = []
                     try:
-                        with self.savepoint(), self._read_only():  # a savepoint: what a halted term began, dropped
+                        with self._read_only():  # it halts before its first write: nothing to drop
                             made += _on(self._term(kind, pattern, frame, key, halted), frame, term)
                     except _Halt:  # it would write: the frame halts at the term, as it was given to it
                         run.halt(frame, at)
@@ -2010,16 +2011,7 @@ def _transaction_uid(store: Any) -> str:
     other transaction (102 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided))."""
     from . import Provenance
 
-    return Provenance._uid(store, _outermost(store._proposals))
-
-
-def _outermost(proposals: Any) -> Any:
-    """The proposals of the transaction open, those of a savepoint within it given: the outermost."""
-    from . import Proposals
-
-    while isinstance(proposals.base, Proposals.OfStore):  # a savepoint's: the transaction's are the outermost
-        proposals = proposals.base
-    return proposals
+    return Provenance._uid(store, store._proposals)
 
 
 def _reader(store: Any, target: Any) -> Any:
@@ -2201,11 +2193,6 @@ class InMemory(Interpreter):
 
     # --- Its transaction ---
 
-    @contextlib.contextmanager
-    def savepoint(self) -> Iterator[None]:
-        with self.store._joined():
-            yield
-
     def uid(self) -> str:
         return _transaction_uid(self.store)
 
@@ -2228,7 +2215,7 @@ class InMemory(Interpreter):
         own: its record's, and its uid (`Provenance`)."""
         store = self.store
         remainder = _remainder(store, _expression(store, remainder))
-        proposals = _outermost(store._proposals) if store._proposals is not None else None
+        proposals = store._proposals
         if proposals is not None and proposals.expression is None and proposals.uid is None:
             proposals.expression = remainder.transaction  # a scope's: its record's, and its uid (Provenance)
         return self._exec(txn, frame, remainder, allow_write)
@@ -2321,8 +2308,9 @@ class InMemory(Interpreter):
             if item.terminal or item.remainder is None:  # complete, or terminal: applied, and given as it is
                 frames.append(item)
                 continue
-            with store._proposing(store._forward):  # partial: executed again here, writing, its writes sent below
+            with Proxies.OfStore._writing(store):  # partial: executed again here, writing, as one write
                 made = self._one(item.remainder, item, True, scope)
+            store._forward(store._proposals)  # what it wrote, sent below
             for given in self._given_back(made, scope):
                 if given.terminal:  # sent straight down, a routing mark, to the layer that commits, and given back
                     frames += store._lower.forward(given, _Remainder(None, ()))

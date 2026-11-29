@@ -62,8 +62,7 @@ The changes are gathered from the transaction's proposals just before it commits
 its ownership is settled, so that what it deleted in cascade, and every entry linking it, is among them; what an object
 was before is read from what the store holds as committed. `gather` builds them as a `Changes.Transaction`, from what
 a layer changed, net, read through its interpreter's hooks, a value that outlives the transaction: a store in
-memory's (`_gather`) and any other layer's alike. A savepoint's changes are gathered alike, relative to the
-transaction it is within. An expression's terms, and the entries linking schema objects, are no data, and are left
+memory's (`_gather`) and any other layer's alike. An expression's terms, and the entries linking schema objects, are no data, and are left
 out. What a transaction commits is what its layer's transaction holds, gathered at its commit: a frame's journal is
 not what commits.
 
@@ -76,9 +75,9 @@ A cache layer, a store given a layer below, applies to what it holds the journal
 back are, and those that the layer below's follow gives, as a transaction of its own (`Builders.Store._apply`): to the
 objects present in it alone. `_present_only` reads the layer below's `Changes.Transaction` through the visitors, and
 builds the one that changes those objects alone, making an object created under one present, and leaving out an entry
-that names one not present. What the cache layer writes itself, by builders, it sends below as the
-`Changes.Transaction` of the savepoint that wrote it, which the layer below's transaction executes as the mutation
-transaction that makes those changes (`_expression`).
+that names one not present. What the cache layer writes itself, by builders, it sends below, as each write ends, as the
+`Changes.Transaction` of what its transaction has changed so far, which the layer below's transaction executes as the
+mutation transaction that makes those changes (`_expression`): what it sent before changes nothing there again.
 """
 
 from __future__ import annotations
@@ -377,17 +376,6 @@ def _expression(store: Any, transaction: Any) -> Any:
 
 
 @contextlib.contextmanager
-def _before(store: Any, proposals: Any) -> Iterator[None]:
-    """Reads what the store held before `proposals`: their base, the transaction open's where they are a savepoint's,
-    else what it holds as committed."""
-    held, store._proposals = store._proposals, proposals.base if hasattr(proposals.base, "entries_") else None
-    try:
-        yield
-    finally:
-        store._proposals = held
-
-
-@contextlib.contextmanager
 def _as_committed(store: Any) -> Iterator[None]:
     """Reads what the store holds as committed, while a transaction is open: its state before the transaction."""
     proposals, store._proposals = store._proposals, None
@@ -448,12 +436,12 @@ def _gather(store: Any, proposals: Any, uid: str) -> Any:
             continue  # a value object's, read with the object that holds it; a deleted object's, which goes; a term's
         names = list(dict.fromkeys([*base.values(holder), *values]))
         after = {name: _value(store, holder, name)[0] for name in names}
-        with _before(store, proposals):
+        with _as_committed(store):
             before = {name: None if id(holder) in made else _value(store, holder, name)[0] for name in names}
         changed += [(holder, name) for name in names if before[name] != after[name]]
 
     def held(x: Any) -> PlainData:
-        with _before(store, proposals):
+        with _as_committed(store):
             return _path(store, References.of(store, x))
 
     return gather(Transactions.InMemory(store), uid, made.values(), deleted.values(),
@@ -464,7 +452,7 @@ def _gather(store: Any, proposals: Any, uid: str) -> Any:
 def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[Any], removed: Iterable[tuple[Any, Any]],
            inserted: Iterable[tuple[Any, Any]], changed: Iterable[tuple[Any, str]],
            held: Callable[[Any], PlainData]) -> Any:
-    """What a transaction, or a savepoint of it, changed, as a `Changes.Transaction` of id `uid`, a value of the store
+    """What a transaction changed, as a `Changes.Transaction` of id `uid`, a value of the store
     whose schemas `interpreter` reads by (`interpreter.store`), that outlives the transaction; None where it changed
     nothing. Every layer's journal is gathered by it, a store in memory's (`Transactions.InMemory`) and any other's, the
     layer giving what it changed, net, of its own objects and entries, as its interpreter's hooks give them, and read

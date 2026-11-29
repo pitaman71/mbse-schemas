@@ -242,7 +242,7 @@ class OfStore(Stores.Catalog):
         self._orphaned: list[_ObjectData] = []  # owned objects an owning entry of which was removed since
         self._keys: dict[tuple[int, int, str], int] = {}  # the last number a key's pattern gave, by relation, owner, key
         self._expressing = 0  # how deep in building an expression, or in making the store, a write is (`_written`)
-        self._interpreting: Any = None  # the transaction interpreter coupled with it (`_interpreter`)
+        self._interpreting: Any = None  # the transaction interpreter coupled with it (`interpreter`)
         self._proposals: Any = None  # the proposals of the transaction open on it, if any
         self._framework_entries: dict[int, dict[Hashable, dict[Hashable, Any]]] = {}  # entries linking its own schemas
         self._committed = _Committed(self)  # what it holds as committed
@@ -467,9 +467,11 @@ class OfStore(Stores.Catalog):
         store's data is made within a transaction ([CAP-315: every read within a transaction or through a follow](mbse:mbse-basis/docs/capabilities/CAP-315.md#decided))."""
         return _wrap(self._singleton_of(name), self._reading())
 
-    def _interpreter(self) -> Any:
+    def interpreter(self) -> Any:
         """The transaction interpreter coupled with this store, made once: a store in memory's
-        (`Transactions.InMemory`), which reads and writes it directly, and holds what every layer interprets alike."""
+        (`Transactions.InMemory`), which reads and writes it directly, and holds what every layer interprets alike. A
+        store kept elsewhere gives its own layer's interpreter by overriding it, its transaction opened and committed
+        by that interpreter's `transaction()`."""
         if self._interpreting is None:
             from . import Transactions
 
@@ -750,7 +752,7 @@ def _check_uniques(proposals: Any) -> None:
                 if key not in old and entry._relation.uniques:
                     inserted.setdefault(relation_id, (entry._relation, {}))[1].setdefault(key, entry)
     for relation, entries in inserted.values():  # by the clauses' rule, which every layer's interpreter holds alike
-        proposals.store._interpreter().check_uniques(relation, list(entries.values()))
+        proposals.store.interpreter().check_uniques(relation, list(entries.values()))
 
 
 def _shown_parts(entry: _Entry, names: list[str]) -> str:

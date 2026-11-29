@@ -327,7 +327,7 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
 
   /** How deep in building an expression, or in making the store, a write is (`_written`). */
   _expressing = 0;
-  /** The transaction interpreter coupled with it (`_interpreter`). */
+  /** The transaction interpreter coupled with it (`interpreter`). */
   _interpreting: any = null;
   /** The proposals of the transaction open on it, if any. */
   _proposals: Proposals.OfStore | null = null;
@@ -371,8 +371,10 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
   }
 
   /** The transaction interpreter coupled with this store, made once: a store in memory's (`Transactions.InMemory`),
-   * which reads and writes it directly, and holds what every layer interprets alike. */
-  _interpreter(): any {
+   * which reads and writes it directly, and holds what every layer interprets alike. A store kept elsewhere gives its
+   * own layer's interpreter by overriding it, its transaction opened and committed by that interpreter's
+   * `transaction()`. */
+  interpreter(): any {
     if (this._interpreting === null) this._interpreting = interpreterOf!(this);
     return this._interpreting;
   }
@@ -984,7 +986,7 @@ function checkUniques(proposals: any): void {
     }
   }
   for (const [relation, entries] of inserted) { // by the clauses' rule, which every layer's interpreter holds alike
-    proposals.store._interpreter().check_uniques(relation, [...entries.values()]);
+    proposals.store.interpreter().check_uniques(relation, [...entries.values()]);
   }
 }
 

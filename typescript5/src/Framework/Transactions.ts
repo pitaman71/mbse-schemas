@@ -916,7 +916,7 @@ export function _raised(frames: _Frame[]): _Frame[] {
  * library's own (a decoder's, a cache layer's applying what the layer below changed). A store standing in for another,
  * which reads and writes through it, as a test's recorder does, is interpreted as itself. */
 export function _execute(store: any, transaction: any): _Frame[] {
-  let interpreter: Interpreter = store._interpreter();
+  let interpreter: Interpreter = store.interpreter();
   if (interpreter.store !== store) interpreter = new InMemory(store);
   return interpreter._execute(transaction);
 }
@@ -2666,7 +2666,7 @@ export class _Lower {
    * commits; throws where the layer below's is refused. */
   within<T>(body: () => T): T {
     try {
-      return this.below._interpreter().transaction((txn: Transaction) => { // the layer below's own
+      return this.below.interpreter().transaction((txn: Transaction) => { // the layer below's own
         this.txn = txn;
         const result = body();
         this.closing = true; // what the layer below reports from here, it reports of this transaction

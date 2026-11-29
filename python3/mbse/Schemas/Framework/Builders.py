@@ -2218,7 +2218,7 @@ class Store(Proxies.OfStore):
     def _scope(self) -> Any:
         """The layer's transaction, as its interpreter gives it (`Transactions.Interpreter.transaction`): what
         `store.transduce` and the deprecated `store.transaction` open, a layer giving its own by its interpreter's."""
-        return self._interpreter().transaction()
+        return self.interpreter().transaction()
 
     def _defers(self, builder: _Builder[Any]) -> bool:
         """Whether a builder's update of a schema object waits for the commit of the transaction open: where the object

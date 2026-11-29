@@ -2455,7 +2455,7 @@ export class Store extends Proxies.OfStore {
    * transaction open: what `store.transduce` and the deprecated `store.transaction` open, a layer giving its own by its
    * interpreter's. */
   _scope<T>(body: (txn: Transactions.Transaction) => T): T {
-    return this._interpreter().transaction(body);
+    return this.interpreter().transaction(body);
   }
 
   /** A transaction's expression: one given, as it is; or the one a callback builds, given the store's schemas by name

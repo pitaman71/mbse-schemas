@@ -18,7 +18,10 @@ singleton or an owned object), as `References.OfObject` writes one; or the link 
 entries are removed as a builder's adjacency removes them, `knows(lambda a: a.remove(lambda e: e.known(_.bob)))`,
 recorded `{"remove": {"entries": [...]}}`, and all of them by `clear()`, recorded `{"clear": {}}`.
 
-`store.transaction(spec)` executes a transaction, sequentially: its stream starts as one frame, empty, and each term
+`store.transduce(spec)` gives a transaction as a transducer ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below), as the user decided, 2026-11-29): a callable
+that, called on a stream of frames, executes the transaction over them within a transaction of its own, streaming each
+frame as it is made and last the whole stream's end, which carries its outcome; `store.transaction(spec)`, deprecated,
+collects it over one empty frame. A transaction is executed sequentially: its stream starts as one frame, empty, and each term
 makes the frames it passes on through `then`. A map binds each symbol its frame lacks to every object of its schema,
 reachable from the store's singletons, whose spec holds; an upsert binds what it finds the same way and creates what it
 does not, writing its spec where it does not hold; an update writes its spec; a reduce drops symbols; a partition runs
@@ -26,7 +29,7 @@ its branches and joins what they end with. It gives the frames its chain ends wi
 by symbol. A spec holds where the entries it inserts are held and those it removes are absent: an entry is removed
 where every link and property the removal gives agrees with it, so that run again, a spec that removes writes nothing.
 
-Within a transaction, `with store.transaction() as txn:`, the transaction open (`Transaction`, a first piece of [the
+Within a transaction, a layer's scope (`with store.transaction() as txn:`, the imperative scope, deprecated), the transaction open (`Transaction`, a first piece of [the
 transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md)) executes the suffix of a transaction's expression over input frames with
 `txn.exec(frame, remainder, allow_write)`, giving a stream, a generator, and opening and committing no transaction of
 its own ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308); [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). What passes is visitors, as [PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)
@@ -34,15 +37,17 @@ has it: `frame` a `References.OfFrame` value, built fluently or read from the wi
 `remainder` the term of a `Mutations.OfTransaction` where execution starts, the suffix of the expression whose root
 is yet to be executed, the expression itself from its root, or None, nothing. The stream gives `References.OfFrame`
 values, each carrying the id of its input frame, `scope`, and each input frame's end with its completion marker, a
-`References.OfEnd` value of that scope, which marks the end and nothing else. Each frame given is its journal, a
+`References.OfEnd` value of that scope, which marks the end and nothing else; one in the input is passed through. Each frame given is its journal, a
 `Changes.Transaction`: its bindings, each object by its reference, and what its path's clauses referenced or changed,
-read or written ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)). Writing, it interprets the expression fully; `store.transaction(spec)`
-collects its stream over one empty frame, leaving out the terminal ones. Read-only, it interprets over what the store
+read or written ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)). Writing, it interprets the expression fully; `store.transduce(spec)`
+runs it over its input frames, and the deprecated `store.transaction(spec)` collects that over one empty frame,
+leaving out the terminal ones. Read-only, it interprets over what the store
 holds, writing nothing: where it holds nothing to bind a symbol, or a term would write, the frame halts, given as
 bound so far, its `remainder` the subterm where the rest begins, which `remainder(transaction, subterm)` resolves to
 the term there; the same transaction completes it, given it and that term, writing, as the loopback of a store with no
 layer below. A partition keeps its join: the rest of a branch a frame halted in is executed by the loopback, within the
-transaction. All of it commits, or is dropped, with the scope. `subterm(term)` and `expression(term)` say where a
+transaction. All of it commits, or is dropped, with the scope: a frame annotated with an error, or an error raised
+having written, refuses the transaction (`Transaction.refusal`), which its layer's commit reads. `subterm(term)` and `expression(term)` say where a
 term is, as the wire writes it, and in what expression.
 
 A symbol of a meta-schema (`store.Schemas.OfObject`, ...) binds schema objects: a module's `install(txn)` upserts its
@@ -660,10 +665,11 @@ def expression(term: Any) -> Any:
 
 class _Frame(dict[str, Any]):
     """A frame, as the interpreters keep it, private to them ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): what `txn.exec` takes and gives is
-    `References.OfFrame` values, and what it keeps of each it gave is this, so that one given back to it within the
-    transaction is resumed as it was, a counted object it binds among it (`Transaction._made`). The objects its symbols
+    `References.OfFrame` values, and what it keeps of each it gave that binds a counted object is this, so that one given
+    back to it within the transaction is resumed as it was (`Transaction._counted`). The objects its symbols
     bind, by symbol; and its `errors`, each what failed as a term processed it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)),
-    none where none did. `store.transaction` gives these, each a mapping of its symbols to their objects' references.
+    none where none did. The deprecated `store.transaction` gives these, each a mapping of its symbols to their objects'
+    references.
 
     One `store.transaction` or `txn.exec` gives back is its `journal` ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318),
     as the user decided: "frames contained journals which contained changes"): a `Changes.Transaction`, a value that
@@ -712,10 +718,11 @@ class _Frame(dict[str, Any]):
 
 class Refused:
     """What a frame given back holds for a symbol that binds an object that has no reference, a counted object or one
-    the transaction deleted: its every use is refused, saying why, `message`; but given again to `exec` within the
-    transaction that gave it, `life`, the object it binds, `target`, so that a frame halted there is resumed there. A
-    layer's `Interpreter.given` gives one for such an object, `Refused(message, target, interpreter.life)`, or with no
-    `target` where nothing is to be resumed."""
+    the transaction deleted: its every use is refused, saying why, `message`; but where it has a `target`, the object it
+    binds, a frame given back that binds it is kept by the transaction that gave it (`Transaction._counted`), so that
+    given again to `exec` within it, `target` is resumed there. A layer's `Interpreter.given` gives one for such an
+    object, `Refused(message, target, interpreter.life)`, or with no `target` where nothing is to be resumed; `life`,
+    the transaction's life, is kept as it is given, the transaction keeping the frame deciding where it is resumed."""
 
     def __init__(self, message: str, target: Any = None, life: Any = None):
         self.message, self._target, self._life = message, target, life
@@ -757,8 +764,8 @@ class _Halt(Exception):
     """A term that would write, interpreted read-only: its frame halts at it, writing nothing (`Interpreter._written`)."""
 
 
-class _Absent(Exception):
-    """A frame's reference that designates nothing the layer holds."""
+_ABSENT = object()
+"""What a frame's reference binds where it designates nothing the layer holds."""
 
 
 def _raised(frames: list[_Frame]) -> list[_Frame]:
@@ -871,32 +878,47 @@ def _identified(store: Any, journal: Any, uid: str) -> Any:
 
 
 class Transaction:
-    """The transaction open on a layer, an object of its own, which `with store.transaction() as txn:` gives: a first
+    """The transaction open on a layer, an object of its own, which a layer's scope gives (`store.transduce` opens one
+    for each stream it gives; the imperative scope, `with store.transaction() as txn:`, deprecated, another): a first
     piece of [the transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md), holding the transaction, and executing expressions within it
-    (`exec`) by its layer's interpreter (`Interpreter`). Its writes commit, or are dropped, with the scope: where a frame
-    its `exec` gave is annotated with an error, the scope commits nothing, raising the first error annotated (CAP-309).
-    It lives within its transaction, `life`, whose `ended` says it has ended: used after, it is refused."""
+    (`exec`) by its layer's interpreter (`Interpreter`). Its writes commit, or are dropped, with it: where a frame its
+    `exec` gave is annotated with an error, or its `exec` raised having written, it is refused, `refusal` (CAP-309),
+    and its layer's commit commits nothing. It holds none of the frames its `exec` gave. It lives within its
+    transaction, `life`, whose `ended` says it has ended: used after, it is refused."""
 
     def __init__(self, interpreter: Interpreter, life: Any):
         self._interpreter, self._life = interpreter, life
-        self._given: list[_Frame] = []  # every frame its `exec` gave, in order
-        self._made: dict[int, tuple[Any, _Frame]] = {}  # by the id of each value its `exec` gave: it, and its frame
         self._count = 0  # how many items its `exec` gave, frames and markers: the next one's position
-        self._refused: Exception | None = None  # the first error its `exec` raised having written (`_refuse`)
+        self._refusal: FrameError | None = None
+        self._raised = False  # whether its refusal is an error its `exec` raised having written, not an annotation
+        # by the id of each value its `exec` gave that binds a counted object: it, and its frame, which is resumed
+        # given back within the transaction, as no value names a counted object (a private optimization, PRI-044)
+        self._counted: dict[int, tuple[Any, _Frame]] = {}
+        self._kept: list[_Frame] | None = None  # the deprecated `store.transaction(spec)`'s, collecting its frames
+
+    @property
+    def refusal(self) -> FrameError | None:
+        """What refuses the transaction, None while nothing does: the first error its `exec` raised having written,
+        which a caller may have caught, else the first error annotated on a frame its `exec` gave (CAP-309), each as a
+        `FrameError`, the error itself its `error`. A layer's commit reads it: where it is set, the layer commits
+        nothing, and reports it as the outcome (`store.transduce`)."""
+        return self._refusal
 
     def exec(self, frame: Any, remainder: Any, allow_write: bool) -> Iterator[Any]:
         """Executes the suffix of a transaction's expression over input frames, within this transaction, giving a
         stream, a generator ([CAP-308: stacking by mutation transactions, in one round trip](mbse:mbse-basis/docs/capabilities/README.md#CAP-308), [the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)).
-        It opens and commits no transaction of its own. What it takes and gives is visitors ([PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)).
+        It opens and commits no transaction of its own: what a layer's interpreter uses within a transaction open,
+        and what stacking composes. What it takes and gives is visitors ([PRI-004: one visitor protocol per kind](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-004)).
 
         `frame` is the current execution frame, a `References.OfFrame` value: its journal's symbols the symbols bound
         so far, each by its reference, a schema object's a `References.OfSchema`, built fluently
         (`store.References.OfFrame(lambda f: f.journal(...))`, or the callback itself), read from the wire
         (`Plain.FromPlain`, `JSON.FromJSON`), or given by an `exec` before; or a stream of them, an iterable each item of
-        which is taken as it arrives. `remainder` is the visitor of the term where execution starts, of a
+        which is taken as it arrives, a `References.OfEnd` value among them passed through as it is. `remainder` is the
+        visitor of the term where execution starts, of a
         `Mutations.OfTransaction`: the suffix of the expression whose root is yet to be executed, which `remainder`
         resolves from where a frame halted; the expression itself, from its root, or a callback building one, as
-        `store.transaction` takes it; or None, nothing, each frame given back as it is. Where `allow_write` is true, the
+        `store.transduce` takes it; or None, nothing, each frame given back as it is. Where `allow_write` is true, the
         expression is interpreted fully, writing; where false, read-only, over what the store holds: where it holds
         nothing to bind a symbol, or a term would write, the frame halts, and is given as bound so far, carrying its
         `remainder`, which `txn.exec(halted, Transactions.remainder(expression, ...), True)` completes, in the same
@@ -905,12 +927,13 @@ class Transaction:
         below, writing within this transaction, and what each branch ends with is joined.
 
         Each input frame gives the frames made of it, each a `References.OfFrame` value, its journal (CAP-318),
-        carrying its `scope`, the input frame's id (its own `scope`, else its position in the stream, `"0"`, `"1"`,
-        ...), then its completion marker, a `References.OfEnd` value of that scope; the stream ends where the
+        carrying its `scope`, the input frame's id (its own `scope`, else its position among the input frames, `"0"`,
+        `"1"`, ...), then its completion marker, a `References.OfEnd` value of that scope; the stream ends where the
         generator does. Every frame is given, a terminal one among them, dropped where its path changed something: the
-        outermost caller leaves it out, as `store.transaction` does, and a layer above passes it down; one given is
-        passed through, uninterpreted. An error a term meets is annotated on the frame it processed (CAP-309); an error
-        of no one frame is raised."""
+        outermost caller leaves it out, and a layer above passes it down; one given is passed through, uninterpreted.
+        An error a term meets is annotated on the frame it processed (CAP-309), which refuses the transaction
+        (`refusal`); an error of no one frame is raised, its `frames` those made of the input frame it arose
+        processing and not given."""
         return self._interpreter.exec(self, frame, remainder, allow_write)
 
     def _open(self) -> None:
@@ -919,22 +942,27 @@ class Transaction:
             raise ValueError("a transaction's exec runs within it: this one has ended (store.transaction)")
 
     def _give(self, store: Any, frame: _Frame) -> Any:
-        """A frame its `exec` gives, as its `References.OfFrame` value (`References.of`), kept so that given back to it,
-        it is taken as it was."""
+        """A frame its `exec` gives, as its `References.OfFrame` value (`References.of`); one annotated with an error
+        refuses the transaction; one that binds a counted object kept, so that given back to it, it is resumed as it
+        was."""
         from . import References
 
         value = References.of(store, frame)
-        self._given.append(frame)
-        self._made[id(value)] = (value, frame)
+        if frame.errors:
+            self._refuse(frame.errors[0])
+        if any(isinstance(held, Refused) and held._target is not None for held in dict.values(frame)):
+            self._counted[id(value)] = (value, frame)
+        if self._kept is not None:
+            self._kept.append(frame)
         return value
 
     def _taken(self, store: Any, given: Any) -> _Frame:
-        """An input frame, a `References.OfFrame` value, or a callback building one: one its `exec` gave, as it was;
-        else as its plain form reads (`_frame_of`)."""
+        """An input frame, a `References.OfFrame` value, or a callback building one: one its `exec` gave that binds a
+        counted object, as it was; else as its plain form reads (`_frame_of`)."""
         from . import Builders
 
         value = store.References.OfFrame(given) if Builders._is_function(given) else given
-        held = self._made.get(id(value))
+        held = self._counted.get(id(value))
         if held is not None:
             return held[1]
         target = Proxies._durable(value)
@@ -943,18 +971,17 @@ class Transaction:
                             f"{given!r}")
         return _frame_of(store, Plain.ToPlain(store)(target._schema, target))
 
-    def _refuse(self, error: Exception) -> None:
-        """Notes an error its `exec` raised having written, the first: what the end of its scope raises."""
-        if self._refused is None:
-            self._refused = error
+    def _refuse(self, refusal: FrameError, raised: bool = False) -> None:
+        """Notes what refuses the transaction: the first error its `exec` raised having written (`raised`), else the
+        first error annotated on a frame it gave."""
+        if self._refusal is None or (raised and not self._raised):
+            self._refusal, self._raised = refusal, raised
 
-    def _raise(self) -> None:
-        """At the end of its scope: the first error its `exec` raised having written, which a caller caught (`_exec`),
-        else the first error annotated on a frame its `exec` gave, raised (`_raised`): either way, it commits
-        nothing."""
-        if self._refused is not None:
-            raise self._refused
-        _raised(self._given)
+
+def _marker(store: Any, value: Any) -> bool:
+    """Whether an input item is a completion marker, a `References.OfEnd` value of `store`'s: passed through."""
+    target = Proxies._durable(value)
+    return isinstance(target, Proxies._RecordData) and target._schema is store.registered("References.OfEnd")
 
 
 class _Run:
@@ -1336,7 +1363,8 @@ class Interpreter(abc.ABC):
     holds all of, halting a frame elsewhere for the layer below (a cache layer's completeness rule)."""
 
     life: Any = None
-    """The life of the layer's transaction open, given to a frame's `Refused` so that it is resumed within it."""
+    """The life of the layer's transaction open, which a layer may give a frame's `Refused` (`given`); a store in
+    memory's gives its store's own."""
 
     def knows(self, target: Any) -> bool:
         """Whether the layer holds all of an object, so that its interpreter may read it: a layer with no layer below
@@ -1355,14 +1383,15 @@ class Interpreter(abc.ABC):
         """`txn.exec`'s stream ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)), within the transaction `txn` holds: each input frame, as it
         arrives, taken as the interpreter binds (`Transaction._taken`), extended through `remainder`, its frames given as
         they are made of it, each a `References.OfFrame` value (`Transaction._give`), then a `References.OfEnd` value of
-        its scope, its id, which marks the end and carries nothing else. Each given back is its journal (CAP-318,
+        its scope, its id, which marks the end and carries nothing else; a `References.OfEnd` value in the input,
+        passed through as it is. Each given back is its journal (CAP-318,
         `_given_back`), whose id is the transaction's uid and the frame's position in the stream, carries its input
         frame's id, `scope`, and, where it halted read-only, its `remainder`. A terminal frame is given too; an input
         frame that is terminal is passed through, uninterpreted. What a frame changed is in the layer's transaction,
-        which commits it. An error a term meets processing a frame is annotated on it (CAP-309). An error of no one
-        frame is raised, its `frames` every frame the transaction gave, and those made of the input frame it arose
-        processing; where that input frame's interpretation had written, what it wrote stays until the transaction
-        aborts, and the transaction commits nothing, raising the error at the end of its scope (`Transaction._raise`)."""
+        which commits it. An error a term meets processing a frame is annotated on it (CAP-309), refusing the
+        transaction. An error of no one frame is raised, its `frames` those made of the input frame it arose
+        processing, not given; where that input frame's interpretation had written, what it wrote stays until the
+        transaction aborts, and the transaction is refused (`Transaction.refusal`), committing nothing."""
         from . import Builders
 
         store = self.store
@@ -1370,12 +1399,18 @@ class Interpreter(abc.ABC):
         inputs = [given] if one else given  # a frame, or a stream of them, consumed as it arrives
         made: list[_Frame] = []
         writes = self._writes
+        index = 0  # the input frames' positions
         try:
-            for index, value in enumerate(inputs):
+            for value in inputs:
                 writes = self._writes
                 txn._open()
+                if _marker(store, value):  # an end in the input: passed through
+                    txn._count += 1
+                    yield value
+                    continue
                 frame = txn._taken(store, value)
                 scope = str(index) if frame.scope is None else frame.scope
+                index += 1
                 if frame.terminal:  # a routing mark, passed through
                     ahead = [_Frame(dict.items(frame), frame.errors, frame.remainder, scope, frame.journal, True)]
                 else:
@@ -1389,9 +1424,9 @@ class Interpreter(abc.ABC):
                 txn._count += 1
                 yield store.References.OfEnd(lambda e, s=scope: e.scope(s))
         except Exception as error:
-            error.frames = txn._given + made  # type: ignore[attr-defined]
+            error.frames = made  # type: ignore[attr-defined]
             if self._writes != writes:  # a frame's partial writes: the transaction commits nothing
-                txn._refuse(error)
+                txn._refuse(FrameError("$", type(error).__name__, str(error), error), True)
             raise
 
     def _extended(self, remainder: _Remainder, frame: Mapping[str, Any], write: bool, scope: str,
@@ -1516,31 +1551,27 @@ class Interpreter(abc.ABC):
         terms before the remainder's, is derived from the expression and the remainder's position (`_ancestors`)."""
         frame = _Frame(errors=getattr(given, "errors", ()))
         frame._trail = _ancestors(remainder.transaction, remainder.at)
-        for name, value in given.items():  # a frame's as it holds them, a refused one's among them
-            try:
-                frame[name] = self._bound(name, value)
-            except _Absent:
-                if keep:
-                    frame[name] = Proxies._durable(value)
-                    continue
+        for name, value in given.items():  # a frame's as it holds them, a counted object resumed among them
+            bound = self._bound(value)
+            if bound is not _ABSENT:
+                frame[name] = bound
+            elif keep:
+                frame[name] = Proxies._durable(value)
+            else:
                 error = LookupError(f"symbol {name!r} of the frame: no object of the store has its reference's path")
-                frame.errors.append(FrameError(remainder.subterm, type(error).__name__, str(error), error))
-            except LookupError as error:
                 frame.errors.append(FrameError(remainder.subterm, type(error).__name__, str(error), error))
         return frame
 
-    def _bound(self, name: str, value: Any) -> Any:
-        """What a symbol of an input frame binds: the object its reference designates, else what it holds."""
+    def _bound(self, value: Any) -> Any:
+        """What a symbol of an input frame binds: the object its reference designates, `_ABSENT` where it designates
+        nothing the layer holds; a counted object, which a frame given back within the transaction binds
+        (`Transaction._counted`), itself; else what it holds."""
         if isinstance(value, Refused):
-            if value._life is self.life and value._target is not None:  # given back within this transaction
-                return value._target
-            raise LookupError(f"symbol {name!r} of the frame: {value.message}")
+            return value._target
         target = Proxies._deref(value)
         if _is_reference(self.store, target):
             found = self.designated(Plain.ToPlain(self.store)(target._schema, target)["path"])
-            if found is None:
-                raise _Absent()
-            return Proxies._durable(found)
+            return _ABSENT if found is None else Proxies._durable(found)
         return Proxies._durable(value)
 
     def _unresolved(self, frame: Mapping[str, Any]) -> bool:
@@ -2199,10 +2230,6 @@ class InMemory(Interpreter):
     @property
     def cache(self) -> bool:  # type: ignore[override]
         return self.store._below is not None
-
-    @property
-    def life(self) -> Any:  # type: ignore[override]
-        return self.store._life
 
     def knows(self, target: Any) -> bool:
         return self.store._knows(target)

@@ -78,8 +78,9 @@ use fast-check with a fixed seed and 200 runs per property (Hypothesis in Python
 | `38_Exec.ipynb` | EXE | 10 | as in Python; the imperative scope's function is given the transaction open, and names it with a default, so that it declares no parameter: `store.transaction((txn: any = null) => { ... })`; the stream is an observable of the framework's own (`Transactions.Observable`: `subscribe` with an observer, or `next`, `error` and `complete`, giving back a `Subscription`, given first to the observer's `start`; `"@@observable"`, for RxJS and the ECMAScript Observable proposal), produced synchronously as it is subscribed to; unsubscribed from within `next`, it is given nothing more, what it wrote kept by the transaction; an error of no one frame is its `error`, given to none where the observer has none; the completion marker a `References.OfEnd` value, as in Python; an input stream an iterable, a generator's; a `Map` given as frames iterates its entries, each refused |
 | `39_Contexts.ipynb` | CTX | 4 | as in Python |
 | `40_Layers.ipynb` | LAY | 6 | as in Python; the base class is an abstract class whose constructor refuses being called for it, and its hooks are absent from its prototype and present on `InMemory`'s (LAY-01), where Python's is an `abc.ABC` whose `__abstractmethods__` are the hooks; the test layer's transaction `layer.transaction((txn) => ...)` |
+| `41_Transduce.ipynb` | TRD | 9 | as in Python; `store.transduce(spec)(inputs)` an observable (`Transactions.Observable`), executing nothing until subscribed to, each subscription one transaction, consumed by `subscribe`, abandoned by unsubscribing within `next`; an input stream an observable, logged as it is subscribed to (`arriving`), and the stream function between two transducers an observable of its own (`carried`), which unsubscribes from the one it reads where it is left; a frame's ints `bigint`s |
 
-Total: 372 cases, the sum of the rows above, with the same IDs in the same order as the Python suites, SKL-02 retired. Python's DC suite tests its dataclasses
+Total: 381 cases, the sum of the rows above, with the same IDs in the same order as the Python suites, SKL-02 retired. Python's DC suite tests its dataclasses
 adapter, which has no TypeScript counterpart (see `docs/EQUIVALENCE.md`).
 
 ## Language differences
@@ -119,6 +120,7 @@ Each of these was agreed before the port. Tests assert the TypeScript behavior a
 | Message text helpers | built in | `Repr` exported | TXT-01..04 |
 | An error a frame's value annotates, of a kind the framework does not raise, raised where its scope commits nothing | `RuntimeError` | `Error` | EXE-06 |
 | A mapping given to `txn.exec` as its frames | a `dict` iterates its keys, each refused | a `Map` iterates its entries, each refused | EXE-01 |
+| A transducer's stream (`store.transduce(spec)(inputs)`), consumed and abandoned | a generator, iterated; abandoned by `close()`, an input generator closed | an observable, subscribed to; abandoned by unsubscribing, an input observable unsubscribed from | TRD-01..09 |
 
 ## Findings
 

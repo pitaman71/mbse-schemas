@@ -164,7 +164,8 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
 - **`store.transaction` is deprecated**, to be removed: `store.transaction(spec)` collects `store.transduce(spec)` over
   one empty frame, raising the error that refused it as it did; the imperative scope, `with store.transaction() as
   txn:` (TypeScript `store.transaction((txn: any = null) => { ... })`), is deprecated likewise. Within a transaction
-  open, `txn.refusal` says what refuses it, a `Transactions.FrameError`, what a layer's commit reads.
+  open, `txn.refusal` says what refuses it, a `Transactions.FrameError`, what a layer's commit reads; a layer gives its
+  transaction by its interpreter's `transaction()`, which `store.transduce` opens.
   - Python: [TRD-09: What a layer reads, and what is deprecated](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-09) · TypeScript: [TRD-09: What a layer reads, and what is deprecated](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-09)
 
 ## A transaction's stream of frames: `txn.exec`
@@ -218,16 +219,22 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   the interpreter drives, reading and writing the layer directly, not through the Store interface: its reads
   (`candidates`, `named`, `designated`, `schema_of`, `key`, `value`, `entries`, `link`, `linking`, `part`, `shown`,
   `given`, an object's reference or a `Transactions.Refused`), its writes (`assign`, `insert`, `remove`, `create`, `upserted`), its transaction's `uid`,
+  its transaction itself, `transaction()` (a context manager in Python, a function given the scope's body in
+  TypeScript), which gives the `Transactions.Transaction` and commits at its end, or commits nothing where
+  `txn.refusal` is set or a write failed having written,
   and, where it is a cache layer, `cache` and `knows`. Every write is made in the layer's one transaction, which no
   other is made within: a frame's writes are visible to the frames after it; where a frame `txn.exec` gives is
   annotated with an error, or it raises having written, the transaction is refused, `txn.refusal`, a
   `Transactions.FrameError`, the error itself its `error`, which the layer's commit reads, committing nothing
   ([LAY-06](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-06) ·
   [LAY-06](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-06)). `Transactions.Transaction(interpreter, life)` is its
-  transaction open, whose `exec` the interpreter runs. A store in memory's is `Transactions.InMemory`
+  transaction open, whose `exec` the interpreter runs. `store.transduce`, and the deprecated `store.transaction`, open
+  their transaction by the store's interpreter's `transaction()`: a layer gives its transaction there, never by
+  overriding the store's methods. A store in memory's is `Transactions.InMemory`
   ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)).
   - Python: [LAY-01: The base class and a layer's](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-01) · TypeScript: [LAY-01: The base class and a layer's](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-01)
   - Python: [LAY-02: A layer not built on proxies interprets as a store in memory does](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-02) · TypeScript: [LAY-02: A layer not built on proxies interprets as a store in memory does](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-02)
+  - Python: [LAY-07: A layer gives its transaction by its interpreter's `Interpreter.transaction()`](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-07) · TypeScript: [LAY-07: A layer gives its transaction by its interpreter's `Interpreter.transaction()`](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-07)
 - **What your layer needs is public, one copy every layer shares**, each taking what the layer gives through its
   hooks: its `given` refuses an object with no reference with `Transactions.Refused(message, target, life)`; its
   `insert` replaces the one entry held where `Transactions.single(relation, me)`; its commit checks each relation it

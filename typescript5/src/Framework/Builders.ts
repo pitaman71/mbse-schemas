@@ -2360,7 +2360,8 @@ export class Store extends Proxies.OfStore {
    * `References.OfEnd` value of its scope; and last, the end of the whole stream, a `References.OfEnd` value of no
    * scope, which carries the transaction's outcome: `committed`, true, or false, and then why, its `refusal`, a
    * `References.OfError`, the error that refused it, annotated on a frame or thrown as it ran or at its commit. An end
-   * marker in the input passes through. Each subscription is one transaction: it opens as its stream starts, executing
+   * marker in the input passes through. Each subscription is one transaction, the layer's, as its interpreter gives it
+   * (`Transactions.Interpreter.transaction`): it opens as its stream starts, executing
    * its expression over the input frames by its transaction's `exec`, writing, commits as the stream completes, and is
    * dropped where the stream is abandoned (unsubscribed from before its end), the input stream unsubscribed from with
    * it. Nothing is thrown for a refusal. Transducers cascade by composition, `second(first(inputs))`, two
@@ -2380,7 +2381,7 @@ export class Store extends Proxies.OfStore {
       let left = false;
       try {
         const transaction = this.expressed(spec); // built outside the transaction open, as any expression is (94)
-        this.transaction((txn: any = null) => { // the layer's scope: its transaction, committed at its end
+        this._scope((txn) => { // the layer's transaction (`Interpreter.transaction`), committed at its end
           open = txn as Transactions.Transaction;
           open._kept = kept;
           let failure: { error: unknown } | null = null;
@@ -2428,7 +2429,9 @@ export class Store extends Proxies.OfStore {
    * builders write as they do anywhere, all or nothing; it gives what the function returns. The function is given the
    * transaction open (`Transactions.Transaction`), which executes expressions over frames within it (`txn.exec`), and
    * names it with a default, so that it still declares none: `store.transaction((txn: any = null) => { ... })`. Where a
-   * frame its `exec` gave is annotated with an error, the scope commits nothing, and throws the first error annotated. */
+   * frame its `exec` gave is annotated with an error, the scope commits nothing, and throws the first error annotated.
+   * Both open the layer's transaction as its interpreter gives it (`Transactions.Interpreter.transaction`): a layer
+   * gives its transaction there, and does not override this method. */
   transaction(spec: unknown): any {
     if (Proxies._isFunction(spec) && spec.length === 0) return this._scope(spec as (txn: unknown) => unknown); // (98)
     const kept: any[] = [];
@@ -2448,18 +2451,11 @@ export class Store extends Proxies.OfStore {
     return frames.filter((frame) => !frame.terminal); // terminal ones left out
   }
 
-  /** A transaction's scope, `body` given the transaction open (`Transactions.Transaction`), committed at its end, the
-   * layer's commit, which commits nothing where the transaction is refused (`Transaction.refusal`, CAP-309), or a write
-   * within it failed having written and was caught (`Proposals.OfStore.refused`). */
+  /** The layer's transaction, as its interpreter gives it (`Transactions.Interpreter.transaction`), `body` given the
+   * transaction open: what `store.transduce` and the deprecated `store.transaction` open, a layer giving its own by its
+   * interpreter's. */
   _scope<T>(body: (txn: Transactions.Transaction) => T): T {
-    return this._transacting(() => {
-      const txn = new Transactions.Transaction(this._interpreter(), this._life!);
-      const result = body(txn);
-      const refused = this._proposals!.refused;
-      if (refused !== null) throw refused;
-      if (txn.refusal !== null) throw txn.refusal.error;
-      return result;
-    });
+    return this._interpreter().transaction(body);
   }
 
   /** A transaction's expression: one given, as it is; or the one a callback builds, given the store's schemas by name
@@ -2692,7 +2688,7 @@ export class Store extends Proxies.OfStore {
         this._made(store._proposals);
       };
       if (joined) store._joined(write);
-      else store.transaction(write);
+      else store._scope(write);
     } finally {
       this._applying -= 1;
     }

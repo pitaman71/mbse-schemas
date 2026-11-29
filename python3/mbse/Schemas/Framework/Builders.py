@@ -1982,7 +1982,7 @@ class Store(Proxies.OfStore):
         self._applying += 1
         try:
             expression = Changes._expression(self, present)
-            with self._joined() if joined else self.transaction():
+            with self._joined() if joined else self._scope():
                 uid = present.id.get()
                 if not joined and uid is not None:  # its followers given its journal under the id it arrived with
                     self._proposals.uid = uid
@@ -2130,8 +2130,8 @@ class Store(Proxies.OfStore):
         marker, a `References.OfEnd` value of its scope; and last, the end of the whole stream, a `References.OfEnd`
         value of no scope, which carries the transaction's outcome: `committed`, true, or false, and then why, its
         `refusal`, a `References.OfError`, the error that refused it, annotated on a frame or raised as it ran or at its
-        commit. An end marker in the input passes through. Each call is one transaction: it opens as its stream
-        starts, executing its expression over the input frames by its transaction's `exec`, writing, commits as the
+        commit. An end marker in the input passes through. Each call is one transaction, the layer's, as its
+        interpreter gives it (`Transactions.Interpreter.transaction`): it opens as its stream starts, executing its expression over the input frames by its transaction's `exec`, writing, commits as the
         stream is exhausted, and is dropped where the stream is abandoned (closed before its end), the input stream
         closed with it. Nothing is raised for a refusal. Transducers cascade by composition, `second(first(inputs))`,
         two transactions, each with its outcome: each over a store of its own, as a store has one transaction open at a
@@ -2151,7 +2151,7 @@ class Store(Proxies.OfStore):
         txn: Any = None
         try:
             transaction = self.expressed(spec)  # built outside the transaction open, as any expression is (94)
-            with self.transaction() as txn:  # the layer's scope: its transaction, committed at its end
+            with self._scope() as txn:  # the layer's transaction (`Interpreter.transaction`), committed at its end
                 txn._kept = kept
                 yield from txn.exec((lambda f: f) if inputs is None else inputs, transaction, True)
         except Exception as error:  # refused: dropped, and reported as its outcome
@@ -2181,7 +2181,9 @@ class Store(Proxies.OfStore):
         With no `spec`, a transaction's imperative scope (98), deprecated too: `with store.transaction() as txn: ...`,
         within which builders write as they do anywhere, all or nothing, and `txn`, the transaction open
         (`Transactions.Transaction`), executes expressions over frames within it (`txn.exec`); where a frame its
-        `exec` gave is annotated with an error, the scope commits nothing, and raises the first error annotated."""
+        `exec` gave is annotated with an error, the scope commits nothing, and raises the first error annotated. Both
+        open the layer's transaction as its interpreter gives it (`Transactions.Interpreter.transaction`): a layer gives
+        its transaction there, and does not override this method."""
         if spec is None:
             return self._scope()
         kept: list[Any] = []
@@ -2213,21 +2215,10 @@ class Store(Proxies.OfStore):
                 transaction = self.Mutations.OfTransaction(spec) if callable(spec) else spec
         return Proxies._durable(transaction)
 
-    @contextlib.contextmanager
-    def _scope(self) -> Iterator[Any]:
-        """A transaction's scope, giving the transaction open (`Transactions.Transaction`), committed at its end, the
-        layer's commit, which commits nothing where the transaction is refused (`Transaction.refusal`, CAP-309), or a
-        write within it failed having written and was caught (`Proposals.OfStore.refused`): what it wrote stays until
-        the transaction aborts, raising that error."""
-        from . import Transactions
-
-        with self._transacting() as proposals:
-            txn = Transactions.Transaction(self._interpreter(), self._life)
-            yield txn
-            if proposals.refused is not None:
-                raise proposals.refused
-            if txn.refusal is not None:
-                raise txn.refusal.error  # type: ignore[misc]
+    def _scope(self) -> Any:
+        """The layer's transaction, as its interpreter gives it (`Transactions.Interpreter.transaction`): what
+        `store.transduce` and the deprecated `store.transaction` open, a layer giving its own by its interpreter's."""
+        return self._interpreter().transaction()
 
     def _defers(self, builder: _Builder[Any]) -> bool:
         """Whether a builder's update of a schema object waits for the commit of the transaction open: where the object

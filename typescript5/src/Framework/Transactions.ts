@@ -1500,6 +1500,14 @@ export abstract class Interpreter {
    * (102 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)). */
   abstract uid(): string;
 
+  /** The layer's transaction, `body` given the transaction open (`Transaction`), whose `exec` this interpreter runs,
+   * giving what `body` returns: what `store.transduce` opens for each stream, and the deprecated `store.transaction`
+   * too, so that a layer gives its transaction here, not by the store's methods. As `body` returns, it commits; it
+   * commits nothing where the transaction is refused (`Transaction.refusal`, CAP-309) or a write within it failed having
+   * written, throwing that error, nor where `body` throws; it checks the unique clauses of what it inserted
+   * (`check_uniques`) at its commit. A store in memory's is `InMemory`'s. */
+  abstract transaction<T>(body: (txn: Transaction) => T): T;
+
   // --- What a layer gives: what it does where it holds no such object ---
 
   /** Whether the layer is a cache layer, a store over another, which interprets read-only over what it can know it
@@ -2482,6 +2490,21 @@ export class InMemory extends Interpreter {
     return _transaction_uid(this.store);
   }
 
+  /** The store's transaction (`Interpreter.transaction`): its proposals (`Proxies.OfStore._transacting`), committed as
+   * `body` returns; where the transaction is refused (`Transaction.refusal`), or a write within it failed having written
+   * and was caught (`Proposals.OfStore.refused`), it throws that error, what it wrote dropped. */
+  transaction<T>(body: (txn: Transaction) => T): T {
+    const store = this.store;
+    return store._transacting(() => {
+      const txn = new Transaction(this, store._life);
+      const result = body(txn);
+      const refused = store._proposals.refused;
+      if (refused !== null) throw refused;
+      if (txn.refusal !== null) throw txn.refusal.error;
+      return result;
+    });
+  }
+
   override get cache(): boolean {
     return this.store._below !== null;
   }
@@ -2643,7 +2666,7 @@ export class _Lower {
    * commits; throws where the layer below's is refused. */
   within<T>(body: () => T): T {
     try {
-      return this.below.transaction((txn: any = null) => {
+      return this.below._interpreter().transaction((txn: Transaction) => { // the layer below's own
         this.txn = txn;
         const result = body();
         this.closing = true; // what the layer below reports from here, it reports of this transaction

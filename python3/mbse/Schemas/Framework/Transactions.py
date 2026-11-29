@@ -1352,6 +1352,15 @@ class Interpreter(abc.ABC):
     # --- What a layer gives: its transaction ---
 
     @abc.abstractmethod
+    def transaction(self) -> contextlib.AbstractContextManager[Transaction]:
+        """The layer's transaction, a context manager giving the transaction open (`Transaction`), whose `exec` this
+        interpreter runs: what `store.transduce` opens for each stream, and the deprecated `store.transaction` too, so
+        that a layer gives its transaction here, not by the store's methods. At its end it commits; it commits nothing
+        where the transaction is refused (`Transaction.refusal`, CAP-309) or a write within it failed having written,
+        raising that error, nor where its scope raises; it checks the unique clauses of what it inserted
+        (`check_uniques`) at its commit. A store in memory's is `InMemory`'s."""
+
+    @abc.abstractmethod
     def uid(self) -> str:
         """The uid of the transaction open, as its record and its journal give it: an upsert that gives no key is keyed
         by it (102 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided))."""
@@ -2227,6 +2236,20 @@ class InMemory(Interpreter):
     def uid(self) -> str:
         return _transaction_uid(self.store)
 
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[Transaction]:
+        """The store's transaction (`Interpreter.transaction`): its proposals (`Proxies.OfStore._transacting`),
+        committed at its end; where the transaction is refused (`Transaction.refusal`), or a write within it failed
+        having written and was caught (`Proposals.OfStore.refused`), it raises that error, what it wrote dropped."""
+        store = self.store
+        with store._transacting() as proposals:
+            txn = Transaction(self, store._life)
+            yield txn
+            if proposals.refused is not None:
+                raise proposals.refused
+            if txn.refusal is not None:
+                raise txn.refusal.error  # type: ignore[misc]
+
     @property
     def cache(self) -> bool:  # type: ignore[override]
         return self.store._below is not None
@@ -2363,7 +2386,7 @@ class _Lower:
         self.store, self.below = store, store._below
         self.closing = self.closed = False
         self.copies: dict[int, tuple[Any, Any]] = {}  # by an expression of the cache layer's: it, and its copy below
-        self._scope = self.below.transaction()
+        self._scope = self.below._interpreter().transaction()  # the layer below's own (`Interpreter.transaction`)
         self.txn = self._scope.__enter__()
 
     def close(self, error: BaseException | None = None) -> None:

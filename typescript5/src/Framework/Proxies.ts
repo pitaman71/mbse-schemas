@@ -329,7 +329,7 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
   _expressing = 0;
   /** The transaction interpreter coupled with it (`_interpreter`). */
   _interpreting: any = null;
-  /** The proposals of the transaction open on it, and its savepoints', if any. */
+  /** The proposals of the transaction open on it, if any. */
   _proposals: Proposals.OfStore | null = null;
   /** The entries linking the schemas it was made holding, by schema. */
   readonly _frameworkEntries = new Map<unknown, Tables>();
@@ -363,7 +363,9 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
   /** Refuses a write outside a transaction of this store (object identity 44 in [CAP-124: writes all-or-nothing in transactions](mbse:mbse-basis/docs/capabilities/CAP-124.md#decided)), but while a transaction's
    * expression is built (94), the store is made, or a transaction commits. */
   _written(): void {
-    if (this._proposals === null && this._expressing === 0) {
+    if (this._proposals !== null) {
+      this._proposals.writes += 1;
+    } else if (this._expressing === 0) {
       throw new ValueError("a store is written only within a transaction (store.transaction)");
     }
   }
@@ -375,10 +377,20 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
     return this._interpreting;
   }
 
-  /** The library's own writes (a decoder's, an adapter's): within the transaction of this store open, else one of their
-   * own. */
+  /** The library's own writes (a decoder's, an adapter's): within the transaction of this store open, as one write,
+   * else one of their own. Where they fail within the open one, having written, what they wrote stays until it aborts,
+   * and it commits nothing: its commit throws the error (`Proposals.OfStore.refused`), so that a caller that catches it
+   * cannot commit them. */
   _joined<T>(write: () => T): T {
-    return this._proposals === null ? this._transacting(write) : this._proposing(write); // within one, a savepoint
+    const proposals = this._proposals;
+    if (proposals === null) return this._transacting(write);
+    const writes = proposals.writes;
+    try {
+      return OfStore.prototype._writing.call(this, write) as T; // one write: a cache layer sends below its own writes alone
+    } catch (error) {
+      if (proposals.writes !== writes) proposals.refuse(error);
+      throw error;
+    }
   }
 
   /** Building a transaction's expression, the one write allowed outside a transaction (object identity 94 in [CAP-138: mutation expressions over frame streams](mbse:mbse-basis/docs/capabilities/CAP-138.md#decided)); making the store; and
@@ -400,40 +412,27 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
     const outer = this._life;
     const life = this._life = new _Life();
     try {
-      return this._proposing(write);
+      const proposals = this._proposals = new Proposals.OfStore(this);
+      let written!: T;
+      const checked = (): void => {
+        written = this._writing(write); // ownership is settled within the outermost
+        if (this._applying === 0) checkUniques(proposals); // nor does applying what it committed: it was checked there
+      }; // (CAP-285)
+      try {
+        this._checking(checked);
+        this._settled(proposals);
+      } catch (error) {
+        this._proposals = null;
+        proposals.abort();
+        throw error;
+      }
+      this._proposals = null;
+      proposals.commit();
+      return written;
     } finally {
       life.end();
       this._life = outer;
     }
-  }
-
-  /** Proposals over what the store holds, or over the transaction open's (a savepoint): committed when `write` returns,
-   * dropped where it throws; `settled`, where given, is called with them once their ownership is settled, just before
-   * they commit (a savepoint's changes, gathered: `Transactions`' frames' journals). */
-  _proposing<T>(write: () => T, settled: ((proposals: Proposals.OfStore) => void) | null = null): T {
-    const below = this._proposals;
-    const proposals = this._proposals = new Proposals.OfStore(below ?? this._committed, this);
-    let written!: T;
-    const checked = (): void => {
-      written = this._writing(write); // ownership is settled within the outermost
-      if (settled !== null) settled(proposals);
-      if (below === null && this._applying === 0) checkUniques(proposals); // nor does applying what it committed: it
-    }; // was checked there (CAP-285)
-    try {
-      if (below === null) {
-        this._checking(checked);
-        this._settled(proposals);
-      } else {
-        checked();
-      }
-    } catch (error) {
-      this._proposals = below;
-      proposals.abort();
-      throw error;
-    }
-    this._proposals = below;
-    proposals.commit();
-    return written;
   }
 
   /** A transaction's writes, its ownership settled, just before they commit. */
@@ -1009,12 +1008,9 @@ function noteMissed(store: any, relation: RelationSchema): void {
   store._proposals.missed.add(relation);
 }
 
-/** Whether a removal from `relation` removed nothing in the transaction open on `store`, or a savepoint of it. */
+/** Whether a removal from `relation` removed nothing in the transaction open on `store`. */
 function missed(store: any, relation: RelationSchema): boolean {
-  for (let at = store._proposals; at instanceof Proposals.OfStore; at = at.base) {
-    if (at.missed.has(relation)) return true;
-  }
-  return false;
+  return store._proposals !== null && store._proposals.missed.has(relation);
 }
 
 /** The entries of `relation` that link `target` via `link`, in the order they were added. */

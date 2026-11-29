@@ -10,7 +10,7 @@
  *
  * A reference object is written as a document (`ToPlain(store).OfObject`, `.Reachable`): one transaction, whose upsert's
  * symbols are the objects the document holds, numbered in the order it meets them, the root `"0"`; what it does not hold
- * is referred to by its path. Reading one executes it, within the open transaction as a savepoint, and gives its root. A
+ * is referred to by its path. Reading one executes it, within the open transaction, and gives its root. A
  * store is written as its snapshot (`ToPlain(store).Snapshot()`): two transactions, its schemas, then its data, which
  * `FromPlain(store).Snapshot` executes in order. A transaction's expression is written nested
  * (`ToPlain(store).Transaction`). See [CAP-129: journals replayed by execution](mbse:mbse-basis/docs/capabilities/CAP-129.md), [CAP-128: graphs sent as one-transaction documents](mbse:mbse-basis/docs/capabilities/CAP-128.md) and [CAP-127: snapshots made of transactions](mbse:mbse-basis/docs/capabilities/CAP-127.md).
@@ -653,8 +653,8 @@ function sorted<T>(adjacency: Schemas.OfAdjacency.Data, entries: T[], rows: Plai
 /** Documents read with no uid of their own, each keyed afresh. */
 let reads = 0;
 
-/** Reads a document (`Document`): executes its transaction, within the store's open one as a savepoint, else as a
- * transaction of its own, and gives its root, the object its symbol `"0"` binds. A document with no uid is keyed afresh by
+/** Reads a document (`Document`): executes its transaction, within the store's open one, else as a transaction of its
+ * own, and gives its root, the object its symbol `"0"` binds. A document with no uid is keyed afresh by
  * each read, so that reading it gives new counted objects (object identity 55 in [CAP-118: singletons, owned and counted objects](mbse:mbse-basis/docs/capabilities/CAP-118.md#decided)). */
 function readDocument(store: any, schema: unknown, plain: unknown): unknown {
   if (!(schema instanceof Schemas.OfObject.Data)) {
@@ -668,7 +668,7 @@ function readDocument(store: any, schema: unknown, plain: unknown): unknown {
     plain = new Map([...plain, ["mutations", [new Map([["upsert", new Map([...upsert, ["key", `\0${++reads}`]])]])]]]);
   }
   const transaction = FromPlain(store).Transaction(plain);
-  return store._joined(() => { // what it writes, kept only where its root is what is asked for
+  return store._joined(() => { // what it writes, kept only where its root is what is asked for: else, the transaction aborts
     const frames = Transactions._execute(store, transaction);
     if (frames.length !== 1 || !frames[0]!.has("0")) {
       throw new DecodeError("a document binds its root, the symbol '0', in one frame", { path: "$" });
@@ -1427,8 +1427,8 @@ function copied(plain: unknown): unknown {
   return Array.isArray(plain) ? plain.map(copied) : plain;
 }
 
-/** Reads a store's snapshot (`StoreSnapshot`): executes each transaction in order, each a transaction of its own, or a
- * savepoint of the one open, and gives the objects the last binds, its data, which the caller holds. What needs an
+/** Reads a store's snapshot (`StoreSnapshot`): executes each transaction in order, each a transaction of its own, or
+ * within the one open, and gives the objects the last binds, its data, which the caller holds. What needs an
  * extension the store lacks, a member of a schema it was made holding, is ignored, and added to `ignored`, where given
  * (Store overhaul, Decided, 19). */
 function readSnapshot(store: any, transactions: unknown, ignored: Ignored[] | null): unknown[] {
@@ -1448,7 +1448,7 @@ function readSnapshot(store: any, transactions: unknown, ignored: Ignored[] | nu
       if (upsert instanceof Map) upsert.set("key", `\0snapshot ${++snapshots}`);
       const schema = store.registered("Mutations.OfTransaction");
       const transaction = (store as any).Mutations.OfTransaction((t: any) => built(store, t, schema, plain, [i], kept));
-      const frames = Transactions._execute(store, transaction);
+      const frames = store._joined(() => Transactions._execute(store, transaction));
       bound = [...frames[0]!.values()].filter((target) => Proxies._is_data(target));
     });
   } finally {

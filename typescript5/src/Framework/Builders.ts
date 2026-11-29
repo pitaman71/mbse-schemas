@@ -2390,6 +2390,8 @@ export class Store extends Proxies.OfStore {
     return this._transacting(() => {
       const txn = new Transactions.Transaction(this._interpreter(), this._life!);
       const result = body(txn);
+      const refused = this._proposals!.refused;
+      if (refused !== null) throw refused;
       txn._raise();
       return result;
     });
@@ -2425,7 +2427,7 @@ export class Store extends Proxies.OfStore {
   /** A schema object as the transaction open has made it: the working copy of its last deferred update, else itself. */
   _pending(original: unknown): unknown {
     const proposals = this._proposals;
-    const builder = proposals === null ? undefined : proposals.deferred_of(original as object);
+    const builder = proposals === null ? undefined : proposals.deferred.get(original as object);
     return builder === undefined ? original : builder._working;
   }
 
@@ -2434,37 +2436,29 @@ export class Store extends Proxies.OfStore {
     return this._held;
   }
 
-  /** The changes a transaction made to which objects have no name of their own, while one is open: undone, back to
-   * where its proposals began, where they are dropped. */
+  /** The changes a transaction made to which objects have no name of their own, while one is open: undone where its
+   * proposals are dropped. */
   _unnamedLog: [object, boolean][] | null = null;
 
   override _saved(): Map<Map<unknown, unknown>, [unknown, unknown][]> {
     const saved = super._saved();
     for (const held of [this._modules, this._placed]) saved.set(held as Map<unknown, unknown>, [...held]);
     saved.set(this._objects as unknown as Map<unknown, unknown>, [...this._objects].map((data) => [data, data]));
-    const began = this._unnamedLog === null; // the transaction that began the log ends it, not one nested in it
-    this._unnamedLog ??= [];
-    saved.set(UNNAMED_LOG, [[this._unnamedLog, this._unnamedLog.length], [began, null]]); // the log, and where it began
+    this._unnamedLog = [];
+    saved.set(UNNAMED_LOG, [[this._unnamedLog, null]]); // the transaction's log
     return saved;
-  }
-
-  /** Ends the log of changes to objects with no name of their own, where the transaction whose saved state this is
-   * began it: a transaction nested in one open, as a load is, leaves the open one's log as it is. */
-  private _endUnnamedLog(saved: Map<Map<unknown, unknown>, [unknown, unknown][]>): void {
-    const [, [began]] = saved.get(UNNAMED_LOG) as [[unknown, unknown], [boolean, unknown]];
-    if (began) this._unnamedLog = null;
   }
 
   override _restore(saved: Map<Map<unknown, unknown>, [unknown, unknown][]>): void {
     const objects = saved.get(this._objects as unknown as Map<unknown, unknown>) as [unknown, unknown][];
     saved.delete(this._objects as unknown as Map<unknown, unknown>);
-    const [[log, began]] = saved.get(UNNAMED_LOG) as [[[object, boolean][], number]];
-    this._endUnnamedLog(saved);
+    const [[log]] = saved.get(UNNAMED_LOG) as [[[object, boolean][], unknown]];
+    this._unnamedLog = null;
     saved.delete(UNNAMED_LOG);
     super._restore(saved);
     this._objects.clear();
     for (const [data] of objects) this._objects.add(data);
-    for (const [data, unnamed] of log.splice(began).reverse()) {
+    for (const [data, unnamed] of log.reverse()) {
       if (unnamed) this._unnamed.add(data);
       else this._unnamed.delete(data);
     }
@@ -2486,7 +2480,7 @@ export class Store extends Proxies.OfStore {
         builder.update();
       }
       checkExtensions(this, before); // refused here, where it is undone, not once the transaction has committed
-      this._endUnnamedLog(proposals.saved);
+      this._unnamedLog = null;
     } catch (error) {
       for (const [original, fields] of applied.reverse()) {
         for (const [name, value] of fields) original[name] = value;
@@ -2616,7 +2610,7 @@ export class Store extends Proxies.OfStore {
 
   /** Applies a transaction of the layer below's, a `Changes.Transaction` of this store's, to the objects present alone,
    * as a transaction of this store's that checks nothing and sends nothing below, its followers told what it changed
-   * (CAP-285); `joined`, within the transaction open, a savepoint of it. What it creates the store holds all of; an object
+   * (CAP-285); `joined`, within the transaction open, as one write of it. What it creates the store holds all of; an object
    * present an entry left out names, not all of (`_knows`). */
   _apply(transaction: unknown, joined = false): void {
     const store: any = this._self;
@@ -2629,7 +2623,8 @@ export class Store extends Proxies.OfStore {
       const write = (): void => {
         const uid = present.id.get(); // its followers given its journal under the id it arrived with
         if (!joined && uid !== null) store._proposals.uid = uid;
-        store._proposing(() => Transactions._execute(store, expression), (proposals: Proposals.OfStore) => this._made(proposals));
+        Transactions._execute(store, expression);
+        this._made(store._proposals);
       };
       if (joined) store._joined(write);
       else store.transaction(write);
@@ -2652,18 +2647,33 @@ export class Store extends Proxies.OfStore {
   }
 
   /** A builder's write (`Proxies.OfStore._writing`). A cache layer's, made in its transaction directly, by no
-   * interpretation of an expression, is written through as it is made: within a savepoint, whose changes are sent to the
-   * layer below's transaction, as a mutation transaction executed there, writing (`_forward`). */
+   * interpretation of an expression nor the library's own write (`_joined`), goes through as it is made: once it ends,
+   * what the transaction has changed is sent to the layer below's transaction, as a mutation transaction executed there,
+   * writing (`_forward`). */
   override _writing<T>(write: () => T): T {
     const proposals = this._proposals;
-    if (this._lower === null || this._building !== 1 || this._applying > 0 || this._installing > 0 || proposals === null
-        || proposals.base instanceof Proposals.OfStore) return super._writing(write);
-    return this._proposing(write, (savepoint: Proposals.OfStore) => this._forward(savepoint));
+    if (this._lower === null || this._building !== 1 || this._applying > 0 || this._installing > 0 || proposals === null) {
+      return super._writing(write);
+    }
+    const written = super._writing(write);
+    this._forward(proposals);
+    return written;
   }
 
-  /** Sends what a cache layer's own write changed, a savepoint's, to the layer below's transaction, writing, as its
-   * effect, under the transaction's uid: a refusal there throws here. */
+  /** Sends what a cache layer's transaction has changed so far, net, to the layer below's transaction, writing, as its
+   * effect, under the transaction's uid: every change it made, those sent before among them, which change nothing there
+   * again, as a journal applied twice changes nothing the second time (`Changes`). A refusal there throws here, and the
+   * transaction commits nothing (`Proposals.OfStore.refused`). */
   _forward(proposals: Proposals.OfStore): void {
+    try {
+      this._send(proposals);
+    } catch (error) {
+      proposals.refuse(error);
+      throw error;
+    }
+  }
+
+  _send(proposals: Proposals.OfStore): void {
     this._made(proposals);
     for (const target of proposals.created) {
       const state = innerOf(target) as any;

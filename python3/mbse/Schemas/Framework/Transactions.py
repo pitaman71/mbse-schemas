@@ -784,7 +784,7 @@ def _execute(store: Any, transaction: Any) -> list[_Frame]:
     """Executes a transaction's expression over the store, sequentially, by its interpreter (`Interpreter._execute`):
     the library's own (a decoder's, a cache layer's applying what the layer below changed). A store standing in for
     another, which reads and writes through it, as a test's recorder does, is interpreted as itself."""
-    interpreter = store._interpreter()
+    interpreter = store.interpreter()
     if interpreter.store is not store:
         interpreter = InMemory(store)
     return interpreter._execute(transaction)
@@ -2386,7 +2386,7 @@ class _Lower:
         self.store, self.below = store, store._below
         self.closing = self.closed = False
         self.copies: dict[int, tuple[Any, Any]] = {}  # by an expression of the cache layer's: it, and its copy below
-        self._scope = self.below._interpreter().transaction()  # the layer below's own (`Interpreter.transaction`)
+        self._scope = self.below.interpreter().transaction()  # the layer below's own (`Interpreter.transaction`)
         self.txn = self._scope.__enter__()
 
     def close(self, error: BaseException | None = None) -> None:

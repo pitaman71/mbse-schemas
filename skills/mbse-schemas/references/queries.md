@@ -222,7 +222,7 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   its transaction itself, `transaction()` (a context manager in Python, a function given the scope's body in
   TypeScript), which gives the `Transactions.Transaction` and commits at its end, or commits nothing where
   `txn.refusal` is set or a write failed having written,
-  and, where it is a cache layer, `cache` and `knows`. Every write is made in the layer's one transaction, which no
+  and, where it is a cache layer, `cache` and `knows`. Its store gives it by overriding `store.interpreter()`. Every write is made in the layer's one transaction, which no
   other is made within: a frame's writes are visible to the frames after it; where a frame `txn.exec` gives is
   annotated with an error, or it raises having written, the transaction is refused, `txn.refusal`, a
   `Transactions.FrameError`, the error itself its `error`, which the layer's commit reads, committing nothing

@@ -411,6 +411,10 @@ so that main stays current and no branch waits on another.
        refused decode within a transaction leaves it as it was. The decoders check what they are given before writing,
        so the savepoint is what keeps it so as they change;
      - TXN-12 covers the proposals and savepoints, STO-06 the combined stores' refusals; no corpus changed.
+     - Superseded in 0.40.0, as the user decided (2026-11-28): "Let's remove nested proposals entirely": a
+       transaction has one `Proposals.OfStore`, over what the store holds as committed, and nothing makes proposals over
+       another's. `_joined` within a transaction is one write of it; one that fails having written leaves what it wrote
+       until the transaction aborts, and caught, the transaction commits nothing, its end raising the error.
    - **4f, the wire** (45, 51, 55, 56; done, released as 0.22.0): a store's snapshot is made of transactions; a journal holds transactions as
      submitted, replayed by executing them; a Reachable document is one transaction, its counted objects numbered within
      it, owned objects and singletons referred to by path. The corpora are regenerated, the JSON byte-identical between

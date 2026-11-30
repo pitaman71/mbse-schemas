@@ -11,7 +11,11 @@
  *
  * A spec is recorded as a `Mutations.OfPattern`, plain data: for each symbol, the mutations of the object it binds, in
  * order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
- * `Plain` writes a property's; an adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
+ * `Plain` writes a property's. A property named without a value, its setter called with none, `_.bob.age()`, is
+ * `{"as_property": {"name": "age", "mutations": []}}`: it constrains nothing and writes nothing, in a map, an upsert or
+ * an update alike, and the frame's journal carries the property as the object holds it, set, or cleared where it holds
+ * none, as for any property a clause names (CAP-318); only an object a symbol binds is named so. An adjacency's entries
+ * are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
  * {"entries": [...]}}]}}`, each entry `{"mutations": [...]}` of its links (`as_link`) and properties (`as_property`), as
  * a snapshot writes an entry, leaving out the object's own link. A link's `reference` names the object another symbol
  * binds, `{"reference": {"symbol": "ada"}}`, or an object by its path, `{"reference": {"path": ...}}` (a schema object, a
@@ -170,6 +174,8 @@ export function _recordedSchema(store: any, name: string, symbol: any): any {
 /** What a spec writes of one object: its properties' values, and the entries of its adjacencies, in order. */
 class State {
   readonly values = new Map<string, unknown>();
+  /** The properties given a value; one written but not given is named without one. */
+  readonly given = new Set<string>();
   /** ["property", name] or ["adjacency", [name, entries, verb]], in order. */
   readonly written: [string, unknown][] = [];
   /** Defined by `_definition`, and not linked yet. */
@@ -181,7 +187,9 @@ class State {
     const names = Plain._names(this.store);
     const members: unknown[] = [];
     for (const [kind, what] of this.written) {
-      if (kind === "property") {
+      if (kind === "property" && !this.given.has(what as string)) { // named without a value: constrains and writes nothing
+        members.push(m([["as_property", m([["name", what], ["mutations", []]])]]));
+      } else if (kind === "property") {
         const prop = this.schema.properties.get(what);
         const values = new Map([[what as string, Proxies._built(this.values.get(what as string) ?? null)]]); // as a builder's
         const read = Proxies._makeProperty(values, what as string, prop, this.store, null, false);
@@ -249,12 +257,24 @@ class RecordedProperty extends Shelled {
       this._recorder._proxy, true, () => this._note());
   }
 
-  _note(): void {
-    const written = this._recorder._state.written;
+  _note(given = true): void {
+    const state = this._recorder._state;
+    if (given) state.given.add(this._name);
+    const written = state.written;
     if (!written.some(([kind, what]) => kind === "property" && what === this._name)) written.push(["property", this._name]);
   }
 
+  /** Writes the property as a builder's does; given no value, names it without one, for the frame's journal to carry as
+   * the object holds it, constraining and writing nothing (`Mutations.OfObject.AsProperty` with no mutations). */
   _call(spec: unknown): unknown {
+    if (spec === undefined) {
+      if (this._recorder._state.symbol === null) {
+        throw new TypeError(`property ${repr(this._name)} is given no value: a spec names a property without one only of `
+          + "an object a symbol binds");
+      }
+      this._note(false);
+      return this._recorder._proxy;
+    }
     if (!Proxies._isFunction(spec)) spec = shorthand(this._recorder._state, this._name)(spec);
     this._visitor()(spec);
     this._note();
@@ -1202,17 +1222,34 @@ function linksSet(spec: Map<string, any[]>[]): void {
           for (const entry of entries) {
             for (const part of entry.get("mutations")) {
               const [partKind, partBody] = only(part);
+              if (partBody.get("mutations").length === 0) {
+                throw new ValueError(`a spec's entry names ${repr(partBody.get("name"))} without a value: every link and `
+                  + "property of an entry is given one");
+              }
               const given = partBody.get("mutations")[0];
               if (partKind === "as_link" && !given.has("set")) {
                 throw new ValueError("a spec's entry clears a link: every link of an entry but its object's own is set");
               }
               if (partKind === "as_link" && given.get("set").has("def")) {
+                named(given.get("set").get("def").get("mutations"));
                 linksSet([new Map([["", given.get("set").get("def").get("mutations")]])]);
               }
             }
           }
         }
       }
+    }
+  }
+}
+
+/** Refuses a property named without a value of an object a spec defines where it links it: only an object a symbol
+ * binds is read into a frame's journal. */
+function named(members: Map<string, any>[]): void {
+  for (const member of members) {
+    const [kind, body] = only(member);
+    if (kind === "as_property" && body.get("mutations").length === 0) {
+      throw new ValueError(`property ${repr(body.get("name"))} is given no value: a spec names a property without one only `
+        + "of an object a symbol binds");
     }
   }
 }
@@ -1328,7 +1365,9 @@ function only(item: Map<string, any>): [string, any] {
  * owned object's owning entry (60). */
 function identifies(store: any, schema: any, member: Map<string, any>): boolean {
   const [kind, body] = only(member);
-  if (kind === "as_property") return body.get("name") === "name" && meta(store, schema);
+  if (kind === "as_property") { // named without a value, it identifies nothing
+    return body.get("name") === "name" && body.get("mutations").length > 0 && meta(store, schema);
+  }
   return kind === "as_adjacency" && schema.adjacencies.get(body.get("name")).owner
     && verbsOf(body).some(([verb]) => verb === "insert");
 }
@@ -2070,8 +2109,10 @@ export abstract class Interpreter {
         continue;
       }
       const name = body.get("name");
-      if (kind === "as_property") {
-        if (!agree(this.value(target, schema, name), given(body.get("mutations")[0]))) return false;
+      if (kind === "as_property") { // named without a value, it constrains nothing
+        if (body.get("mutations").length > 0 && !agree(this.value(target, schema, name), given(body.get("mutations")[0]))) {
+          return false;
+        }
         continue;
       }
       const relation = schema.adjacencies.get(name).relation;
@@ -2149,6 +2190,7 @@ export abstract class Interpreter {
       }
       const name = body.get("name");
       if (kind === "as_property") {
+        if (body.get("mutations").length === 0) continue; // named without a value, it writes nothing
         const verb = body.get("mutations")[0];
         if (agree(this.value(target, schema, name), given(verb))) continue;
         this._written();

@@ -17,7 +17,9 @@ insert, remove and clear entries, and, a pattern's, its own spec as recorded, `s
 its symbol or its path (`Ref`, which refines `References.OfObject`, so that a path is written as any object reference
 is, `{"reference": {"path": ...}}`, and a symbol `{"reference": {"symbol": "0"}}`), or defining one where it is linked
 (`Def`'s `schema` and `mutations`). Value verbs are
-nested in them, following the property they name.
+nested in them, following the property they name; a property of an object a symbol binds given none,
+`{"as_property": {"name": "age", "mutations": []}}`, is named without a value, which constrains and writes nothing and
+which the frame's journal carries as the object holds it ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318); `Transactions`).
 
 Payloads (a property's value) are values of whatever schema the target gives, `Mutations.Payload`, a value of any
 schema; a spec records them untagged, interpreted by the target's schema.
@@ -106,7 +108,7 @@ def install(txn: Any) -> Any:
             lambda _: _.LinkClear.name("Mutations.OfLink.Clear"),
 
             # --- An object's, an entry's and an adjacency's verbs ---
-            lambda _: _.AsProperty.name("Mutations.OfObject.AsProperty").properties({
+            lambda _: _.AsProperty.name("Mutations.OfObject.AsProperty").properties({  # no mutations: named only
                 "name": S.OfStr,
                 "mutations": S.OfContainer(lambda c: c.index([S.OfInt]).element([_.OfProperty]))}),
             lambda _: _.AsObject.name("Mutations.OfAny.AsObject").properties({

@@ -10,7 +10,10 @@ objects (58, 95):
 
 A spec is recorded as a `Mutations.OfPattern`, plain data: for each symbol, the mutations of the object it binds, in
 order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
-`Plain` writes a property's; an adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
+`Plain` writes a property's. A property named without a value, its setter called with none, `_.bob.age()`, is
+`{"as_property": {"name": "age", "mutations": []}}`: it constrains nothing and writes nothing, in a map, an upsert or an
+update alike, and the frame's journal carries the property as the object holds it, set, or cleared where it holds
+none, as for any property a clause names (CAP-318); only an object a symbol binds is named so. An adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
 {"entries": [...]}}]}}`, each entry `{"mutations": [...]}` of its links (`as_link`) and properties (`as_property`), as a
 snapshot writes an entry, leaving out the object's own link. A link's `reference` names the object another symbol binds,
 `{"reference": {"symbol": "ada"}}`, or an object by its path, `{"reference": {"path": ...}}` (a schema object, a
@@ -165,12 +168,15 @@ class _State:
         self.store, self.schema, self.symbol = store, schema, symbol
         self.loose = False  # defined by `_definition`, and not linked yet
         self.values: dict[str, Any] = {}
+        self.given: set[str] = set()  # the properties given a value; one written but not given is named without one
         self.written: list[tuple[str, Any]] = []  # ("property", name) or ("adjacency", (name, entries, verb)), in order
 
     def plain(self) -> list[Any]:
         names, members = Plain._Values(self.store), []
         for kind, what in self.written:
-            if kind == "property":
+            if kind == "property" and what not in self.given:  # named without a value: constrains and writes nothing
+                members.append({"as_property": {"name": what, "mutations": []}})
+            elif kind == "property":
                 prop = self.schema.properties[what]
                 values = {what: Proxies._built(self.values.get(what))}  # a value's builder, finished as a builder's is
                 read = Proxies._Property(values, what, prop, self.store, None, False)
@@ -217,6 +223,10 @@ class _Recorder(Proxies._Unassignable):
         return f"<spec of {self._state.symbol or 'an object'}>"
 
 
+_UNGIVEN = object()
+"""What a recorded property's setter is called with where it is given no value: the property named without one."""
+
+
 class _RecordedProperty(Proxies._Unassignable):
     """A property of a recorded object: written as a builder's is (`Visitors.OfProperty`), and recorded."""
 
@@ -229,12 +239,24 @@ class _RecordedProperty(Proxies._Unassignable):
         return Proxies._Property(state.values, self._name, state.schema.properties[self._name], state.store,
                                  self._recorder, True, self._note)
 
-    def _note(self) -> None:
+    def _note(self, given: bool = True) -> None:
         state = self._recorder._state
+        if given:
+            state.given.add(self._name)
         if ("property", self._name) not in state.written:
             state.written.append(("property", self._name))
 
-    def __call__(self, spec: Any) -> _Recorder:
+    def __call__(self, spec: Any = _UNGIVEN) -> _Recorder:
+        """Writes the property as a builder's does; given no value, names it without one, for the frame's journal to
+        carry as the object holds it, constraining and writing nothing (`Mutations.OfObject.AsProperty` with no
+        mutations)."""
+        if spec is _UNGIVEN:
+            state = self._recorder._state
+            if state.symbol is None:
+                raise TypeError(f"property {self._name!r} is given no value: a spec names a property without one only of "
+                                "an object a symbol binds")
+            self._note(False)
+            return self._recorder
         if not Proxies._is_function(spec):
             spec = _shorthand(self._recorder._state, self._name)(spec)
         self._visitor()(spec)
@@ -510,8 +532,8 @@ class _Chained(Proxies._Unassignable):
         object.__setattr__(self, "_member", member)
         object.__setattr__(self, "_entry", entry)
 
-    def __call__(self, spec: Any) -> _Entry:
-        self._member(spec)
+    def __call__(self, spec: Any = _UNGIVEN) -> _Entry:
+        self._member() if spec is _UNGIVEN else self._member(spec)
         return self._entry
 
 
@@ -1062,12 +1084,26 @@ def _links_set(spec: Any) -> None:
                     for entry in entries:
                         for part in entry["mutations"]:
                             (part_kind, part_body), = part.items()
+                            if not part_body["mutations"]:
+                                raise ValueError(f"a spec's entry names {part_body['name']!r} without a value: every "
+                                                 "link and property of an entry is given one")
                             given = part_body["mutations"][0]
                             if part_kind == "as_link" and "set" not in given:
                                 raise ValueError("a spec's entry clears a link: every link of an entry but its object's "
                                                  "own is set")
                             if part_kind == "as_link" and "def" in given["set"]:
+                                _named(given["set"]["def"]["mutations"])
                                 _links_set([{"": given["set"]["def"]["mutations"]}])
+
+
+def _named(members: list[Any]) -> None:
+    """Refuses a property named without a value of an object a spec defines where it links it: only an object a symbol
+    binds is read into a frame's journal."""
+    for member in members:
+        (kind, body), = member.items()
+        if kind == "as_property" and not body["mutations"]:
+            raise ValueError(f"property {body['name']!r} is given no value: a spec names a property without one only of "
+                            "an object a symbol binds")
 
 
 def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
@@ -1173,8 +1209,8 @@ def _identifies(store: Any, schema: Any, member: Any) -> bool:
     """Whether a spec's member gives its object's identity, by which an upsert finds it: a schema object's name (86),
     an owned object's owning entry (60)."""
     (kind, body), = member.items()
-    if kind == "as_property":
-        return body["name"] == "name" and _meta(store, schema)
+    if kind == "as_property":  # named without a value, it identifies nothing
+        return body["name"] == "name" and bool(body["mutations"]) and _meta(store, schema)
     return kind == "as_adjacency" and schema.adjacencies[body["name"]].owner and \
         any(verb == "insert" for verb, _ in _verbs(body))
 
@@ -1853,8 +1889,8 @@ class Interpreter(abc.ABC):
                     return False
                 continue
             name = body["name"]
-            if kind == "as_property":
-                if self.value(target, schema, name) != _given(body["mutations"][0]):
+            if kind == "as_property":  # named without a value, it constrains nothing
+                if body["mutations"] and self.value(target, schema, name) != _given(body["mutations"][0]):
                     return False
                 continue
             relation = schema.adjacencies[name].relation
@@ -1928,6 +1964,8 @@ class Interpreter(abc.ABC):
                 continue
             name = body["name"]
             if kind == "as_property":
+                if not body["mutations"]:  # named without a value, it writes nothing
+                    continue
                 verb = body["mutations"][0]
                 if self.value(target, schema, name) == _given(verb):
                     continue

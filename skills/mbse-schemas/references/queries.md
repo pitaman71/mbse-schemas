@@ -90,6 +90,16 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   is absent, and writing it clears the property.
   - Python: [T10.2: Map: symbols ranging over a schema's objects](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.2) · TypeScript: [T10.2: Map: symbols ranging over a schema's objects](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.2)
   - Python: [T10.4: Absence as a filter](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.4) · TypeScript: [T10.4: Absence as a filter](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.4)
+- **A property named without a value**: its setter called with none, `_.x.age()` (in TypeScript, `undefined` is the
+  same), holds of every object and writes nothing, in a map, an upsert or an update alike, and the frame's journal
+  carries the property as the object holds it, set, or cleared where it holds none. Name a property so where a frame
+  must carry its value without filtering by it, as a logical view reads one
+  ([CAP-323: logical views on the client, over the Store](mbse:mbse-basis/docs/capabilities/README.md#CAP-323)). It is
+  written `as_property` with no mutations. Only an object a symbol binds is named so: an entry's property, or one of an
+  object a spec defines where it links it, is given a value.
+  - Python: [T10.2: Map: symbols ranging over a schema's objects](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.2) · TypeScript: [T10.2: Map: symbols ranging over a schema's objects](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.2)
+  - Python: [TRD-10: A property named without a value](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-10) · TypeScript: [TRD-10: A property named without a value](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-10)
+  - Python: [LAY-09: A property named without a value, through a layer not built on proxies](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-09) · TypeScript: [LAY-09: A property named without a value, through a layer not built on proxies](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-09)
 - **Entries, only through an object's named adjacency**: a list of linked symbols (the peer shorthand), or entry
   callbacks setting links and properties; for a keyed adjacency, a mapping from key to entry. A linked object may be
   defined in place, and in a map that matches *through* one. A counted object is linked through a symbol that binds

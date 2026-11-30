@@ -157,8 +157,8 @@ export function _recordedSchema(store: any, name: string, symbol: any): any {
   const reference = _exactlyOne(name, symbol, TypeError);
   if (reference === null) return symbol.schema;
   const path = (Plain.ToPlain(store)(reference.as_schema(), reference) as Map<string, unknown>).get("path") as Map<string, unknown>;
-  const target = References._designated(store, reference);
-  if (target != null) return reader(store, target).as_schema();
+  const designated = References._designated_schema(store, reference); // as the store's interpreter reads it
+  if (designated !== null) return designated;
   try {
     return References.implied(store, path);
   } catch (error) {

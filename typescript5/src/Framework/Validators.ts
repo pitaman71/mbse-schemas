@@ -307,8 +307,8 @@ class Checker {
     const designates = schema === null || References.validate_schema(this.store, schema).length > 0 ? null
       : References._schema(this.store, schema) as any;
     if (designates === null) {
-      const designated = References._designated(this.store, target);
-      return designated === null ? [] : [visited(designated, this.store).as_schema()];
+      const designated = References._designated_schema(this.store, target); // as the store's interpreter reads it
+      return designated === null ? [] : [designated];
     }
     return designates instanceof Schemas.OfUnion.Data ? designates.branches.map((b: any) => b.schema) : [designates];
   }

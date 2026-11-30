@@ -985,8 +985,10 @@ function checkUniques(proposals: any): void {
       }
     }
   }
-  for (const [relation, entries] of inserted) { // by the clauses' rule, which every layer's interpreter holds alike
-    proposals.store.interpreter().check_uniques(relation, [...entries.values()]);
+  for (const [relation, entries] of inserted) { // by the clauses' rule, which every layer's interpreter holds alike,
+    // through the hooks of the store in memory's own interpreter, which read its entries: not a layer's its store gives
+    // in its place (`store.interpreter()` overridden), whose hooks read that layer's
+    OfStore.prototype.interpreter.call(proposals.store).check_uniques(relation, [...entries.values()]);
   }
 }
 

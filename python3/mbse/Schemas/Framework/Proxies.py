@@ -751,8 +751,10 @@ def _check_uniques(proposals: Any) -> None:
             for key, entry in table.items():
                 if key not in old and entry._relation.uniques:
                     inserted.setdefault(relation_id, (entry._relation, {}))[1].setdefault(key, entry)
-    for relation, entries in inserted.values():  # by the clauses' rule, which every layer's interpreter holds alike
-        proposals.store.interpreter().check_uniques(relation, list(entries.values()))
+    for relation, entries in inserted.values():  # by the clauses' rule, which every layer's interpreter holds alike,
+        # through the hooks of the store in memory's own interpreter, which read its entries: not a layer's its store
+        # gives in its place (`store.interpreter()` overridden), whose hooks read that layer's
+        OfStore.interpreter(proposals.store).check_uniques(relation, list(entries.values()))
 
 
 def _shown_parts(entry: _Entry, names: list[str]) -> str:

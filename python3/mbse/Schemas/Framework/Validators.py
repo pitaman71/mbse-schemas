@@ -301,8 +301,8 @@ class _Check:
         held = None if schema is None or References.validate_schema(self._store, schema) else References._schema(
             self._store, schema)
         if held is None:
-            designated = References._designated(self._store, target)
-            return [] if designated is None else [_visited(designated, self._store).as_schema()]
+            designated = References._designated_schema(self._store, target)  # as the store's interpreter reads it
+            return [] if designated is None else [designated]
         return [b.schema for b in held.branches] if isinstance(held, Schemas.OfUnion.Data) else [held]
 
     def _linked(self, label: str, relation: Schemas.OfRelation.Data, link: str, name: str) -> list[str]:

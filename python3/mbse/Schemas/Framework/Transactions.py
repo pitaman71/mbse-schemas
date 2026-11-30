@@ -148,9 +148,9 @@ def _recorded_schema(store: Any, name: str, symbol: Any) -> Any:
     if reference is None:
         return symbol.schema
     path = Plain.ToPlain(store)(reference.as_schema(), reference)["path"]
-    target = References._designated(store, reference)
-    if target is not None:
-        return _reader(store, target).as_schema()
+    designated = References._designated_schema(store, reference)  # as the store's interpreter reads it
+    if designated is not None:
+        return designated
     try:
         return References.implied(store, path)
     except LookupError as error:

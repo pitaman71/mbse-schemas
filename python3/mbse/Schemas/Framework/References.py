@@ -271,7 +271,11 @@ def of(store: Any, x: Any) -> Any:
     return store.References.OfObject(_object(store, x))
 
 
-def _designated(store: Any, reference: Any) -> Any:
-    """The object a `References.OfObject` designates in `store`, or None where the store holds none: what a pattern's
-    symbol given the reference binds, within the transaction that runs it (references 8 in [CAP-141: queries start from a referenced object](mbse:mbse-basis/docs/capabilities/CAP-141.md#decided))."""
-    return store.interpreter().designated(Plain.ToPlain(store)(reference.as_schema(), reference)["path"])
+def _designated_schema(store: Any, reference: Any) -> Any:
+    """The schema of the object a `References.OfObject` designates in `store`, or None where the store holds none: what
+    a pattern's symbol given the reference binds, within the transaction that runs it (references 8 in [CAP-141: queries start from a referenced object](mbse:mbse-basis/docs/capabilities/CAP-141.md#decided)), both
+    asked of the store's interpreter (`designated`, `schema_of`), so that the object is read as its layer holds it,
+    whether or not it is built on proxies."""
+    interpreter = store.interpreter()
+    target = interpreter.designated(Plain.ToPlain(store)(reference.as_schema(), reference)["path"])
+    return None if target is None else interpreter.schema_of(target)

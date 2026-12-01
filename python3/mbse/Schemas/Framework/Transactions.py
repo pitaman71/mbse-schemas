@@ -55,6 +55,13 @@ term is, as the wire writes it, and in what expression.
 A symbol of a meta-schema (`store.Schemas.OfObject`, ...) binds schema objects: a module's `install(txn)` upserts its
 schemas, each found by its name, so that a transaction defines and extends schemas (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)).
 
+An upsert's symbol of an owned schema is written with its one owning entry in the same clause, its owner a singleton, a
+symbol given a reference, an object reference, or a symbol so written; the expression's check refuses it otherwise,
+before anything runs, and the upsert binds each owner before what it owns, so that it finds or creates the object
+through that entry whatever order the clause declares its symbols in ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md)):
+
+    lambda _: _.book.contacts({"ada": lambda e: e.contact(_.ada)})
+
 Each layer of a stack interprets with an interpreter of its own, coupled with it ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)):
 `Interpreter`, the base class, holds what every layer interprets alike, the walk of the terms, binding symbols, frames
 and their errors, unique clauses checked at commit and the stream, and drives the layer's reads and writes of its own
@@ -1104,6 +1111,7 @@ def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
         pattern = _pattern(term, "exists", kind)
         _symbols(store, pattern)
         _links_set(pattern.spec)
+        _placed(store, pattern)
         bound = bound | set(pattern.symbols)
     elif kind == "update":
         pattern = _pattern(term, "apply", kind)
@@ -1152,6 +1160,81 @@ def _symbols(store: Any, pattern: Any) -> None:
         if not isinstance(schema, S.OfObject.Data) or not schema.ref:
             raise ValueError(f"symbol {name!r} binds no reference object of one schema: transactions bind objects of an "
                              "object schema")
+
+
+def _owning(store: Any, pattern: Any) -> dict[str, list[str | None]]:
+    """The owning entries a pattern's spec writes for each of its symbols given an owned schema ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)),
+    each as the owner it links: the owner's symbol, or None where the entry gives the owner by an object reference,
+    which places it as a symbol given a reference is placed. An owning entry is written in the symbol's own spec,
+    through an adjacency of its schema marked `owner()`, or in another symbol's, linking it through the link such an
+    adjacency fills. A symbol given a reference, a singleton's, a counted object's (until [INI-082: eliminate counted objects](mbse:mbse-basis/proposals/PRIORITIES.md#ini-082--eliminate-counted-objects)) and a
+    meta-schema's, placed by its name (object identity 86), are left out: the rule leaves them alone. Read from the
+    spec's plain form, as the interpreter reads it (`_members`, `_verbs`)."""
+    members = _members(pattern)
+    schemas = {name: _recorded_schema(store, name, symbol) for name, symbol in pattern.symbols.items()}
+    owning: dict[str, list[str | None]] = {}
+    for name, symbol in pattern.symbols.items():
+        schema = symbol.schema
+        if schema is None or Proxies._counted_schema(schema) or schema.singleton is not None or _meta(store, schema):
+            continue
+        owners = Proxies._owner_adjacencies(schema)
+        found = owning[name] = []
+        for other, items in members.items():
+            for item in items:
+                (kind, body), = item.items()
+                if kind != "as_adjacency":
+                    continue
+                adjacency = schemas[other].adjacencies[body["name"]]
+                for entry in (entry for verb, entries in _verbs(body) if verb == "insert" for entry in entries):
+                    links = {part["as_link"]["name"]: part["as_link"]["mutations"][0]["set"]
+                             for part in entry["mutations"] if "as_link" in part}
+                    if other == name and adjacency.owner:  # its own: the entry links its owner
+                        owner = next(iter(links.values()), {}).get("reference", {})
+                        found.append(owner.get("symbol"))
+                    elif any(given.get("reference", {}).get("symbol") == name and any(
+                            a.relation is adjacency.relation and a.me == link for a in owners)
+                             for link, given in links.items()):  # its owner's: the entry links it
+                        found.append(other)
+    return owning
+
+
+def _placed(store: Any, pattern: Any) -> None:
+    """Refuses an upsert's symbol given an owned schema that its clause writes without its owning entry, or with more
+    than one, and symbols whose owners own each other, none placed by a singleton or a reference: an upsert finds or
+    creates an owned object through its owning entry, written in the same clause, its owner itself placed by the rule
+    ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design))."""
+    owning = _owning(store, pattern)
+    for name, owners in owning.items():
+        if len(owners) != 1:
+            schema = store.name_of(pattern.symbols[name].schema)
+            written = "without its owning entry" if not owners else f"with {len(owners)} owning entries"
+            raise ValueError(f"symbol {name!r} of an upsert, a {schema!r}, is written {written}: an upsert finds or "
+                             "creates an owned object through its one owning entry, written in the same clause")
+    for name in owning:
+        chain = [name]
+        owner = owning[name][0]
+        while owner in owning:  # an owner placed by a singleton, a reference or an object reference ends it
+            if owner in chain:
+                cycle = ", ".join(repr(symbol) for symbol in chain[chain.index(owner):])
+                raise ValueError(f"symbols {cycle} of an upsert own each other: an owned object's chain of owners starts "
+                                 "from a singleton, a symbol given a reference or an object reference")
+            chain.append(owner)
+            owner = owning[owner][0]
+
+
+def _in_order(store: Any, pattern: Any, frame: Mapping[str, Any]) -> list[str]:
+    """The symbols an upsert binds that `frame` does not, each owned symbol after its owner, so that it is found or
+    created through its owning entry wherever that entry stands in the spec, and the order in which the pattern
+    declares its symbols decides nothing ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). `_placed` refused a chain of owners that
+    comes back to itself."""
+    owning = _owning(store, pattern)
+    waiting = [name for name in pattern.symbols if name not in frame]
+    ordered = []
+    while waiting:
+        name = next(name for name in waiting if not any(owner in waiting for owner in owning.get(name, [])))
+        waiting.remove(name)
+        ordered.append(name)
+    return ordered
 
 
 def _meta(store: Any, schema: Any) -> bool:
@@ -1817,9 +1900,8 @@ class Interpreter(abc.ABC):
         members = _members(pattern)
         frames = [dict(frame)]
         cache = halted is not None and self.cache  # a cache layer's, read-only: what it can know alone
-        for name, symbol in pattern.symbols.items():
-            if name in frame:
-                continue
+        for name in _in_order(store, pattern, frame) if upsert else [name for name in pattern.symbols if name not in frame]:
+            symbol = pattern.symbols[name]
             reference = _given_reference(symbol)
             if reference is not None:  # what it designates, or no frame where the layer holds none (references 8 in [CAP-141: queries start from a referenced object](mbse:mbse-basis/docs/capabilities/CAP-141.md#decided))
                 path = Plain.ToPlain(store)(reference.as_schema(), reference)["path"]
@@ -1865,6 +1947,8 @@ class Interpreter(abc.ABC):
                 grown.append({**partial, name: self._created(schema, identifying)})
             frames = grown
         if upsert:
+            declared = [*frame, *(name for name in pattern.symbols if name not in frame)]
+            frames = [{name: bound[name] for name in declared} for bound in frames]  # as the pattern declares them
             for bound in frames:
                 self._write_spec(pattern, bound)
             return frames

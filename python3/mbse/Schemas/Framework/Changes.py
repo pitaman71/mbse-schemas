@@ -584,7 +584,7 @@ def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[An
 
 
 def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Iterable[tuple[str, str]],
-          entries: Iterable[tuple[str, str, Any]],
+          entries: Iterable[tuple[str, str, Any, Iterable[str]]],
           removed: Iterable[tuple[str, str, dict[str, Any], dict[str, Any]]]) -> Any:
     """A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)): a `Changes.Transaction`, a value of
     the store whose schemas `interpreter` reads by, with no id, of the state a frame's path's clauses reference, read
@@ -595,7 +595,8 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
       or one deleted, which has no reference and is left out. A reference the layer holds nothing for, kept unresolved,
       is its own target;
     - `properties`: `(symbol, name)`, each property a clause names of an object a symbol binds;
-    - `entries`: `(symbol, adjacency, entry)`, each entry held that a clause names on an adjacency of one;
+    - `entries`: `(symbol, adjacency, entry, names)`, each entry held that a clause names on an adjacency of one, or
+      that an include ships ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)), and `names`, the properties of its relation it carries;
     - `removed`: `(symbol, adjacency, links, properties)`, each entry a clause removes, or finds absent, that is not
       held, its links each a `Changes.OfLink` as plain data and its properties' values, all of an adjacency none.
 
@@ -604,9 +605,9 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
     `References.OfSchema`. Its changes: each entry removed, written on its holder's adjacency, by the links and
     properties the clause gave, then each entry inserted, written on its holder's adjacency, the holder by its symbol,
     its other links each by the symbol that binds it, else by its reference, a schema object's a `References.OfSchema`,
-    a counted object by its value, a parameter reference as itself (CAP-312), with every property it holds; each the
-    same entry once. Then each property, set to the value it holds, or cleared where it holds
-    none."""
+    a counted object by its value, a parameter reference as itself (CAP-312), with each property it holds of those it
+    carries; each the same entry once, carrying what each time it is given carries. Then each property, set to the value
+    it holds, or cleared where it holds none."""
     from . import Transactions
 
     store = interpreter.store
@@ -663,22 +664,23 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
         if given:
             body["properties"] = given
         changes.append({"entry": {"remove": body}})
-    seen: set[Any] = set()
-    for symbol, adjacency, entry in entries:
+    inserted: dict[Any, tuple[str, str, dict[str, Any], dict[str, PlainData], set[str]]] = {}
+    for symbol, adjacency, entry, names in entries:
         schema = interpreter.schema_of(bound[symbol][0])
         relation = schema.adjacencies[adjacency].relation
         me = schema.adjacencies[adjacency].me
         links = {name: interpreter.link(entry, name) for name in relation.entry.links if name != me}
-        others = {name: link(x) for name, x in links.items()}
         held = values(entry, relation.entry)
         key = (id(relation), frozenset((name, Proxies._link_key(x)) for name, x in
                                        [*links.items(), (me, bound[symbol][0])]), json.dumps(held, sort_keys=True))
-        if key in seen:
-            continue
-        seen.add(key)
+        if key not in inserted:
+            inserted[key] = (symbol, adjacency, {name: link(x) for name, x in links.items()}, held, set())
+        inserted[key][4].update(names)
+    for symbol, adjacency, others, held, carried in inserted.values():
         body = {"holder": {"symbol": symbol}, "adjacency": adjacency, "links": others}
-        if held:
-            body["properties"] = held
+        shown = {name: value for name, value in held.items() if name in carried}
+        if shown:
+            body["properties"] = shown
         changes.append({"entry": {"insert": body}})
     for symbol, name in properties:
         target = bound[symbol][0]

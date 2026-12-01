@@ -25,9 +25,11 @@ collects it over one empty frame. A transaction is executed sequentially: its st
 makes the frames it passes on through `then`. A map binds each symbol its frame lacks to every object of its schema,
 reachable from the store's singletons, whose spec holds; an upsert binds what it finds the same way and creates what it
 does not, writing its spec where it does not hold; an update writes its spec; a reduce drops symbols; a partition runs
-its branches and joins what they end with. It gives the frames its chain ends with, each the objects its symbols bind,
-by symbol. A spec holds where the entries it inserts are held and those it removes are absent: an entry is removed
-where every link and property the removal gives agrees with it, so that run again, a spec that removes writes nothing.
+its branches and joins what they end with; an include and an exclude write nothing, passing each frame on, what they
+list fetched into its journal or filtered out of it ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md)). It gives the frames its chain
+ends with, each the objects its symbols bind, by symbol. A spec holds where the entries it inserts are held and those it
+removes are absent: an entry is removed where every link and property the removal gives agrees with it, so that run
+again, a spec that removes writes nothing.
 
 Within a transaction, a layer's scope (`with store.transaction() as txn:`, the imperative scope, deprecated), the transaction open (`Transaction`, a first piece of [the
 transaction-object proposal](mbse:mbse-schemas/docs/proposals/transaction-object/README.md)) executes the suffix of a transaction's expression over input frames with
@@ -572,7 +574,7 @@ class _Remainder:
 
 
 _STEP = re.compile(r"\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\]")  # a term's steps: adjacencies, kinds and indexes
-_TERMS = {"map", "reduce", "partition", "update", "upsert"}
+_TERMS = {"map", "reduce", "partition", "update", "upsert", "include", "exclude"}
 
 
 def _at(subterm: str) -> tuple[str | int, ...]:
@@ -1020,7 +1022,7 @@ def _next(term: Any, name: str) -> Any:
 
 
 def _kind(store: Any, term: Any) -> str:
-    """A term's kind: `map`, `reduce`, `partition`, `branch`, `update` or `upsert`."""
+    """A term's kind: `map`, `reduce`, `partition`, `branch`, `update`, `upsert`, `include` or `exclude`."""
     return store.name_of(term.as_schema()).removeprefix("Mutations.Of").lower()
 
 
@@ -1036,6 +1038,19 @@ def _pattern(term: Any, adjacency: str, kind: str) -> Any:
     if pattern.requires:
         raise ValueError(f"{_a(kind)}'s pattern requires constraints: transactions evaluate no expressions yet")
     return pattern
+
+
+def _listed(term: Any) -> tuple[list[Any], list[Any]]:
+    """What an include or an exclude lists ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)): its property schemas and its adjacencies, each the
+    schema object of the schema that declares it, read through the term's visitor."""
+    return ([Proxies._durable(entry.property) for entry in term.properties],
+            [Proxies._durable(entry.adjacency) for entry in term.adjacencies])
+
+
+def _declaring(members: Mapping[str, Any], listed: list[Any]) -> list[str]:
+    """The names under which an object's or an entry's schema declares, by its members by name, those of `listed`: a
+    listed member applies only where the schema declares it, matched by identity, never by name (CAP-324)."""
+    return [name for name, member in members.items() if any(member is given for given in listed)]
 
 
 def _a(kind: str) -> str:
@@ -1104,6 +1119,12 @@ def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
                              "expressions yet; a reduce drops symbols")
         _unbound(collector.symbols, bound, kind)
         bound = bound - set(collector.symbols)
+    elif kind in ("include", "exclude"):
+        properties, adjacencies = _listed(term)
+        if not all(isinstance(listed, S.OfProperty.Data) for listed in properties) or \
+                not all(isinstance(listed, S.OfAdjacency.Data) for listed in adjacencies):
+            raise ValueError(f"{_a(kind)} lists property schemas in 'properties' and adjacencies in 'adjacencies', each "
+                             "by reference to the schema that declares it: no relation, nor another schema object")
     elif kind == "partition":
         if store.member(term, "first") and store.member(term, "last"):
             raise ValueError("a partition dispatches to its first matching branch or its last, not both")
@@ -1236,8 +1257,8 @@ class Interpreter(abc.ABC):
     """A layer's transaction interpreter, the base class of each kind of layer's: what every layer interprets alike
     ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)), so
     that each refuses what every layer refuses. It drives the walk of a transaction's terms (map, upsert, update,
-    reduce, partition, then), binding symbols; the frames, each annotated with what failed as a term processed it
-    ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)); unique clauses, which a layer checks at its commit
+    reduce, partition, include, exclude, then), binding symbols; the frames, each annotated with what failed as a term
+    processed it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)); unique clauses, which a layer checks at its commit
     (`check_uniques`); and the stream `txn.exec` gives, each frame carrying its scope and, where it halted, its
     remainder, each input frame's frames ending with its completion marker, the first carrying its journal.
 
@@ -1493,22 +1514,33 @@ class Interpreter(abc.ABC):
         return given
 
     def _referenced(self, frame: _Frame, references: dict[str, Any]) -> tuple[
-            list[tuple[str, str]], list[tuple[str, str, Any]], list[tuple[str, str, dict[str, Any], dict[str, Any]]]]:
+            list[tuple[str, str]], list[tuple[str, str, Any, tuple[str, ...]]],
+            list[tuple[str, str, dict[str, Any], dict[str, Any]]]]:
         """The state a frame's path's clauses reference or change (CAP-318): of each term that made it, and each
         ancestor of that term (`_trail`), each a map, an upsert or an update, the properties each clause names of an
         object a symbol binds that has a reference, `(symbol, name)`; the relation entries it names on an adjacency of
-        one that are held, `(symbol, adjacency, entry)`; and those it removes, or a map finds absent, that are not,
-        `(symbol, adjacency, links, properties)`, its links each a `Changes.OfLink` as plain data, by the symbol or the
-        path the clause gives, all of an adjacency it clears none and no properties. An entry's that links a symbol the
-        frame does not bind, or one refused, is left out, and a removal's that defines an object where it links it or
-        stands a parameter in one's place. The schema is not consulted for more."""
+        one that are held, `(symbol, adjacency, entry, names)`, `names` the entry's properties it carries, all of them;
+        and those it removes, or a map finds absent, that are not, `(symbol, adjacency, links, properties)`, its links
+        each a `Changes.OfLink` as plain data, by the symbol or the path the clause gives, all of an adjacency it clears
+        none and no properties. An entry's that links a symbol the frame does not bind, or one refused, is left out, and
+        a removal's that defines an object where it links it or stands a parameter in one's place. The schema is not
+        consulted for more.
+
+        An include on the path adds, of each such object, each property it lists that the object's schema declares, and
+        each entry held of each adjacency it lists that the schema declares, carrying those of its relation's
+        properties the include lists; an exclude takes out each property it lists, from objects and from the entries
+        held alike, and each entry, held or removed, of each adjacency it lists. The terms apply in the path's order, so
+        that the later decides ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design))."""
         properties: dict[tuple[str, str], None] = {}
-        entries: list[tuple[str, str, Any]] = []
+        entries: list[tuple[str, str, Any, tuple[str, ...]]] = []
         removed: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
         data = {symbol for symbol, reference in references.items()
                 if _is_reference(self.store, reference) and reference is not dict.__getitem__(frame, symbol)}
         for term in frame._trail:
             kind = _kind(self.store, term)
+            if kind in ("include", "exclude"):
+                self._listing(kind, _listed(term), frame, data, properties, entries, removed)
+                continue
             if kind not in ("map", "upsert", "update"):
                 continue
             pattern = _pattern(term, {"map": "symbols", "upsert": "exists", "update": "apply"}[kind], kind)
@@ -1528,13 +1560,41 @@ class Interpreter(abc.ABC):
                         for spec in specs:
                             if any(ref["symbol"] not in data for ref in _symbol_refs(spec)):
                                 continue
-                            found = [(symbol, body["name"], entry) for entry in held
+                            found = [(symbol, body["name"], entry, tuple(relation.entry.properties)) for entry in held
                                      if self._matches(relation, entry, spec, frame)]
                             entries += found
                             removal = None if found or verb != "remove" else _removal(spec)
                             if removal is not None:
                                 removed.append((symbol, body["name"], *removal))
         return list(properties), entries, removed
+
+    def _listing(self, kind: str, listed: tuple[list[Any], list[Any]], frame: _Frame, data: set[str],
+                 properties: dict[tuple[str, str], None], entries: list[tuple[str, str, Any, tuple[str, ...]]],
+                 removed: list[tuple[str, str, dict[str, Any], dict[str, Any]]]) -> None:
+        """What an include adds to the state a frame's path references, or an exclude takes out of it, of each object a
+        symbol binds that has a reference, in place (`_referenced`, CAP-324): never a relation entry a symbol binds, and
+        never the objects an entry links, which are not bound."""
+        listed_properties, listed_adjacencies = listed
+        schemas = {symbol: self.schema_of(dict.__getitem__(frame, symbol))
+                   for symbol in dict.keys(frame) if symbol in data}
+        if kind == "include":
+            for symbol, schema in schemas.items():
+                names = _declaring(schema.properties, listed_properties)
+                properties.update(dict.fromkeys((symbol, name) for name in names))
+                for adjacency in _declaring(schema.adjacencies, listed_adjacencies):
+                    relation = schema.adjacencies[adjacency].relation
+                    carried = tuple(_declaring(relation.entry.properties, listed_properties))
+                    entries += [(symbol, adjacency, entry, carried)
+                                for entry in self.entries(dict.__getitem__(frame, symbol), schema, adjacency)]
+            return
+        for symbol, schema in schemas.items():
+            for name in _declaring(schema.properties, listed_properties):
+                properties.pop((symbol, name), None)
+        excluded = {symbol: _declaring(schema.adjacencies, listed_adjacencies) for symbol, schema in schemas.items()}
+        removed[:] = [item for item in removed if item[1] not in excluded[item[0]]]
+        entries[:] = [(symbol, adjacency, entry, tuple(name for name in carried if name not in _declaring(
+            schemas[symbol].adjacencies[adjacency].relation.entry.properties, listed_properties)))
+            for symbol, adjacency, entry, carried in entries if adjacency not in excluded[symbol]]
 
     # --- The walk of the terms ---
 
@@ -1665,6 +1725,17 @@ class Interpreter(abc.ABC):
                     continue
                 unique[identity] = kept
             frames = [*unique.values(), *passing]
+        elif kind in ("include", "exclude"):  # reading only: each frame passes on, the term on its path (CAP-324)
+            listed = _listed(term)
+            made = []
+            for frame in frames:
+                if frame.terminal:  # a routing mark: passed through, not interpreted
+                    made.append(frame)
+                elif kind == "include" and not run.write and self.cache and self._unknown(frame, *listed):
+                    run.halt(frame, at)  # a cache layer's: what it does not know of an object, the layer below
+                else:
+                    made += _on([_Frame(frame)], frame, term)
+            frames = made
         elif kind == "partition":
             arms = [((*at, "branches", index), entry.branch) for index, entry in enumerate(term.branches)]
             first = store.member(term, "first")
@@ -1685,6 +1756,20 @@ class Interpreter(abc.ABC):
             frames = joined
         after = _next(term, "then")
         return frames if after is None else self._run(after, frames, (*at, "then", 0, _kind(store, after)), run)
+
+    def _unknown(self, frame: _Frame, properties: list[Any], adjacencies: list[Any]) -> bool:
+        """Whether a cache layer, interpreting an include read-only over a frame, does not know what it lists of an
+        object the frame binds: the frame holds a reference it cannot resolve, or binds an object whose schema declares
+        a listed property or adjacency and that it does not hold all of (`knows`), so that the frame halts at the term
+        for the layer below (CAP-324)."""
+        if self._unresolved(frame):
+            return True
+        for target in dict.values(frame):
+            if not self.knows(target):
+                schema = self.schema_of(target)
+                if _declaring(schema.properties, properties) or _declaring(schema.adjacencies, adjacencies):
+                    return True
+        return False
 
     def _term(self, kind: str, pattern: Any, frame: _Frame, key: str | None,
               halted: list[dict[str, Any]] | None) -> list[_Frame]:

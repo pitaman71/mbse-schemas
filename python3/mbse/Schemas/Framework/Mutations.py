@@ -52,9 +52,12 @@ def install(txn: Any) -> Any:
             "AdjacencyRemove": S.OfObject, "AdjacencyClear": S.OfObject, "OfPattern": S.OfContainer, "Spec": S.OfObject,
             "OfTerm": S.OfUnion, "OfTransaction": S.OfObject, "Session": S.OfObject, "Where": S.OfObject, "OfMap": S.OfObject, "OfReduce": S.OfObject,
             "OfPartition": S.OfObject, "OfBranch": S.OfObject, "OfUpdate": S.OfObject, "OfUpsert": S.OfObject,
+            "OfInclude": S.OfObject, "OfExclude": S.OfObject,
             "HasRoot": S.OfRelation, "Then": S.OfRelation, "MapsSymbols": S.OfRelation, "MapsVariables": S.OfRelation,
             "ReducesSymbols": S.OfRelation, "ReducesVariables": S.OfRelation, "Branching": S.OfRelation,
             "Otherwise": S.OfRelation, "Requiring": S.OfRelation, "Applies": S.OfRelation, "Exists": S.OfRelation,
+            "IncludesProperty": S.OfRelation, "IncludesAdjacency": S.OfRelation, "ExcludesProperty": S.OfRelation,
+            "ExcludesAdjacency": S.OfRelation,
         })
         .spec([
             lambda _: _.Payload.name("Mutations.Payload"),  # untyped: interpreted by the target's schema
@@ -185,6 +188,8 @@ def install(txn: Any) -> Any:
                 lambda t: t.name("partition").schema([_.OfPartition]),
                 lambda t: t.name("update").schema([_.OfUpdate]),
                 lambda t: t.name("upsert").schema([_.OfUpsert]),
+                lambda t: t.name("include").schema([_.OfInclude]),
+                lambda t: t.name("exclude").schema([_.OfExclude]),
             ]),
             lambda _: _.HasRoot.name("Mutations.HasRoot").links([
                 lambda t: t.name("transaction"), lambda t: t.name("term").schema([_.OfTerm])]).uniques([["term"]]),
@@ -210,6 +215,16 @@ def install(txn: Any) -> Any:
                 lambda t: t.name("term"), lambda t: t.name("pattern").schema([S.OfPattern])]).uniques([["pattern"]]),
             lambda _: _.Exists.name("Mutations.Exists").links([
                 lambda t: t.name("term"), lambda t: t.name("pattern").schema([S.OfPattern])]).uniques([["pattern"]]),
+            # an include's and an exclude's members, each a schema object by reference to the schema that declares it,
+            # a set ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#decided))
+            lambda _: _.IncludesProperty.name("Mutations.IncludesProperty").links([
+                lambda t: t.name("term"), lambda t: t.name("property").schema([S.OfProperty])]).uniques([]),
+            lambda _: _.IncludesAdjacency.name("Mutations.IncludesAdjacency").links([
+                lambda t: t.name("term"), lambda t: t.name("adjacency").schema([S.OfAdjacency])]).uniques([]),
+            lambda _: _.ExcludesProperty.name("Mutations.ExcludesProperty").links([
+                lambda t: t.name("term"), lambda t: t.name("property").schema([S.OfProperty])]).uniques([]),
+            lambda _: _.ExcludesAdjacency.name("Mutations.ExcludesAdjacency").links([
+                lambda t: t.name("term"), lambda t: t.name("adjacency").schema([S.OfAdjacency])]).uniques([]),
             lambda _: _.Session.name("Mutations.OfTransaction.Session").properties({  # what Provenance records
                 "id": S.OfStr,      # the service's: what it knows a validated token by
                 "who": S.OfStr,     # the service's: the identity the token gave, by name
@@ -255,6 +270,16 @@ def install(txn: Any) -> Any:
                 "key": S.OfStr,
             }).adjacencies({
                 "exists": lambda a: a.relation([_.Exists]).me("term"),
+                "then": lambda a: a.relation([_.Then]).me("term"),
+            }),
+            lambda _: _.OfInclude.name("Mutations.OfInclude").ref(True).adjacencies({  # reads only (CAP-324)
+                "properties": lambda a: a.relation([_.IncludesProperty]).me("term"),
+                "adjacencies": lambda a: a.relation([_.IncludesAdjacency]).me("term"),
+                "then": lambda a: a.relation([_.Then]).me("term"),
+            }),
+            lambda _: _.OfExclude.name("Mutations.OfExclude").ref(True).adjacencies({  # reads only (CAP-324)
+                "properties": lambda a: a.relation([_.ExcludesProperty]).me("term"),
+                "adjacencies": lambda a: a.relation([_.ExcludesAdjacency]).me("term"),
                 "then": lambda a: a.relation([_.Then]).me("term"),
             }),
         ])]))])

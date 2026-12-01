@@ -58,6 +58,13 @@
  * A symbol of a meta-schema (`store.Schemas.OfObject`, ...) binds schema objects: a module's `install(txn)` upserts its
  * schemas, each found by its name, so that a transaction defines and extends schemas (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)).
  *
+ * An upsert's symbol of an owned schema is written with its one owning entry in the same clause, its owner a singleton, a
+ * symbol given a reference, an object reference, or a symbol so written; the expression's check refuses it otherwise,
+ * before anything runs, and the upsert binds each owner before what it owns, so that it finds or creates the object
+ * through that entry whatever order the clause declares its symbols in ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md)):
+ *
+ *     (_: any) => _.book.contacts({ ada: (e: any) => e.contact(_.ada) })
+ *
  * Each layer of a stack interprets with an interpreter of its own, coupled with it ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)):
  * `Interpreter`, the base class, holds what every layer interprets alike, the walk of the terms, binding symbols, frames
  * and their errors, unique clauses checked at commit and the stream, and drives the layer's reads and writes of its own
@@ -842,7 +849,8 @@ export interface Subscription {
  * so that either takes it (`from(observable)`, through its `"@@observable"` member). `subscribe` takes an observer, or
  * its `next`, `error` and `complete`, and gives back a `Subscription`, which it gives the observer's `start` first, as
  * the proposal does. A store's stream is produced synchronously, within `subscribe`; unsubscribed from within `next`, it
- * is given nothing more. */
+ * is given nothing more. Its error, where the observer gives no `error`, is thrown from `subscribe`, as Python raises it
+ * to whoever reads the stream: never dropped. */
 export class Observable<T> {
   constructor(private readonly produce: (observer: Observer<T> & { readonly closed: boolean }) => void) {}
 
@@ -859,7 +867,8 @@ export class Observable<T> {
       next: (value) => given.next?.(value),
       error: (thrown) => {
         closed = true;
-        given.error?.(thrown);
+        if (given.error === undefined) throw thrown; // given no handler, thrown to the subscriber, as Python raises it to who iterates
+        given.error(thrown);
       },
       complete: () => {
         closed = true;
@@ -1235,6 +1244,7 @@ function check(store: any, term: any, bound: Set<string>): Set<string> {
     const pattern = patternOf(term, kind === "map" ? "symbols" : "exists", kind);
     symbols(store, pattern);
     linksSet(membersOf(store, pattern));
+    if (kind === "upsert") placed(store, pattern);
     bound = new Set([...bound, ...pattern.symbols.keys()]);
   } else if (kind === "update") {
     const pattern = patternOf(term, "apply", kind);
@@ -1289,6 +1299,106 @@ function symbols(store: any, pattern: any): void {
   }
 }
 
+/** The owning entries a pattern's spec writes for each of its symbols given an owned schema ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)),
+ * each as the owner it links: the owner's symbol, or null where the entry gives the owner otherwise, by an object
+ * reference, which places it as a symbol given a reference is placed. An owning entry is an `as_adjacency` clause's entry
+ * inserted, in the symbol's own clauses through an adjacency of its schema marked `owner()`, or in another symbol's,
+ * linking it through the link such an adjacency fills. A symbol given a reference, a singleton's, a counted object's
+ * (until [INI-082: eliminate counted objects](mbse:mbse-basis/proposals/PRIORITIES.md#ini-082--eliminate-counted-objects)) and a meta-schema's, placed by its name (object identity 86), are left out: the rule leaves
+ * them alone. Read through the visitors of the spec's clauses, each the branch its union holds
+ * ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
+function owning(store: any, pattern: any): Map<string, (string | null)[]> {
+  const clauses = clausesOf(store, pattern);
+  const schemas = new Map<string, any>([...pattern.symbols].map(([name, symbol]: [string, any]) =>
+    [name, _recordedSchema(store, name, symbol)]));
+  const found = new Map<string, (string | null)[]>();
+  for (const [name, symbol] of pattern.symbols as Map<string, any>) {
+    const schema = symbol.schema;
+    if (schema === null || Proxies._counted_schema(schema) || schema.singleton !== null || meta(store, schema)) continue;
+    const owners = Proxies._owner_adjacencies(schema) as any[];
+    const owned: (string | null)[] = [];
+    found.set(name, owned);
+    for (const [other, given] of clauses) {
+      for (const clause of given) {
+        const written = clause.as_adjacency; // the branch its union holds; empty where it holds another
+        if (written.as_schema() === null) continue;
+        const adjacency = schemas.get(other).adjacencies.get(written.name.get());
+        for (const [, verb] of heldBy(written.mutations)) {
+          const inserted = verb.insert;
+          if (inserted.as_schema() === null) continue;
+          for (const [, entry] of heldBy(inserted.entries)) {
+            const links = linkedSymbols(entry);
+            if (other === name && adjacency.owner) { // its own: the entry links its owner
+              owned.push([...links.values()][0] ?? null);
+            } else if ([...links].some(([link, linked]) => linked === name
+              && owners.some((a: any) => a.relation === adjacency.relation && a.me === link))) { // its owner's: the entry links it
+              owned.push(other);
+            }
+          }
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** The links an entry's clause sets, read through its visitors, each the symbol whose object it links, or null where it
+ * links an object otherwise: by an object reference, a parameter reference, or one it defines. */
+function linkedSymbols(entry: any): Map<string, string | null> {
+  const links = new Map<string, string | null>();
+  for (const [, part] of heldBy(entry.mutations)) {
+    const link = part.as_link;
+    if (link.as_schema() === null) continue;
+    for (const [, verb] of heldBy(link.mutations)) links.set(link.name.get(), verb.set.reference.symbol.get() ?? null);
+  }
+  return links;
+}
+
+/** Refuses an upsert's symbol given an owned schema that its clause writes without its owning entry, or with more than
+ * one, and symbols whose owners own each other, none placed by a singleton or a reference: an upsert finds or creates an
+ * owned object through its owning entry, written in the same clause, its owner itself placed by the rule
+ * ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). */
+function placed(store: any, pattern: any): void {
+  const found = owning(store, pattern);
+  for (const [name, owners] of found) {
+    if (owners.length !== 1) {
+      const schema = store.name_of(pattern.symbols.get(name).schema);
+      const written = owners.length === 0 ? "without its owning entry" : `with ${owners.length} owning entries`;
+      throw new ValueError(`symbol ${repr(name)} of an upsert, a ${repr(schema)}, is written ${written}: an upsert finds or `
+        + "creates an owned object through its one owning entry, written in the same clause");
+    }
+  }
+  for (const [name, owners] of found) {
+    const chain = [name];
+    let owner = owners[0] as string | null;
+    while (owner !== null && found.has(owner)) { // an owner placed by a singleton, a reference or an object reference ends it
+      if (chain.includes(owner)) {
+        const cycle = chain.slice(chain.indexOf(owner)).map((symbol) => repr(symbol)).join(", ");
+        throw new ValueError(`symbols ${cycle} of an upsert own each other: an owned object's chain of owners starts `
+          + "from a singleton, a symbol given a reference or an object reference");
+      }
+      chain.push(owner);
+      owner = (found.get(owner) as (string | null)[])[0] as string | null;
+    }
+  }
+}
+
+/** The symbols an upsert binds that `frame` does not, each owned symbol after its owner, so that it is found or created
+ * through its owning entry wherever that entry stands in the spec, and the order in which the pattern declares its
+ * symbols decides nothing ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). `placed` refused a chain of owners that comes back to
+ * itself. */
+function inOrder(store: any, pattern: any, frame: Map<string, unknown>): string[] {
+  const found = owning(store, pattern);
+  const waiting = [...pattern.symbols.keys()].filter((name: string) => !frame.has(name));
+  const ordered: string[] = [];
+  while (waiting.length > 0) {
+    const name = waiting.find((symbol) => !(found.get(symbol) ?? []).some((owner) => waiting.includes(owner as string))) as string;
+    waiting.splice(waiting.indexOf(name), 1);
+    ordered.push(name);
+  }
+  return ordered;
+}
+
 /** Whether `schema` is a meta-schema: its objects are schema objects (`Schemas.OfObject`, ...), written by their builders
  * (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)). */
 function meta(store: any, schema: any): boolean {
@@ -1326,31 +1436,46 @@ function elementsOf(container: any): [unknown, any][] {
   return found;
 }
 
+/** The elements of the container a property holds, read through its visitor, in order. */
+function heldBy(property: any): [unknown, any][] {
+  let found: [unknown, any][] = [];
+  property.as_value((a: any) => {
+    found = elementsOf(a);
+  });
+  return found;
+}
+
 /** A pattern's spec, by symbol: the clauses of the object each binds, its items in order, read through the visitors of
  * its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)); each clause, a
  * `Mutations.OfObject`, as plain data within its symbol's schema, which the interpreter reads ([CAP-327: mutation
  * expressions read with no bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327) reads them through their visitors). */
 function membersOf(store: any, pattern: any): Map<string, Members> {
-  const builder = Builders._builder_for(pattern) as new (...args: unknown[]) => any;
-  const read = new builder(pattern, false, store);
   const schemas = Plain._spec_schemas(store, pattern.symbols);
   const clause = store.registered("Mutations.OfObject");
   const names = Plain._names(store);
   const members = new Map<string, Members>();
-  let items: [unknown, any][] = [];
-  read.spec.as_value((a: any) => {
-    items = elementsOf(a);
-  });
-  for (const [, item] of items) {
-    for (const [name, clauses] of elementsOf(item)) {
-      const schema = schemas.get(name as string);
-      if (!members.has(name as string)) members.set(name as string, []);
-      Plain._within(schema === undefined ? null : new Plain._Clauses(store, schema), () => {
-        for (const [, given] of elementsOf(clauses)) (members.get(name as string) as Members).push(Plain._any(given, clause, names)[1] as Map<string, any>);
-      });
-    }
+  for (const [name, given] of clausesOf(store, pattern)) {
+    const schema = schemas.get(name);
+    Plain._within(schema === undefined ? null : new Plain._Clauses(store, schema), () => {
+      members.set(name, given.map((written) => Plain._any(written, clause, names)[1] as Map<string, any>));
+    });
   }
   return members;
+}
+
+/** A pattern's spec, by symbol: the clauses of the object each binds, each a `Mutations.OfObject` union's visitor, its
+ * items in order, read through the visitors of its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
+function clausesOf(store: any, pattern: any): Map<string, any[]> {
+  const builder = Builders._builder_for(pattern) as new (...args: unknown[]) => any;
+  const read = new builder(pattern, false, store);
+  const clauses = new Map<string, any[]>();
+  for (const [, item] of heldBy(read.spec)) {
+    for (const [name, given] of elementsOf(item)) {
+      if (!clauses.has(name as string)) clauses.set(name as string, []);
+      (clauses.get(name as string) as any[]).push(...elementsOf(given).map(([, written]) => written));
+    }
+  }
+  return clauses;
 }
 
 /** A spec item's one member: its kind and its body. */
@@ -2048,8 +2173,8 @@ export abstract class Interpreter {
     const members = membersOf(this.store, pattern);
     let frames: Bound[] = [new Map(frame)];
     const cache = halted !== null && this.cache; // a cache layer's, read-only: what it can know alone
-    for (const [name, symbol] of pattern.symbols) {
-      if (frame.has(name)) continue;
+    for (const name of upsert ? inOrder(store, pattern, frame) : [...pattern.symbols.keys()].filter((symbol: string) => !frame.has(symbol))) {
+      const symbol = pattern.symbols.get(name);
       const reference = _givenReference(symbol);
       if (reference !== null) { // what it designates, or no frame where the layer holds none (references 8 in [CAP-141: queries start from a referenced object](mbse:mbse-basis/docs/capabilities/CAP-141.md#decided))
         const path = (Plain.ToPlain(store)(reference.as_schema(), reference) as Map<string, unknown>).get("path");
@@ -2103,6 +2228,8 @@ export abstract class Interpreter {
       frames = grown;
     }
     if (upsert) {
+      const declared = [...frame.keys(), ...[...pattern.symbols.keys()].filter((name: string) => !frame.has(name))];
+      frames = frames.map((bound) => new Map(declared.map((name) => [name, bound.get(name)]))); // as the pattern declares them
       for (const bound of frames) this._writeSpec(pattern, bound);
       return frames;
     }

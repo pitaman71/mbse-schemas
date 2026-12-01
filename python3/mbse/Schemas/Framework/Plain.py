@@ -198,6 +198,146 @@ class _Defined(_InSpec):
         return None
 
 
+# --- A spec's clauses, written through the `Mutations` builders ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)) ---
+# Each writer is given the visitor of the element it writes, a value of the union or the object it is of, and writes it
+# through its builder: a clause, a `Mutations.OfObject`; an entry, a `Mutations.OfEntry`; a link set, a
+# `Mutations.OfLink.Set`.
+
+Writer = Callable[[Any], Any]
+
+
+def _fill(writers: list[Writer]) -> Writer:
+    """Writes, through a container's visitor, each writer's element after those it holds."""
+    def fill(container: Any) -> Any:
+        for writer in writers:
+            writer(container.at(len(container)))
+        return container
+
+    return fill
+
+
+def _append(member: Any, writers: list[Writer]) -> Any:
+    """Writes each writer's element after those a container member, a property's visitor, holds."""
+    return member.as_value(lambda a: a.as_container(_fill(writers)))
+
+
+def _verbs_of(writer: Writer) -> Writer:
+    """A list of one verb, the union value `writer` writes, given to a clause's `mutations`."""
+    return lambda m: _append(m, [lambda e: e.as_union(writer)])
+
+
+def _clause_property(name: str, value: Any) -> Writer:
+    """A clause setting an object's property `name` to `value`, a value carrying its schema or a scalar, as a payload;
+    None, clearing it."""
+    verb = (lambda v: v.set(lambda s: s.value(value))) if value is not None else (lambda v: v.clear(lambda c: c))
+    return lambda e: e.as_union(lambda u: u.as_property(lambda p: p.name(name).mutations(_verbs_of(verb))))
+
+
+def _clause_adjacency(name: str, verb: str, entries: list[Writer]) -> Writer:
+    """A clause inserting into an object's adjacency `name` the entries `entries` write, or removing those that agree
+    with them, or clearing it (`verb`)."""
+    def given(v: Any) -> Any:
+        if verb == "clear":
+            return v.clear(lambda c: c)
+        return getattr(v, verb)(lambda g: _append(g.entries, entries))
+
+    return lambda e: e.as_union(lambda u: u.as_adjacency(lambda a: a.name(name).mutations(_verbs_of(given))))
+
+
+def _entry_of(parts: list[Writer]) -> Writer:
+    """An entry a clause inserts or removes, its links' and its properties' mutations each a part's."""
+    return lambda e: e.as_object(lambda o: _append(o.mutations, parts))
+
+
+def _part_link(name: str, target: Writer) -> Writer:
+    """An entry's link `name` set to what `target` writes in a `Mutations.OfLink.Set`."""
+    return lambda e: e.as_union(lambda u: u.as_link(lambda l: l.name(name).mutations(_verbs_of(
+        lambda v: v.set(target)))))
+
+
+def _part_property(name: str, value: Any) -> Writer:
+    """An entry's property `name` set to `value`, as a payload; None, cleared."""
+    verb = (lambda v: v.set(lambda s: s.value(value))) if value is not None else (lambda v: v.clear(lambda c: c))
+    return lambda e: e.as_union(lambda u: u.as_property(lambda p: p.name(name).mutations(_verbs_of(verb))))
+
+
+def _to_symbol(symbol: str) -> Writer:
+    """A link set to the object a symbol binds."""
+    return lambda s: s.reference(lambda r: r.symbol(symbol))
+
+
+def _to_path(path: Any) -> Writer:
+    """A link set to the object at a path, a `Paths.OfRoot` value."""
+    return lambda s: s.reference(lambda r: r.path(path))
+
+
+def _to_parameter(parameter: Any) -> Writer:
+    """A link set to a parameter reference standing in an object's place (CAP-312)."""
+    return lambda s: s.reference(parameter)
+
+
+def _to_definition(schema: str, clauses: list[Writer]) -> Writer:
+    """A link set to an object defined where it is linked: its schema's registered name and its own clauses."""
+    return lambda s: getattr(s, "def")(lambda d: _append(d.schema(schema).mutations, clauses))
+
+
+def _spec_item(clauses: list[tuple[str, list[Writer]]]) -> Writer:
+    """An item of a pattern's spec, a `Mutations.OfPattern`: for each symbol, the clauses of the object it binds."""
+    def write(element: Any) -> Any:
+        return element.as_container(lambda by: [by.at(symbol).as_container(_fill(writers)) for symbol, writers in clauses])
+
+    return write
+
+
+def _spec_of(store: Any, items: list[Writer]) -> Any:
+    """A pattern's spec, a value built through its builders, its items those `items` write."""
+    builder = Proxies._standalone(_spec_schema(store), None, store)
+    for item in items:
+        item(builder.at(len(builder)))
+    return builder.create()
+
+
+def _held(store: Any, read: Any, schema: Any) -> Any:
+    """The value `read`, a `Visitors.OfAny`, holds as a value of `schema`, as a payload is given: a scalar, or a value
+    carrying its schema, a parameter reference standing in its place among them; a container a schema object holds,
+    which is host data, built through a builder of its schema, each element so. None where it holds none."""
+    found: list[Any] = []
+    read.as_parameter(lambda p: found.extend([p] if _present(p) else []))
+    if found:
+        return Proxies._durable(found[0])
+    schema = Proxies._deref(schema)
+    if isinstance(schema, Schemas.OfScalar.Data):
+        read.as_scalar(lambda v: found.append(v.get()))
+        return found[0]
+    kinds = ((Schemas.OfContainer.Data, "as_container"), (Schemas.OfObject.Data, "as_object"),
+             (Schemas.OfUnion.Data, "as_union"), (Schemas.OfIntersection.Data, "as_intersection"))
+    if isinstance(schema, Schemas.OfAny.Value):
+        read.as_scalar(lambda v: found.extend([] if v.get() is None else [v.get()]))
+        selects = [select for _, select in kinds]
+    else:
+        selects = [select for kind, select in kinds if isinstance(schema, kind)]
+    for select in selects:
+        getattr(read, select)(lambda v: found.extend([v] if _present(v) else []))
+    if not found:
+        return None
+    held = Proxies._durable(found[0])
+    if not isinstance(schema, Schemas.OfContainer.Data) or isinstance(held, Proxies._Containing):
+        return held
+    builder = Proxies._standalone(schema, None, store)  # a schema object's container: host data
+    pairs: list[tuple[Any, Any]] = []
+    found[0].as_entries(pairs.extend)
+    for index, element in pairs:  # each present: a schema object's containers hold no absent element
+        builder.at(index).write(_held(store, element, schema.element))
+    return builder.create()
+
+
+def _held_by(store: Any, read: Readers.OfProperty, schema: Any) -> Any:
+    """The value a property holds, read through its visitor, as a payload is given (`_held`)."""
+    found: list[Any] = []
+    read.as_value(lambda a: found.append(_held(store, a, schema)))
+    return found[0]
+
+
 def _spec_schemas(store: Any, symbols: dict[str, Any]) -> dict[str, Any]:
     """The schema of the object each of a pattern's symbols binds, by which its clauses are read and written: its own,
     or that of the object its reference designates; a symbol whose schema cannot be known is left out."""
@@ -607,14 +747,6 @@ def _sorted(adjacency: Schemas.OfAdjacency.Data, entries: list[Any], rows: list[
     if all(len({type(key[i]) for key in keys}) == 1 and type(keys[0][i]) in _ORDERED for i in range(len(names))):
         return [entries[i] for i in sorted(range(len(keys)), key=lambda i: keys[i])]
     return entries
-
-
-def _path_of(value: Any) -> PlainData:
-    """A reference object's path, as plain data, in its own store (`Paths.of`)."""
-    from . import Paths
-
-    store = Proxies.store_of(value)
-    return ToPlain(store)(store.Paths.OfRoot.as_schema(), Paths.of(value))
 
 
 def _steps(path_plain: PlainData, where: tuple) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]:
@@ -1070,25 +1202,12 @@ class _Document:
         self.store, self.flat = store, flat
         self._numbers: dict[int, int] = {}  # each object the document holds, by id: its number
         self._order: list[Any] = []
-        self._keying = False  # reading entries' keys: what they link is not yet referred to
 
     def name_of(self, schema: Any) -> str:  # the values' `Ref`: a value of any schema is tagged with its schema's name
         return _Values(self.store).name_of(schema)
 
-    def __call__(self, target: Any) -> dict[str, PlainData]:  # what an entry links, as a spec refers to it
-        if self._keying:
-            return {}
-        number = self._numbers.get(id(target))
-        if number is not None:
-            return {"symbol": str(number)}
-        if Proxies._is_parameter(target):  # in the place of the object it links (CAP-312)
-            return _marked(self.store, target)
-        if isinstance(target, Proxies._ObjectData):
-            if Proxies._counted(target):
-                raise ValueError(f"a document refers to a counted {self.store.name_of(target.as_schema())!r} it does "
-                                 "not hold: a counted object has no identity beyond the document that writes it")
-            return {"path": _path_of(target)}
-        return {"path": _schema_path(self.store._path(target))}  # a schema object, which an extension's relation links
+    def __call__(self, target: Any) -> dict[str, PlainData]:  # reading entries' keys: what they link is not referred to
+        return {}
 
     def _hold(self, value: Any) -> None:
         if id(value) not in self._numbers:
@@ -1101,9 +1220,7 @@ class _Document:
         for name, adjacency in schema.adjacencies.items():
             entries = list(getattr(value, name))
             if entries:
-                self._keying = True
                 rows = [_entry(entry, adjacency, self) for entry in entries]
-                self._keying = False
                 out.append((name, adjacency, _sorted(adjacency, entries, rows)))
         return out
 
@@ -1130,50 +1247,55 @@ class _Document:
                         if link != adjacency.me and isinstance(target, Proxies._ObjectData) and Proxies._counted(target):
                             self._hold(target)
         written: set[int] = set()
-        items: list[dict[str, PlainData]] = []
+        items: list[Writer] = []
+        store = self.store
         for number, value in enumerate(self._order):
-            members: list[PlainData] = [
-                {"as_property": {"name": prop.as_schema().name, "mutations": [
-                    {"set": {"value": _value(prop, prop.as_schema().schema, self)[1]}}]}}
-                for prop in value.as_properties]
+            clauses = [_clause_property(prop.as_schema().name, _held_by(store, prop, prop.as_schema().schema))
+                       for prop in value.as_properties]
             for name, adjacency, entries in self._entries(value):
                 fresh = [entry for entry in entries if id(entry) not in written]
                 written.update(id(entry) for entry in fresh)
-                rows = [_entry(entry, adjacency, self) for entry in fresh]
-                if rows:
-                    members.append({"as_adjacency": {"name": name, "mutations": [{"insert": {"entries": [
-                        self._spec_entry(row, adjacency) for row in rows]}}]}})
-            if members:
-                items.append({str(number): members})
+                if fresh:
+                    clauses.append(_clause_adjacency(name, "insert", [self._written(entry, adjacency) for entry in fresh]))
+            if clauses:
+                items.append(_spec_item([(str(number), clauses)]))
         symbols = {str(number): value.as_schema() for number, value in enumerate(self._order)}
         for schema_ in symbols.values():
             if not self.store.holds(schema_):
                 raise ValueError(f"a document refers to its objects' schemas by their paths; {schema_.name!r} is a schema "
                                  "the store does not hold")
-        store = self.store
+        spec = _spec_of(store, items) if items else None
         transaction = store.Mutations.OfTransaction(lambda t: (t if uid is None else t.uid(uid)).mutations([
-            lambda mu: mu.upsert(lambda u: (u if uid is None else u.key(uid)).exists([lambda p: p.symbols(symbols)]))]))
-        return _with_spec(_Expression(store, self.flat).object(transaction), items)
+            lambda mu: mu.upsert(lambda u: (u if uid is None else u.key(uid)).exists([
+                lambda p: p.symbols(symbols) if spec is None else p.symbols(symbols).spec(spec)]))]))
+        return _Expression(store, self.flat).object(transaction)
 
-    @staticmethod
-    def _spec_entry(row: dict[str, PlainData], adjacency: Any) -> PlainData:
-        """An entry as a spec inserts it: its links set to what they refer to, then its properties."""
-        links = [link for link in adjacency.relation.entry.links if link != adjacency.me]
-        return {"mutations": [
-            *({"as_link": {"name": link, "mutations": [{"set": {"reference": row[link]}}]}} for link in links),
-            *({"as_property": {"name": name, "mutations": [{"set": {"value": row[name]}}]}}
-              for name in adjacency.relation.entry.properties if name in row),
-        ]}
+    def _written(self, entry: Any, adjacency: Any) -> Writer:
+        """An entry as a spec inserts it, written through the `Mutations` builders: its links set to what they refer to,
+        then its properties, each read through its visitor."""
+        relation = adjacency.relation
+        parts = [_part_link(link, self._link_to(_linked_as_held(entry, link)))
+                 for link in relation.entry.links if link != adjacency.me]
+        for name, prop in relation.entry.properties.items():
+            value = _held_by(self.store, getattr(entry, name), prop.schema)
+            if value is not None:
+                parts.append(_part_property(name, value))
+        return _entry_of(parts)
 
+    def _link_to(self, target: Any) -> Writer:
+        """What an entry links, as a link set refers to it: a symbol, or the path of an object the document does not
+        hold, a parameter reference standing in its place (CAP-312) as itself."""
+        from . import Paths
 
-def _with_spec(written: dict[str, PlainData], items: list[PlainData]) -> dict[str, PlainData]:
-    """A document's or a snapshot's transaction, one upsert of one pattern, with the spec its writer read through the
-    visitors of the objects it holds, as `_Expression` writes a pattern's spec: its first member, a property, within its
-    symbols' schemas ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
-    upsert = written["mutations"][0]["upsert"]  # type: ignore[index, call-overload]
-    if items:
-        upsert["exists"][0] = {"spec": items, **upsert["exists"][0]}
-    return written
+        number = self._numbers.get(id(target))
+        if number is not None:
+            return _to_symbol(str(number))
+        if Proxies._is_parameter(target):
+            return _to_parameter(target)
+        if isinstance(target, Proxies._ObjectData) and Proxies._counted(target):
+            raise ValueError(f"a document refers to a counted {self.store.name_of(target.as_schema())!r} it does not "
+                             "hold: a counted object has no identity beyond the document that writes it")
+        return _to_path(Paths.of(target))  # an object's, or a schema object's, which an extension's relation links
 
 
 _READS = itertools.count(1)  # documents read with no uid of their own, each keyed afresh
@@ -1298,34 +1420,35 @@ class _StoreSnapshot:
             self._written[key] = max(self._written.get(key, 0), count)
         return fresh
 
-    def _refer(self, target: Any) -> PlainData:
-        """What an entry links, as a spec refers to it: a symbol, a path, or, a schema object with no name of its own,
-        its definition where it is linked."""
+    def _refer(self, target: Any) -> Writer:
+        """What an entry links, as a link set refers to it: a symbol, a path, or, a schema object with no name of its
+        own, its definition where it is linked."""
+        from . import Paths
+
         parameter = Proxies._parameter_in(target)
         if parameter is not None:  # in the place of the object it links (CAP-312)
-            return {"reference": _marked(self.store, parameter)}
+            return _to_parameter(Proxies._durable(parameter))
         number = self._numbers.get(id(self._original(target)))
         if number is not None:
-            return {"reference": {"symbol": str(number)}}
+            return _to_symbol(str(number))
         original = target._original  # not a symbol: a schema object, as every object the snapshot reaches is one
         if self._B._named(original) or self.store.framework(original):
-            return {"reference": {"path": _schema_path(self.store._path(original))}}
-        return {"def": {"schema": self.store.name_of(target.as_schema()), "mutations": self._members(target, None)}}
+            return _to_path(Paths.of(original))
+        return _to_definition(self.store.name_of(target.as_schema()), self._members(target, None))
 
-    def _members(self, visitor: Any, wanted: Any) -> list[PlainData]:
-        """What a spec gives of an object: its properties set, a pattern's spec among them, then its named adjacencies'
-        entries not yet written; `wanted` chooses the entries an extension's relations add (a schema the store was made
-        holding)."""
-        framework = self._schema(visitor) and self.store.framework(visitor._original)
-        members: list[PlainData] = [
-            {"as_property": {"name": prop.as_schema().name, "mutations": [
-                {"set": {"value": _value(prop, prop.as_schema().schema, self._names)[1]}}]}}
-            for prop in visitor.as_properties if not framework or prop.as_schema().name == "name"]
+    def _members(self, visitor: Any, wanted: Any) -> list[Writer]:
+        """What a spec gives of an object, as clauses written through the `Mutations` builders: its properties set, a
+        pattern's spec among them, each read through its visitor, then its named adjacencies' entries not yet written;
+        `wanted` chooses the entries an extension's relations add (a schema the store was made holding)."""
+        store = self.store
+        framework = self._schema(visitor) and store.framework(visitor._original)
+        clauses = [_clause_property(prop.as_schema().name, _held_by(store, prop, prop.as_schema().schema))
+                   for prop in visitor.as_properties if not framework or prop.as_schema().name == "name"]
         if self._schema(visitor) and isinstance(visitor._original, self._B._ModuleData) and visitor._original.name is None:
-            members.insert(0, {"as_property": {"name": "name", "mutations": [{"clear": {}}]}})  # the root module: no name
+            clauses.insert(0, _clause_property("name", None))  # the root module: no name
         for name, adjacency, entries in self._entries(visitor):
             relation = adjacency.relation
-            if framework and self.store.framework(relation):
+            if framework and store.framework(relation):
                 continue  # the store's own, between its own schemas: never written
             others = [link for link in relation.entry.links if link != adjacency.me]
             where = self._where(visitor, adjacency)
@@ -1333,30 +1456,30 @@ class _StoreSnapshot:
                     if wanted is None or wanted(self._target(entry, others[0], where))]
             written = []
             for entry in self._fresh(visitor, adjacency, kept):
-                parts = [{"as_link": {"name": link, "mutations": [{"set": self._refer(self._target(entry, link, where))}]}}
-                         for link in others]
+                parts = [_part_link(link, self._refer(self._target(entry, link, where))) for link in others]
                 for n, prop in relation.entry.properties.items():
-                    present, plain = _value(getattr(entry, n), prop.schema, self._names)
-                    if present:
-                        parts.append({"as_property": {"name": n, "mutations": [{"set": {"value": plain}}]}})
-                written.append({"mutations": parts})
+                    value = _held_by(store, getattr(entry, n), prop.schema)
+                    if value is not None:
+                        parts.append(_part_property(n, value))
+                written.append(_entry_of(parts))
             if written:
-                members.append({"as_adjacency": {"name": name, "mutations": [{"insert": {"entries": written}}]}})
-        return members
+                clauses.append(_clause_adjacency(name, "insert", written))
+        return clauses
 
     def _transaction(self, symbols: list[tuple[Any, Any]]) -> PlainData:
         """One transaction of one upsert over `symbols`, each an object and which of its entries the spec writes."""
         self._numbers = {id(self._original(v)): n for n, (v, _) in enumerate(symbols)}
         items = []
         for number, (visitor, wanted) in enumerate(symbols):
-            members = self._members(visitor, wanted)
-            if members:
-                items.append({str(number): members})
+            clauses = self._members(visitor, wanted)
+            if clauses:
+                items.append(_spec_item([(str(number), clauses)]))
         held = {str(n): v.as_schema() for n, (v, _) in enumerate(symbols)}
         store = self.store
+        spec = _spec_of(store, items) if items else None
         transaction = store.Mutations.OfTransaction(lambda t: t.mutations([lambda mu: mu.upsert(lambda u: u.exists([
-            lambda p: p.symbols(held)]))]))
-        return _with_spec(_Expression(store).object(transaction), items)
+            lambda p: p.symbols(held) if spec is None else p.symbols(held).spec(spec)]))]))
+        return _Expression(store).object(transaction)
 
     def run(self) -> list[PlainData]:
         store = self.store

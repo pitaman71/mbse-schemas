@@ -9,7 +9,8 @@
  *
  *     (_: any) => _.bob.name("Bob").knows([_.ada])
  *
- * Each item of a spec is recorded as a `Mutations.OfPattern`, then held, as schema data, in the pattern's property `spec`
+ * Each item of a spec is written through the `Mutations` builders as a `Mutations.OfPattern`, held, as schema data, in
+ * the pattern's property `spec`
  * ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): for each symbol, the mutations of the object it binds, in order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
  * `Plain` writes a property's; an adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
  * {"entries": [...]}}]}}`, each entry `{"mutations": [...]}` of its links (`as_link`) and properties (`as_property`), as
@@ -84,8 +85,9 @@ type PlainMap = Map<string, unknown>;
 
 const m = (entries: [string, unknown][]): PlainMap => new Map(entries);
 
-/** The mutations a spec's callback records over a frame of `symbols`, by symbol (a `Mutations.OfPattern`). */
-export function _recorded(store: any, symbols: Map<string, any>, spec: unknown): PlainMap {
+/** The item a spec's callback records over a frame of `symbols`, a `Mutations.OfPattern`, written through the
+ * `Mutations` builders: for each symbol, the clauses of the object it binds ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
+export function _recorded(store: any, symbols: Map<string, any>, spec: unknown): Plain.Writer {
   const frame = new SpecFrame(store, symbols);
   store._recording += 1;
   try {
@@ -93,8 +95,8 @@ export function _recorded(store: any, symbols: Map<string, any>, spec: unknown):
   } finally {
     store._recording -= 1;
   }
-  return new Map([...frame._states].filter(([, state]) => state.written.length > 0)
-    .map(([name, state]) => [name, state.plain()]));
+  return Plain._spec_item([...frame._states].filter(([, state]) => state.written.length > 0)
+    .map(([name, state]): [string, Plain.Writer[]] => [name, state.clauses()]));
 }
 
 /** A schema object a spec defines where it is linked, `store.Schemas.OfContainer(cb)` within one: its members as `spec`
@@ -177,24 +179,14 @@ class State {
 
   constructor(readonly store: any, readonly schema: any, readonly symbol: string | null = null) {}
 
-  plain(): unknown[] {
-    const names = Plain._names(this.store);
-    const members: unknown[] = [];
-    for (const [kind, what] of this.written) {
-      if (kind === "property") {
-        const prop = this.schema.properties.get(what);
-        const values = new Map([[what as string, Proxies._built(this.values.get(what as string) ?? null)]]); // as a builder's
-        const read = Proxies._makeProperty(values, what as string, prop, this.store, null, false);
-        const [present, plain] = Plain._value(read, prop.schema, names);
-        const verb = present ? m([["set", m([["value", plain]])]]) : m([["clear", new Map()]]);
-        members.push(m([["as_property", m([["name", what], ["mutations", [verb]]])]]));
-      } else {
-        const [name, entries, verb] = what as [string, RecordedEntry[], string];
-        members.push(m([["as_adjacency", m([["name", name], ["mutations", [verb === "clear" ? m([["clear", new Map()]])
-          : m([[verb, m([["entries", entries.map((entry) => entry.plain())]])]])]]])]]));
-      }
-    }
-    return members;
+  /** What it records, as clauses written through the `Mutations` builders, in order: a property's value, a value's
+   * builder finished as a builder's is, or cleared; an adjacency's entries. */
+  clauses(): Plain.Writer[] {
+    return this.written.map(([kind, what]) => {
+      if (kind === "property") return Plain._clause_property(what as string, Proxies._built(this.values.get(what as string) ?? null));
+      const [name, entries, verb] = what as [string, RecordedEntry[], string];
+      return Plain._clause_adjacency(name, verb, entries.map((entry) => entry.written()));
+    });
   }
 }
 
@@ -272,11 +264,8 @@ function makeRecordedSpec(recorder: Recorder): any {
     const state = recorder._state;
     const symbols = declared(state);
     const items = Proxies._isFunction(specs) ? [specs] : [...(specs as Iterable<unknown>)];
-    const elements = Plain._spec_read(state.store, symbols, items.map((item) => _recorded(state.store, symbols, item)));
-    return makeRecordedProperty(recorder, "spec")((p: any) => p.as_value((a: any) => a.as_container((container: any) => {
-      const held = container.length;
-      for (const [index, value] of elements.items) Plain._put(container.at(BigInt(held) + (index as bigint)), value);
-    })));
+    const written = items.map((item) => _recorded(state.store, symbols, item));
+    return makeRecordedProperty(recorder, "spec")((p: any) => Plain._append(p, written));
   };
 }
 
@@ -291,12 +280,12 @@ function declared(state: State): Map<string, any> {
       const held = entry._links.get("symbol") as State;
       const typed = held.written.filter(([k, w]) => k === "adjacency" && (w as [string, unknown])[0] === "schema"
       && (w as unknown[])[2] === "insert");
-      const ref: any = typed.length > 0 ? ((typed[0]![1] as [string, RecordedEntry[]])[1][0]!)._links.get("schema") : new Map();
-      if (!(ref instanceof Map) || !ref.has("path")) {
+      const ref: any = typed.length > 0 ? ((typed[0]![1] as [string, RecordedEntry[]])[1][0]!)._links.get("schema") : null;
+      if (!(ref instanceof Ref) || ref.target === null) {
         throw new ValueError(`symbol ${repr(entry._values.get("name"))} of a pattern whose spec a spec records names no `
           + "schema the store holds: name it by its path, an earlier install's");
       }
-      symbols.set(entry._values.get("name") as string, { schema: Plain._by_path(state.store, ref.get("path"), []) });
+      symbols.set(entry._values.get("name") as string, { schema: ref.target });
     }
   }
   return symbols;
@@ -524,22 +513,16 @@ class RecordedEntry extends Shelled {
     else makeRecordedAdjacency(new Recorder(this._defined(link, schema)), name)([value]);
   }
 
-  plain(): PlainMap {
-    const mutations: unknown[] = [];
-    for (const [link, held] of this._links) {
-      const target = held instanceof State
-        ? m([["def", m([["schema", this._store.name_of(held.schema)], ["mutations", held.plain()]])]])
-        : m([["reference", held]]);
-      mutations.push(m([["as_link", m([["name", link], ["mutations", [m([["set", target]])]]])]]));
+  /** The entry as a clause gives it, written through the `Mutations` builders: its links set, each to what it refers to
+   * or defines, then the properties it gives values. */
+  written(): Plain.Writer {
+    const parts = [...this._links].map(([link, held]) => Plain._part_link(link, held instanceof State
+      ? Plain._to_definition(this._store.name_of(held.schema), held.clauses()) : (held as Ref).writer));
+    for (const name of this._relation.entry.properties.keys()) {
+      const value = Proxies._built(this._values.get(name) ?? null);
+      if (value !== null) parts.push(Plain._part_property(name, value));
     }
-    const names = Plain._names(this._store);
-    for (const [name, prop] of this._relation.entry.properties) {
-      const read = Proxies._makeProperty(new Map([[name, Proxies._built(this._values.get(name) ?? null)]]), name, prop,
-        this._store, null, false);
-      const [present, plain] = Plain._value(read, (prop as any).schema, names);
-      if (present) mutations.push(m([["as_property", m([["name", name], ["mutations", [m([["set", m([["value", plain]])]])]]])]]));
-    }
-    return m([["mutations", mutations]]);
+    return Plain._entry_of(parts);
   }
 }
 
@@ -586,20 +569,26 @@ function makeChained(member: unknown, entry: RecordedEntry): any {
 
 /** How a spec refers to an object it does not define: the symbol that binds it, or its path. A counted object has no
  * path: a spec reaches it through a symbol. */
-function reference(store: any, target: unknown): PlainMap {
+/** How a spec refers to an object it does not define, as a link set's writer; `target`, the object at the path it refers
+ * to, or null where it refers otherwise. */
+class Ref {
+  constructor(readonly writer: Plain.Writer, readonly target: unknown = null) {}
+}
+
+function reference(_store: any, target: unknown): Ref {
   if (Proxies._is_parameter(Proxies._durable(target)) || Proxies._parameter_in(target) !== null) {
-    return Plain._marked(store, Proxies._parameter_in(target) ?? target); // in the object's place (CAP-312)
+    return new Ref(Plain._to_parameter(Proxies._durable(Proxies._parameter_in(target) ?? target))); // in the object's place (CAP-312)
   }
   const recorder = innerOf(target);
   if (recorder instanceof Recorder) {
     if (recorder._state.symbol === null) throw new ValueError("an object a spec defines is linked where it is defined");
-    return m([["symbol", recorder._state.symbol]]);
+    return new Ref(Plain._to_symbol(recorder._state.symbol));
   }
   target = Proxies._deref(target);
   if (Proxies._isObjectData(target) && Proxies._counted(target)) {
     throw new ValueError(`a counted ${repr(innerOf(target)._schemaName)} has no path: a spec refers to it through a symbol`);
   }
-  return m([["path", Plain.ToPlain(store)(store.Paths.OfRoot.as_schema(), Paths.of(target))]]);
+  return new Ref(Plain._to_path(Paths.of(target)), target);
 }
 
 // --- The executor ---

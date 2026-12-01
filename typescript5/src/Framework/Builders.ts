@@ -1226,7 +1226,8 @@ class SpecProp extends ValueProp {
 
 /** A pattern's spec, called: each callback given, in order, handed the frame, whose members are the symbols declared so
  * far, each the visitor of the object it binds, which records what it is given (object identity 76, 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)); each
- * mapping an item as plain data, read within the symbols' schemas; given a spec, it holds it in place of its own. */
+ * mapping an item as plain data, read within the symbols' schemas; given a spec, it holds it in place of its own. Each
+ * item is written through the `Mutations` builders. */
 function specCall(builder: Builder, state: any, specs: unknown): unknown {
   builder._check();
   const store: any = builder._store;
@@ -1236,15 +1237,16 @@ function specCall(builder: Builder, state: any, specs: unknown): unknown {
   }
   const symbols = builder._working.symbols;
   const items = isFunction(specs) ? [specs] : [...(specs as Iterable<unknown>)];
-  const plain = items.map((item) => item instanceof Map ? new Map(item) : Transactions._recorded(store, symbols, item));
-  const elements = PlainModule._spec_read(store, symbols, plain);
-  if (elements.items.length > 0) {
-    state.as_value((a: any) => a.as_container((container: any) => {
-      const held = container.length;
-      for (const [index, value] of elements.items) PlainModule._put(container.at(BigInt(held) + (index as bigint)), value);
-    }));
-  }
+  const written = items.map((item) => item instanceof Map ? readItem(store, symbols, item)
+    : Transactions._recorded(store, symbols, item));
+  if (written.length > 0) PlainModule._append(state, written);
   return builder._proxy;
+}
+
+/** An item given as plain data, read within the symbols' schemas, as its writer. */
+function readItem(store: any, symbols: Map<string, any>, item: Map<string, unknown>): PlainModule.Writer {
+  const [[, decoded]] = PlainModule._spec_read(store, symbols, [new Map(item)]).items;
+  return (element: any) => PlainModule._put(element, decoded);
 }
 
 /** The link an extension's adjacency reaches through, the one of its relation's two that is not `me`; refused where

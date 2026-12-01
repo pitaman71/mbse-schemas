@@ -204,6 +204,149 @@ class Defined extends InSpec {
   }
 }
 
+// --- A spec's clauses, written through the `Mutations` builders ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)) ---
+// Each writer is given the visitor of the element it writes, a value of the union or the object it is of, and writes it
+// through its builder: a clause, a `Mutations.OfObject`; an entry, a `Mutations.OfEntry`; a link set, a
+// `Mutations.OfLink.Set`.
+
+export type Writer = (visitor: any) => unknown;
+
+/** Writes, through a container's visitor, each writer's element after those it holds. */
+function fill(writers: Writer[]): Writer {
+  return (container: any) => {
+    for (const writer of writers) writer(container.at(BigInt(container.length)));
+    return container;
+  };
+}
+
+/** Writes each writer's element after those a container member, a property's visitor, holds. */
+export function _append(member: any, writers: Writer[]): unknown {
+  return member.as_value((a: any) => a.as_container(fill(writers)));
+}
+
+/** A list of one verb, the union value `writer` writes, given to a clause's `mutations`. */
+function verbsOf(writer: Writer): Writer {
+  return (m: any) => _append(m, [(e: any) => e.as_union(writer)]);
+}
+
+/** A verb setting a property to `value` as a payload; null, clearing it. */
+function setOrClear(value: unknown): Writer {
+  return value !== null ? (v: any) => v.set((s: any) => s.value(value)) : (v: any) => v.clear((c: any) => c);
+}
+
+/** A clause setting an object's property `name` to `value`, a value carrying its schema or a scalar, as a payload; null,
+ * clearing it. */
+export function _clause_property(name: string, value: unknown): Writer {
+  return (e: any) => e.as_union((u: any) => u.as_property((p: any) => p.name(name).mutations(verbsOf(setOrClear(value)))));
+}
+
+/** A clause inserting into an object's adjacency `name` the entries `entries` write, or removing those that agree with
+ * them, or clearing it (`verb`). */
+export function _clause_adjacency(name: string, verb: string, entries: Writer[]): Writer {
+  const given = (v: any): unknown => verb === "clear" ? v.clear((c: any) => c) : v[verb]((g: any) => _append(g.entries, entries));
+  return (e: any) => e.as_union((u: any) => u.as_adjacency((a: any) => a.name(name).mutations(verbsOf(given))));
+}
+
+/** An entry a clause inserts or removes, its links' and its properties' mutations each a part's. */
+export function _entry_of(parts: Writer[]): Writer {
+  return (e: any) => e.as_object((o: any) => _append(o.mutations, parts));
+}
+
+/** An entry's link `name` set to what `target` writes in a `Mutations.OfLink.Set`. */
+export function _part_link(name: string, target: Writer): Writer {
+  return (e: any) => e.as_union((u: any) => u.as_link((l: any) => l.name(name).mutations(verbsOf((v: any) => v.set(target)))));
+}
+
+/** An entry's property `name` set to `value`, as a payload; null, cleared. */
+export function _part_property(name: string, value: unknown): Writer {
+  return (e: any) => e.as_union((u: any) => u.as_property((p: any) => p.name(name).mutations(verbsOf(setOrClear(value)))));
+}
+
+/** A link set to the object a symbol binds. */
+export function _to_symbol(symbol: string): Writer {
+  return (s: any) => s.reference((r: any) => r.symbol(symbol));
+}
+
+/** A link set to the object at a path, a `Paths.OfRoot` value. */
+export function _to_path(path: unknown): Writer {
+  return (s: any) => s.reference((r: any) => r.path(path));
+}
+
+/** A link set to a parameter reference standing in an object's place (CAP-312). */
+export function _to_parameter(parameter: unknown): Writer {
+  return (s: any) => s.reference(parameter);
+}
+
+/** A link set to an object defined where it is linked: its schema's registered name and its own clauses. */
+export function _to_definition(schema: string, clauses: Writer[]): Writer {
+  return (s: any) => s.def((d: any) => _append(d.schema(schema).mutations, clauses));
+}
+
+/** An item of a pattern's spec, a `Mutations.OfPattern`: for each symbol, the clauses of the object it binds. */
+export function _spec_item(clauses: [string, Writer[]][]): Writer {
+  return (element: any) => element.as_container((by: any) => {
+    for (const [symbol, writers] of clauses) by.at(symbol).as_container(fill(writers));
+  });
+}
+
+/** A pattern's spec, a value built through its builders, its items those `items` write. */
+export function _spec_of(store: any, items: Writer[]): any {
+  const builder = Proxies._standalone(specSchema(store), null, store);
+  for (const item of items) item(builder.at(BigInt(builder.length)));
+  return builder.create();
+}
+
+/** The value `read`, a `Visitors.OfAny`, holds as a value of `schema`, as a payload is given: a scalar, or a value
+ * carrying its schema, a parameter reference standing in its place among them; a container a schema object holds, which
+ * is host data, built through a builder of its schema, each element so. Null where it holds none. */
+export function _held(store: any, read: any, schema: any): unknown {
+  const found: any[] = [];
+  read.as_parameter((p: any) => {
+    if (present(p)) found.push(p);
+  });
+  if (found.length > 0) return Proxies._durable(found[0]);
+  schema = Proxies._deref(schema);
+  if (schema instanceof Schemas.OfScalar.Data) {
+    read.as_scalar((v: any) => {
+      found.push(v.get());
+    });
+    return found[0] ?? null;
+  }
+  const kinds: [Function, string][] = [[Schemas.OfContainer.Data, "as_container"], [Schemas.OfObject.Data, "as_object"],
+    [Schemas.OfUnion.Data, "as_union"], [Schemas.OfIntersection.Data, "as_intersection"]];
+  let selects: string[];
+  if (schema instanceof Schemas.OfAny.Value) {
+    read.as_scalar((v: any) => {
+      if (v.get() !== null) found.push(v.get());
+    });
+    selects = kinds.map(([, select]) => select);
+  } else selects = kinds.filter(([kind]) => schema instanceof kind).map(([, select]) => select);
+  for (const select of selects) {
+    read[select]((v: any) => {
+      if (present(v)) found.push(v);
+    });
+  }
+  if (found.length === 0) return null;
+  const held = Proxies._durable(found[0]);
+  if (!(schema instanceof Schemas.OfContainer.Data) || Proxies._isContaining(held)) return held;
+  const builder = Proxies._standalone(schema, null, store); // a schema object's container: host data
+  const pairs: [unknown, any][] = [];
+  found[0].as_entries((entries: Iterable<[unknown, any]>) => {
+    pairs.push(...entries);
+  });
+  for (const [index, element] of pairs) builder.at(index).write(_held(store, element, schema.element)); // each present: a schema object's containers hold no absent element
+  return builder.create();
+}
+
+/** The value a property holds, read through its visitor, as a payload is given (`_held`). */
+export function _held_by(store: any, read: any, schema: any): unknown {
+  const found: unknown[] = [];
+  read.as_value((a: any) => {
+    found.push(_held(store, a, schema));
+  });
+  return found[0];
+}
+
 /** The schema of the object each of a pattern's symbols binds, by which its clauses are read and written: its own, or
  * that of the object its reference designates; a symbol whose schema cannot be known is left out. */
 export function _spec_schemas(store: any, symbols: Map<string, any>): Map<string, any> {
@@ -649,27 +792,36 @@ class Document {
   /** Each object the document holds: its number. */
   private readonly numbers = new Map<unknown, number>();
   private readonly order: any[] = [];
-  /** Reading entries' keys: what they link is not yet referred to. */
-  private keying = false;
 
   constructor(private readonly store: any, flat: boolean) {
-    this.ref = Object.assign((target: any): PlainMap => this.refer(target), { flat, store });
+    // reading entries' keys: what they link is not referred to
+    this.ref = Object.assign((_target: any): PlainMap => new Map(), { flat, store });
   }
 
-  /** What an entry links, as a spec refers to it. */
-  private refer(target: any): PlainMap {
-    if (this.keying) return new Map();
+  /** What an entry links, as a link set refers to it: a symbol, or the path of an object the document does not hold, a
+   * parameter reference standing in its place (CAP-312) as itself. */
+  private linkTo(target: any): Writer {
     const number = this.numbers.get(target);
-    if (number !== undefined) return new Map([["symbol", String(number)]]);
-    if (Proxies._is_parameter(target)) return _marked(this.store, target); // in the place of the object it links (CAP-312)
-    if (Proxies._is_data(target)) {
-      if (Proxies._counted(target)) {
-        throw new ValueError(`a document refers to a counted ${repr(this.store.name_of(target.as_schema()))} it does not `
-          + "hold: a counted object has no identity beyond the document that writes it");
-      }
-      return new Map([["path", pathOf(target)]]);
+    if (number !== undefined) return _to_symbol(String(number));
+    if (Proxies._is_parameter(target)) return _to_parameter(target);
+    if (Proxies._is_data(target) && Proxies._counted(target)) {
+      throw new ValueError(`a document refers to a counted ${repr(this.store.name_of(target.as_schema()))} it does not `
+        + "hold: a counted object has no identity beyond the document that writes it");
     }
-    return new Map([["path", schemaPath(this.store._path(target))]]); // a schema object, which an extension's relation links
+    return _to_path(Paths.of(target)); // an object's, or a schema object's, which an extension's relation links
+  }
+
+  /** An entry as a spec inserts it, written through the `Mutations` builders: its links set to what they refer to, then
+   * its properties, each read through its visitor. */
+  private written(e: any, adjacency: Schemas.OfAdjacency.Data): Writer {
+    const relation = adjacency.relation as Schemas.OfRelation.Data;
+    const parts = [...relation.entry.links.keys()].filter((link) => link !== adjacency.me)
+      .map((link) => _part_link(link, this.linkTo(linkedAsHeld(e, link))));
+    for (const [name, prop] of relation.entry.properties) {
+      const held = _held_by(this.store, e[name], prop.schema);
+      if (held !== null) parts.push(_part_property(name, held));
+    }
+    return _entry_of(parts);
   }
 
   private hold(value: unknown): void {
@@ -685,9 +837,7 @@ class Document {
     for (const [name, adjacency] of value.as_schema().adjacencies as Map<string, Schemas.OfAdjacency.Data>) {
       const held = [...(value[name] as Readers.OfAdjacency)];
       if (held.length === 0) continue;
-      this.keying = true;
       const rows = held.map((e) => entry(e, adjacency, this.ref));
-      this.keying = false;
       out.push([name, adjacency, sorted(adjacency, held, rows)]);
     }
     return out;
@@ -717,20 +867,16 @@ class Document {
       }
     }
     const written = new Set<unknown>();
-    const items: PlainMap[] = [];
+    const items: Writer[] = [];
     this.order.forEach((value, number) => {
-      const members: PlainData[] = [...value.as_properties].map((prop: any) => m([["as_property", m([
-        ["name", prop.as_schema().name],
-        ["mutations", [m([["set", m([["value", this.valueOf(prop)]])]])]]])]]));
+      const clauses: Writer[] = [...value.as_properties].map((prop: any) => _clause_property(prop.as_schema().name,
+        _held_by(this.store, prop, prop.as_schema().schema)));
       for (const [name, adjacency, held] of this.entries(value)) {
         const fresh = held.filter((e) => !written.has(Proxies._innerOf(e)));
         for (const e of fresh) written.add(Proxies._innerOf(e));
-        if (fresh.length > 0) {
-          members.push(m([["as_adjacency", m([["name", name], ["mutations", [m([["insert", m([["entries",
-            fresh.map((e) => specEntry(entry(e, adjacency, this.ref), adjacency))]])]])]]])]]));
-        }
+        if (fresh.length > 0) clauses.push(_clause_adjacency(name, "insert", fresh.map((e) => this.written(e, adjacency))));
       }
-      if (members.length > 0) items.push(m([[String(number), members]]));
+      if (clauses.length > 0) items.push(_spec_item([[String(number), clauses]]));
     });
     const symbols = Object.fromEntries(this.order.map((value, number) => [String(number), value.as_schema()]));
     for (const held of Object.values(symbols)) {
@@ -739,25 +885,12 @@ class Document {
           + "store does not hold");
       }
     }
+    const spec = items.length > 0 ? _spec_of(this.store, items) : null;
     const transaction = this.store.Mutations.OfTransaction((t: any) => (uid === undefined ? t : t.uid(uid)).mutations([
-      (mu: any) => mu.upsert((u: any) => (uid === undefined ? u : u.key(uid)).exists([(p: any) => p.symbols(symbols)]))]));
-    return withSpec(new Expression(this.store, this.ref.flat === true).object(transaction), items);
+      (mu: any) => mu.upsert((u: any) => (uid === undefined ? u : u.key(uid)).exists([(p: any) => spec === null
+        ? p.symbols(symbols) : p.symbols(symbols).spec(spec)]))]));
+    return new Expression(this.store, this.ref.flat === true).object(transaction);
   }
-
-  private valueOf(prop: any): PlainData {
-    return value(prop, prop.as_schema().schema, this.ref)[1];
-  }
-}
-
-/** An entry as a spec inserts it: its links set to what they refer to, then its properties. */
-function specEntry(row: PlainMap, adjacency: Schemas.OfAdjacency.Data): PlainMap {
-  const relation = adjacency.relation as Schemas.OfRelation.Data;
-  const links = [...relation.entry.links.keys()].filter((link) => link !== adjacency.me);
-  return m([["mutations", [
-    ...links.map((link) => m([["as_link", m([["name", link], ["mutations", [m([["set", m([["reference", row.get(link)!]])]])]]])]])),
-    ...[...relation.entry.properties.keys()].filter((name) => row.has(name)).map((name) => m([["as_property", m([["name", name],
-      ["mutations", [m([["set", m([["value", row.get(name)!]])]])]]])]])),
-  ]]]);
 }
 
 const ORDERED = new Set(["boolean", "bigint", "number", "string"]);
@@ -830,12 +963,6 @@ export function _symbol(plain: unknown): string {
   if (!(plain instanceof Map)) return Json.dumps(plain as PlainData);
   const keys = sortedStrings([...plain.keys()] as string[]);
   return `{${keys.map((key) => `${JSON.stringify(key)}:${_symbol(plain.get(key))}`).join(",")}}`;
-}
-
-/** A reference object's path, as plain data, in its own store (`Paths.of`). */
-function pathOf(value: unknown): PlainMap {
-  const store: any = Proxies._store_of(value);
-  return ToPlain(store)(store.Paths.OfRoot.as_schema(), Paths.of(value)) as PlainMap;
 }
 
 type Step = [string, string, PlainMap];
@@ -1287,11 +1414,6 @@ function put(element: any, value: unknown): void {
 
 // --- Snapshots: a store as two transactions ([CAP-127: snapshots made of transactions](mbse:mbse-basis/docs/capabilities/CAP-127.md)) ---
 
-/** A plain mapping of `entries`, in order. */
-function m(entries: [string, PlainData][]): PlainMap {
-  return new Map(entries);
-}
-
 /** A member of a snapshot a store ignored on reading it: where it is, and why (`FromPlain(store).Snapshot`). */
 export interface Ignored {
   path: string;
@@ -1419,66 +1541,61 @@ class StoreSnapshot {
     return fresh;
   }
 
-  /** What an entry links, as a spec refers to it: a symbol, a path, or, a schema object with no name of its own, its
-   * definition where it is linked. */
-  private refer(target: any): PlainMap {
+  /** What an entry links, as a link set refers to it: a symbol, a path, or, a schema object with no name of its own,
+   * its definition where it is linked. */
+  private refer(target: any): Writer {
     const parameter = Proxies._parameter_in(target);
-    if (parameter !== null) return m([["reference", _marked(this.store, parameter)]]); // in the object's place (CAP-312)
+    if (parameter !== null) return _to_parameter(Proxies._durable(parameter)); // in the object's place (CAP-312)
     const number = this.numbers.get(this.original(target));
-    if (number !== undefined) return m([["reference", m([["symbol", String(number)]])]]);
+    if (number !== undefined) return _to_symbol(String(number));
     const original = this.original(target); // not a symbol: a schema object, as every object the snapshot reaches is one
-    if (Builders._named(original) || this.store.framework(original)) {
-      return m([["reference", m([["path", schemaPath(this.store._path(original)!)]])]]);
-    }
-    return m([["def", m([["schema", this.store.name_of(target.as_schema())], ["mutations", this.members(target, null)]])]]);
+    if (Builders._named(original) || this.store.framework(original)) return _to_path(Paths.of(original));
+    return _to_definition(this.store.name_of(target.as_schema()), this.members(target, null));
   }
 
-  /** What a spec gives of an object: its properties set, a pattern's spec among them, then its named adjacencies'
-   * entries not yet written; `wanted` chooses the entries an extension's relations add (a schema the store was made holding). */
-  private members(visitor: any, wanted: Wanted): PlainData[] {
-    const framework = this.isSchema(visitor) && this.store.framework(this.original(visitor));
-    const members: PlainData[] = [...visitor.as_properties]
+  /** What a spec gives of an object, as clauses written through the `Mutations` builders: its properties set, a
+   * pattern's spec among them, each read through its visitor, then its named adjacencies' entries not yet written;
+   * `wanted` chooses the entries an extension's relations add (a schema the store was made holding). */
+  private members(visitor: any, wanted: Wanted): Writer[] {
+    const store = this.store;
+    const framework = this.isSchema(visitor) && store.framework(this.original(visitor));
+    const clauses: Writer[] = [...visitor.as_properties]
       .filter((prop: any) => !framework || prop.as_schema().name === "name")
-      .map((prop: any) => m([["as_property", m([["name", prop.as_schema().name], ["mutations", [
-        m([["set", m([["value", value(prop, prop.as_schema().schema, this.names)[1]]])]])]]])]]));
+      .map((prop: any) => _clause_property(prop.as_schema().name, _held_by(store, prop, prop.as_schema().schema)));
     const held: any = this.isSchema(visitor) ? this.original(visitor) : null;
-    if (held instanceof Builders._ModuleData && held.name === null) { // the root module: no name
-      members.unshift(m([["as_property", m([["name", "name"], ["mutations", [m([["clear", m([])]])]]])]]));
-    }
+    if (held instanceof Builders._ModuleData && held.name === null) clauses.unshift(_clause_property("name", null)); // the root module: no name
     for (const [name, adjacency, entries] of this.entries(visitor)) {
       const relation = adjacency.relation as Schemas.OfRelation.Data;
-      if (framework && this.store.framework(relation)) continue; // the store's own, between its own schemas: never written
+      if (framework && store.framework(relation)) continue; // the store's own, between its own schemas: never written
       const others = [...relation.entry.links.keys()].filter((link) => link !== adjacency.me);
       const where = this.where(visitor, adjacency);
       const kept = entries.filter((entry) => wanted === null || wanted(this.target(entry, others[0]!, where)));
-      const written: PlainData[] = this.fresh(visitor, adjacency, kept).map((entry) => {
-        const parts: PlainData[] = others.map((link) => m([["as_link", m([["name", link], ["mutations", [
-          m([["set", this.refer(this.target(entry, link, where))]])]]])]]));
+      const written: Writer[] = this.fresh(visitor, adjacency, kept).map((entry) => {
+        const parts = others.map((link) => _part_link(link, this.refer(this.target(entry, link, where))));
         for (const [n, prop] of relation.entry.properties) {
-          const [present, plain] = value(entry[n], prop.schema, this.names);
-          if (present) parts.push(m([["as_property", m([["name", n], ["mutations", [m([["set", m([["value", plain]])]])]]])]]));
+          const value = _held_by(store, entry[n], prop.schema);
+          if (value !== null) parts.push(_part_property(n, value));
         }
-        return m([["mutations", parts]]);
+        return _entry_of(parts);
       });
-      if (written.length > 0) {
-        members.push(m([["as_adjacency", m([["name", name], ["mutations", [m([["insert", m([["entries", written]])]])]]])]]));
-      }
+      if (written.length > 0) clauses.push(_clause_adjacency(name, "insert", written));
     }
-    return members;
+    return clauses;
   }
 
   /** One transaction of one upsert over `symbols`, each an object and which of its entries the spec writes. */
   private transaction(symbols: [any, Wanted][]): PlainMap {
     this.numbers = new Map(symbols.map(([visitor], number) => [this.original(visitor), number]));
-    const items: PlainMap[] = [];
+    const items: Writer[] = [];
     symbols.forEach(([visitor, wanted], number) => {
-      const members = this.members(visitor, wanted);
-      if (members.length > 0) items.push(m([[String(number), members]]));
+      const clauses = this.members(visitor, wanted);
+      if (clauses.length > 0) items.push(_spec_item([[String(number), clauses]]));
     });
     const held = Object.fromEntries(symbols.map(([visitor], number) => [String(number), visitor.as_schema()]));
+    const spec = items.length > 0 ? _spec_of(this.store, items) : null;
     const transaction = (this.store as any).Mutations.OfTransaction((t: any) => t.mutations([(mu: any) => mu.upsert((u: any) =>
-      u.exists([(p: any) => p.symbols(held)]))]));
-    return withSpec(new Expression(this.store).object(transaction), items);
+      u.exists([(p: any) => spec === null ? p.symbols(held) : p.symbols(held).spec(spec)]))]));
+    return new Expression(this.store).object(transaction);
   }
 
   run(): PlainData[] {
@@ -1593,16 +1710,6 @@ function readSnapshot(store: any, transactions: unknown, ignored: Ignored[] | nu
     store._restoring -= 1;
   }
   return bound;
-}
-
-/** A document's or a snapshot's transaction, one upsert of one pattern, with the spec its writer read through the
- * visitors of the objects it holds, as `Expression` writes a pattern's spec: its first member, a property, within its
- * symbols' schemas ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
-function withSpec(written: PlainMap, items: PlainMap[]): PlainMap {
-  const upsert = ((written.get("mutations") as PlainMap[])[0]!).get("upsert") as PlainMap;
-  const exists = upsert.get("exists") as PlainMap[];
-  if (items.length > 0) exists[0] = new Map([["spec", items], ...exists[0]!]);
-  return written;
 }
 
 /** A transaction's expression as the wire carries it, nested (object identity 56 in [CAP-129: journals replayed by execution](mbse:mbse-basis/docs/capabilities/CAP-129.md#decided); Store overhaul,

@@ -8,7 +8,8 @@ objects (58, 95):
 
     lambda _: _.bob.name("Bob").knows([_.ada])
 
-Each item of a spec is recorded as a `Mutations.OfPattern`, then held, as schema data, in the pattern's property `spec`
+Each item of a spec is written through the `Mutations` builders as a `Mutations.OfPattern`, held, as schema data, in the
+pattern's property `spec`
 ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): for each symbol, the mutations of the object it binds, in order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
 `Plain` writes a property's; an adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
 {"entries": [...]}}]}}`, each entry `{"mutations": [...]}` of its links (`as_link`) and properties (`as_property`), as a
@@ -80,15 +81,16 @@ from . import Schemas as S
 __all__ = ["FrameError", "InMemory", "Interpreter", "Refused", "Transaction", "expression", "remainder", "single", "subterm"]
 
 
-def _recorded(store: Any, symbols: Mapping[str, Any], spec: Any) -> dict[str, list[Any]]:
-    """The mutations a spec's callback records over a frame of `symbols`, by symbol (a `Mutations.OfPattern`)."""
+def _recorded(store: Any, symbols: Mapping[str, Any], spec: Any) -> Plain.Writer:
+    """The item a spec's callback records over a frame of `symbols`, a `Mutations.OfPattern`, written through the
+    `Mutations` builders: for each symbol, the clauses of the object it binds ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
     frame = _SpecFrame(store, symbols)
     store._recording += 1
     try:
         Proxies._visit(spec, frame)
     finally:
         store._recording -= 1
-    return {name: state.plain() for name, state in frame._states.items() if state.written}
+    return Plain._spec_item([(name, state.clauses()) for name, state in frame._states.items() if state.written])
 
 
 def _definition(store: Any, schema: Any, spec: Any) -> _Recorder:
@@ -169,21 +171,17 @@ class _State:
         self.values: dict[str, Any] = {}
         self.written: list[tuple[str, Any]] = []  # ("property", name) or ("adjacency", (name, entries, verb)), in order
 
-    def plain(self) -> list[Any]:
-        names, members = Plain._Values(self.store), []
+    def clauses(self) -> list[Plain.Writer]:
+        """What it records, as clauses written through the `Mutations` builders, in order: a property's value, a
+        value's builder finished as a builder's is, or cleared; an adjacency's entries."""
+        clauses: list[Plain.Writer] = []
         for kind, what in self.written:
             if kind == "property":
-                prop = self.schema.properties[what]
-                values = {what: Proxies._built(self.values.get(what))}  # a value's builder, finished as a builder's is
-                read = Proxies._Property(values, what, prop, self.store, None, False)
-                present, plain = Plain._value(read, prop.schema, names)
-                verb = {"set": {"value": plain}} if present else {"clear": {}}
-                members.append({"as_property": {"name": what, "mutations": [verb]}})
+                clauses.append(Plain._clause_property(what, Proxies._built(self.values.get(what))))
             else:
                 name, entries, verb = what
-                given = {"clear": {}} if verb == "clear" else {verb: {"entries": [entry.plain() for entry in entries]}}
-                members.append({"as_adjacency": {"name": name, "mutations": [given]}})
-        return members
+                clauses.append(Plain._clause_adjacency(name, verb, [entry.written() for entry in entries]))
+        return clauses
 
 
 class _Recorder(Proxies._Unassignable):
@@ -259,15 +257,8 @@ class _RecordedSpec(Proxies._Unassignable):
         state = self._recorder._state
         symbols = _declared(state)
         items = [specs] if Proxies._is_function(specs) else list(specs)
-        elements = Plain._spec_read(state.store, symbols, [_recorded(state.store, symbols, item) for item in items])
-
-        def add(container: Any) -> Any:
-            held = len(container)
-            for index, value in elements.items:
-                Plain._put(container.at(held + index), value)
-            return container
-
-        return _RecordedProperty(self._recorder, "spec")(lambda p: p.as_value(lambda a: a.as_container(add)))
+        written = [_recorded(state.store, symbols, item) for item in items]
+        return _RecordedProperty(self._recorder, "spec")(lambda p: Plain._append(p, written))
 
 
 def _declared(state: _State) -> dict[str, Any]:
@@ -279,11 +270,11 @@ def _declared(state: _State) -> dict[str, Any]:
             for entry in what[1]:
                 held = entry._links["symbol"]
                 typed = [w for k, w in held.written if k == "adjacency" and w[0] == "schema" and w[2] == "insert"]
-                ref = typed[0][1][0]._links["schema"] if typed else {}
-                if not isinstance(ref, dict) or "path" not in ref:
+                ref = typed[0][1][0]._links["schema"] if typed else None
+                if not isinstance(ref, _Ref) or ref.target is None:
                     raise ValueError(f"symbol {entry._values['name']!r} of a pattern whose spec a spec records names no "
                                      "schema the store holds: name it by its path, an earlier install's")
-                symbols[entry._values["name"]] = SimpleNamespace(schema=Plain._by_path(state.store, ref["path"], ()))
+                symbols[entry._values["name"]] = SimpleNamespace(schema=ref.target)
     return symbols
 
 
@@ -481,19 +472,16 @@ class _Entry(Proxies._Unassignable):
         else:
             _RecordedAdjacency(_Recorder(self._defined(link, schema)), name)([value])
 
-    def plain(self) -> Any:
-        mutations = []
-        for link, held in self._links.items():
-            target = {"def": {"schema": self._store.name_of(held.schema), "mutations": held.plain()}} \
-                if isinstance(held, _State) else {"reference": held}
-            mutations.append({"as_link": {"name": link, "mutations": [{"set": target}]}})
-        names = Plain._Values(self._store)
-        for name, prop in self._relation.entry.properties.items():
-            read = Proxies._Property({name: Proxies._built(self._values.get(name))}, name, prop, self._store, None, False)
-            present, plain = Plain._value(read, prop.schema, names)
-            if present:
-                mutations.append({"as_property": {"name": name, "mutations": [{"set": {"value": plain}}]}})
-        return {"mutations": mutations}
+    def written(self) -> Plain.Writer:
+        """The entry as a clause gives it, written through the `Mutations` builders: its links set, each to what it
+        refers to or defines, then the properties it gives values."""
+        parts = [Plain._part_link(link, Plain._to_definition(self._store.name_of(held.schema), held.clauses())
+                                  if isinstance(held, _State) else held.writer) for link, held in self._links.items()]
+        for name in self._relation.entry.properties:
+            value = Proxies._built(self._values.get(name))
+            if value is not None:
+                parts.append(Plain._part_property(name, value))
+        return Plain._entry_of(parts)
 
 
 class _EntryProperty(Proxies._Unassignable):
@@ -523,22 +511,31 @@ class _Chained(Proxies._Unassignable):
         return self._entry
 
 
-def _reference(store: Any, target: Any) -> Any:
+@dataclass(frozen=True)
+class _Ref:
+    """How a spec refers to an object it does not define, as a link set's writer; `target`, the object at the path it
+    refers to, or None where it refers otherwise."""
+
+    writer: Plain.Writer
+    target: Any = None
+
+
+def _reference(store: Any, target: Any) -> _Ref:
     """How a spec refers to an object it does not define: the symbol that binds it, or its path. A counted object has
     no path: a spec reaches it through a symbol."""
     from . import Paths
 
     if Proxies._is_parameter(Proxies._durable(target)) or Proxies._parameter_in(target) is not None:
-        return Plain._marked(store, Proxies._parameter_in(target) or target)  # in the object's place (CAP-312)
+        parameter = Proxies._durable(Proxies._parameter_in(target) or target)
+        return _Ref(Plain._to_parameter(parameter))  # in the object's place (CAP-312)
     if isinstance(target, _Recorder):
         if target._state.symbol is None:
             raise ValueError("an object a spec defines is linked where it is defined")
-        return {"symbol": target._state.symbol}
+        return _Ref(Plain._to_symbol(target._state.symbol))
     target = Proxies._deref(target)
     if isinstance(target, Proxies._ObjectData) and Proxies._counted(target):
         raise ValueError(f"a counted {target._schema_name!r} has no path: a spec refers to it through a symbol")
-    path = Paths.of(target)
-    return {"path": Plain.ToPlain(store)(store.Paths.OfRoot.as_schema(), path)}
+    return _Ref(Plain._to_path(Paths.of(target)), target)
 
 
 # --- The executor ---

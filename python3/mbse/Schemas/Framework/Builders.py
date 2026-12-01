@@ -1164,7 +1164,8 @@ class _Spec(Proxies._Property):
     """`Visitors.OfProperty` over a pattern's spec. Called, it adds items: each callback given, in order, handed the
     frame, whose members are the symbols declared so far, each the visitor of the object it binds, which records what it
     is given (object identity 76, 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)); each mapping an item as plain data, read within
-    the symbols' schemas; given a spec, it holds it in place of its own."""
+    the symbols' schemas; given a spec, it holds it in place of its own. Each item is written through the `Mutations`
+    builders."""
 
     @staticmethod
     def outside(specs: Any) -> Any:
@@ -1181,19 +1182,19 @@ class _Spec(Proxies._Property):
             return builder
         symbols = builder._working.symbols
         items = [specs] if _is_function(specs) else list(specs)
-        plain = [dict(item) if isinstance(item, Mapping) else Transactions._recorded(store, symbols, item)
-                 for item in items]
-        elements = Plain._spec_read(store, symbols, plain)
-
-        def add(container: Any) -> Any:
-            held = len(container)
-            for index, value in elements.items:
-                Plain._put(container.at(held + index), value)
-            return container
-
-        if elements.items:
-            self.as_value(lambda a: a.as_container(add))
+        written = [self._read(store, symbols, item) if isinstance(item, Mapping) else
+                   Transactions._recorded(store, symbols, item) for item in items]
+        if written:
+            Plain._append(self, written)
         return builder
+
+    @staticmethod
+    def _read(store: Any, symbols: Any, item: Any) -> Any:
+        """An item given as plain data, read within the symbols' schemas, as its writer."""
+        from . import Plain
+
+        ((_, decoded),) = Plain._spec_read(store, symbols, [dict(item)]).items
+        return lambda element: Plain._put(element, decoded)
 
 
 def _extension_other(adjacency: S.OfAdjacency.Data) -> str:

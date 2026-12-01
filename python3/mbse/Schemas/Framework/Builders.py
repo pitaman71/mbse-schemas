@@ -1141,6 +1141,62 @@ class _ValueProp(_Prop):
                                  lambda: builder._written.append(self))
 
 
+class _SpecProp(_ValueProp):
+    """A pattern's spec ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): the property `spec` that `Mutations.install` adds to
+    `Schemas.OfPattern`, a container of `Mutations.OfPattern`s, held as an extension's property is, apart from the data's
+    fields. Its member is data's `Visitors.OfProperty` (`_Spec`), which, called, records what it is given as items."""
+
+    def __init__(self) -> None:
+        super().__init__(None, get=lambda data: Proxies._built(data.__dict__.get("_extended", {}).get("spec")),
+                         put=lambda data, value: data.__dict__.setdefault("_extended", {}).__setitem__("spec", value))
+        self.extension = True
+
+    def __get__(self, builder: Any, owner: type | None = None) -> Any:
+        prop = builder.as_schema().properties.get("spec")
+        if prop is None:  # outside a store, whose `Mutations.install` adds it
+            return _Spec.outside
+        values = builder._working.__dict__.setdefault("_extended", {})
+        return _Spec(values, "spec", prop, builder._store, builder, builder._writable,
+                     lambda: builder._written.append(self))
+
+
+class _Spec(Proxies._Property):
+    """`Visitors.OfProperty` over a pattern's spec. Called, it adds items: each callback given, in order, handed the
+    frame, whose members are the symbols declared so far, each the visitor of the object it binds, which records what it
+    is given (object identity 76, 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)); each mapping an item as plain data, read within
+    the symbols' schemas; given a spec, it holds it in place of its own. Each item is written through the `Mutations`
+    builders."""
+
+    @staticmethod
+    def outside(specs: Any) -> Any:
+        raise TypeError("a spec is written in a store, whose schemas its symbols name")
+
+    def __call__(self, specs: Any) -> Any:
+        from . import Plain, Transactions
+
+        builder = self._parent
+        builder._check()
+        store = self._store
+        if isinstance(Proxies._durable(specs), Proxies._Containing):
+            self.as_value(specs)
+            return builder
+        symbols = builder._working.symbols
+        items = [specs] if _is_function(specs) else list(specs)
+        written = [self._read(store, symbols, item) if isinstance(item, Mapping) else
+                   Transactions._recorded(store, symbols, item) for item in items]
+        if written:
+            Plain._append(self, written)
+        return builder
+
+    @staticmethod
+    def _read(store: Any, symbols: Any, item: Any) -> Any:
+        """An item given as plain data, read within the symbols' schemas, as its writer."""
+        from . import Plain
+
+        ((_, decoded),) = Plain._spec_read(store, symbols, [dict(item)]).items
+        return lambda element: Plain._put(element, decoded)
+
+
 def _extension_other(adjacency: S.OfAdjacency.Data) -> str:
     """The link an extension's adjacency reaches through, the one of its relation's two that is not `me`; refused where
     the relation has other than two links, which [CAP-117: extension adjacencies to any relation](mbse:mbse-basis/docs/capabilities/CAP-117.md) leaves open. Its
@@ -1418,25 +1474,7 @@ class PatternBuilder(_KindBuilder[S.OfPattern.Data]):
     requires = _Members("constraint", accepts=_is_expression, build=lambda: ConstraintBuilder, owned=True,
                         **_in_order("requires"))
 
-    @property
-    def spec(self) -> Callable[[Any], PatternBuilder]:
-        """What must hold of a frame (object identity 76, 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)): each callback given, in order, is
-        handed the frame, whose members are the symbols declared so far, each the visitor of the object it binds, which
-        records what it is given; its record, a `Mutations.OfPattern` as plain data, is added to the pattern's."""
-
-        def write(specs: Any) -> PatternBuilder:
-            self._check()
-            if self._store is None:
-                raise TypeError("a spec is written in a store, whose schemas its symbols name")
-            from . import Transactions
-
-            items = [specs] if _is_function(specs) else list(specs)
-            recorded = [dict(item) if isinstance(item, Mapping) else  # as recorded, read from the wire
-                        Transactions._recorded(self._store, self._working.symbols, item) for item in items]
-            self._working.spec = (*self._working.spec, *recorded)
-            return self
-
-        return write
+    spec = _SpecProp()
 
 
 class ExpressionBuilder(_KindBuilder[S.OfExpression.Data]):

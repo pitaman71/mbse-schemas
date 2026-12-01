@@ -8,8 +8,9 @@ objects (58, 95):
 
     lambda _: _.bob.name("Bob").knows([_.ada])
 
-A spec is recorded as a `Mutations.OfPattern`, plain data: for each symbol, the mutations of the object it binds, in
-order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
+Each item of a spec is written through the `Mutations` builders as a `Mutations.OfPattern`, held, as schema data, in the
+pattern's property `spec`
+([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): for each symbol, the mutations of the object it binds, in order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
 `Plain` writes a property's; an adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
 {"entries": [...]}}]}}`, each entry `{"mutations": [...]}` of its links (`as_link`) and properties (`as_property`), as a
 snapshot writes an entry, leaving out the object's own link. A link's `reference` names the object another symbol binds,
@@ -80,15 +81,16 @@ from . import Schemas as S
 __all__ = ["FrameError", "InMemory", "Interpreter", "Refused", "Transaction", "expression", "remainder", "single", "subterm"]
 
 
-def _recorded(store: Any, symbols: Mapping[str, Any], spec: Any) -> dict[str, list[Any]]:
-    """The mutations a spec's callback records over a frame of `symbols`, by symbol (a `Mutations.OfPattern`)."""
+def _recorded(store: Any, symbols: Mapping[str, Any], spec: Any) -> Plain.Writer:
+    """The item a spec's callback records over a frame of `symbols`, a `Mutations.OfPattern`, written through the
+    `Mutations` builders: for each symbol, the clauses of the object it binds ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
     frame = _SpecFrame(store, symbols)
     store._recording += 1
     try:
         Proxies._visit(spec, frame)
     finally:
         store._recording -= 1
-    return {name: state.plain() for name, state in frame._states.items() if state.written}
+    return Plain._spec_item([(name, state.clauses()) for name, state in frame._states.items() if state.written])
 
 
 def _definition(store: Any, schema: Any, spec: Any) -> _Recorder:
@@ -169,23 +171,17 @@ class _State:
         self.values: dict[str, Any] = {}
         self.written: list[tuple[str, Any]] = []  # ("property", name) or ("adjacency", (name, entries, verb)), in order
 
-    def plain(self) -> list[Any]:
-        names, members = Plain._Values(self.store), []
+    def clauses(self) -> list[Plain.Writer]:
+        """What it records, as clauses written through the `Mutations` builders, in order: a property's value, a
+        value's builder finished as a builder's is, or cleared; an adjacency's entries."""
+        clauses: list[Plain.Writer] = []
         for kind, what in self.written:
             if kind == "property":
-                prop = self.schema.properties[what]
-                values = {what: Proxies._built(self.values.get(what))}  # a value's builder, finished as a builder's is
-                read = Proxies._Property(values, what, prop, self.store, None, False)
-                present, plain = Plain._value(read, prop.schema, names)
-                verb = {"set": {"value": plain}} if present else {"clear": {}}
-                members.append({"as_property": {"name": what, "mutations": [verb]}})
-            elif kind == "adjacency":
+                clauses.append(Plain._clause_property(what, Proxies._built(self.values.get(what))))
+            else:
                 name, entries, verb = what
-                given = {"clear": {}} if verb == "clear" else {verb: {"entries": [entry.plain() for entry in entries]}}
-                members.append({"as_adjacency": {"name": name, "mutations": [given]}})
-            else:  # a pattern's own spec, as recorded (`_RecordedSpec`)
-                members.append({"spec": {"items": what}})
-        return members
+                clauses.append(Plain._clause_adjacency(name, verb, [entry.written() for entry in entries]))
+        return clauses
 
 
 class _Recorder(Proxies._Unassignable):
@@ -250,8 +246,9 @@ class _RecordedProperty(Proxies._Unassignable):
 
 
 class _RecordedSpec(Proxies._Unassignable):
-    """A pattern's spec, written in a spec (`Mutations.OfObject.Spec`): each callback recorded over the symbols the
-    pattern declares before it in the spec, as a pattern's builder records its own (`PatternBuilder.spec`)."""
+    """A pattern's spec, written in a spec: its property `spec` ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)), each callback recorded over the
+    symbols the pattern declares before it in the spec, as a pattern's builder records its own (`Builders._Spec`), and
+    read within their schemas."""
 
     def __init__(self, recorder: _Recorder):
         object.__setattr__(self, "_recorder", recorder)
@@ -260,8 +257,8 @@ class _RecordedSpec(Proxies._Unassignable):
         state = self._recorder._state
         symbols = _declared(state)
         items = [specs] if Proxies._is_function(specs) else list(specs)
-        state.written.append(("spec", [_recorded(state.store, symbols, item) for item in items]))
-        return self._recorder
+        written = [_recorded(state.store, symbols, item) for item in items]
+        return _RecordedProperty(self._recorder, "spec")(lambda p: Plain._append(p, written))
 
 
 def _declared(state: _State) -> dict[str, Any]:
@@ -273,11 +270,11 @@ def _declared(state: _State) -> dict[str, Any]:
             for entry in what[1]:
                 held = entry._links["symbol"]
                 typed = [w for k, w in held.written if k == "adjacency" and w[0] == "schema" and w[2] == "insert"]
-                ref = typed[0][1][0]._links["schema"] if typed else {}
-                if not isinstance(ref, dict) or "path" not in ref:
+                ref = typed[0][1][0]._links["schema"] if typed else None
+                if not isinstance(ref, _Ref) or ref.target is None:
                     raise ValueError(f"symbol {entry._values['name']!r} of a pattern whose spec a spec records names no "
                                      "schema the store holds: name it by its path, an earlier install's")
-                symbols[entry._values["name"]] = SimpleNamespace(schema=Plain._by_path(state.store, ref["path"], ()))
+                symbols[entry._values["name"]] = SimpleNamespace(schema=ref.target)
     return symbols
 
 
@@ -475,19 +472,16 @@ class _Entry(Proxies._Unassignable):
         else:
             _RecordedAdjacency(_Recorder(self._defined(link, schema)), name)([value])
 
-    def plain(self) -> Any:
-        mutations = []
-        for link, held in self._links.items():
-            target = {"def": {"schema": self._store.name_of(held.schema), "mutations": held.plain()}} \
-                if isinstance(held, _State) else {"reference": held}
-            mutations.append({"as_link": {"name": link, "mutations": [{"set": target}]}})
-        names = Plain._Values(self._store)
-        for name, prop in self._relation.entry.properties.items():
-            read = Proxies._Property({name: Proxies._built(self._values.get(name))}, name, prop, self._store, None, False)
-            present, plain = Plain._value(read, prop.schema, names)
-            if present:
-                mutations.append({"as_property": {"name": name, "mutations": [{"set": {"value": plain}}]}})
-        return {"mutations": mutations}
+    def written(self) -> Plain.Writer:
+        """The entry as a clause gives it, written through the `Mutations` builders: its links set, each to what it
+        refers to or defines, then the properties it gives values."""
+        parts = [Plain._part_link(link, Plain._to_definition(self._store.name_of(held.schema), held.clauses())
+                                  if isinstance(held, _State) else held.writer) for link, held in self._links.items()]
+        for name in self._relation.entry.properties:
+            value = Proxies._built(self._values.get(name))
+            if value is not None:
+                parts.append(Plain._part_property(name, value))
+        return Plain._entry_of(parts)
 
 
 class _EntryProperty(Proxies._Unassignable):
@@ -517,22 +511,31 @@ class _Chained(Proxies._Unassignable):
         return self._entry
 
 
-def _reference(store: Any, target: Any) -> Any:
+@dataclass(frozen=True)
+class _Ref:
+    """How a spec refers to an object it does not define, as a link set's writer; `target`, the object at the path it
+    refers to, or None where it refers otherwise."""
+
+    writer: Plain.Writer
+    target: Any = None
+
+
+def _reference(store: Any, target: Any) -> _Ref:
     """How a spec refers to an object it does not define: the symbol that binds it, or its path. A counted object has
     no path: a spec reaches it through a symbol."""
     from . import Paths
 
     if Proxies._is_parameter(Proxies._durable(target)) or Proxies._parameter_in(target) is not None:
-        return Plain._marked(store, Proxies._parameter_in(target) or target)  # in the object's place (CAP-312)
+        parameter = Proxies._durable(Proxies._parameter_in(target) or target)
+        return _Ref(Plain._to_parameter(parameter))  # in the object's place (CAP-312)
     if isinstance(target, _Recorder):
         if target._state.symbol is None:
             raise ValueError("an object a spec defines is linked where it is defined")
-        return {"symbol": target._state.symbol}
+        return _Ref(Plain._to_symbol(target._state.symbol))
     target = Proxies._deref(target)
     if isinstance(target, Proxies._ObjectData) and Proxies._counted(target):
         raise ValueError(f"a counted {target._schema_name!r} has no path: a spec refers to it through a symbol")
-    path = Paths.of(target)
-    return {"path": Plain.ToPlain(store)(store.Paths.OfRoot.as_schema(), path)}
+    return _Ref(Plain._to_path(Paths.of(target)), target)
 
 
 # --- The executor ---
@@ -1066,23 +1069,23 @@ def _verbs(body: Any) -> list[tuple[str, list[Any]]]:
 
 def _links_set(spec: Any) -> None:
     """Refuses a spec whose entry, inserted or removed, clears a link, which a spec read from the wire may give: every
-    link of an entry but its object's own is set. An entry's property cleared is left out of the entry inserted."""
-    for item in spec:
-        for members in item.values():
-            for member in members:
-                (kind, body), = member.items()
-                if kind != "as_adjacency":
-                    continue
-                for _, entries in _verbs(body):
-                    for entry in entries:
-                        for part in entry["mutations"]:
-                            (part_kind, part_body), = part.items()
-                            given = part_body["mutations"][0]
-                            if part_kind == "as_link" and "set" not in given:
-                                raise ValueError("a spec's entry clears a link: every link of an entry but its object's "
-                                                 "own is set")
-                            if part_kind == "as_link" and "def" in given["set"]:
-                                _links_set([{"": given["set"]["def"]["mutations"]}])
+    link of an entry but its object's own is set; `spec` its clauses by symbol (`_members`). An entry's property cleared
+    is left out of the entry inserted."""
+    for members in spec.values():
+        for member in members:
+            (kind, body), = member.items()
+            if kind != "as_adjacency":
+                continue
+            for _, entries in _verbs(body):
+                for entry in entries:
+                    for part in entry["mutations"]:
+                        (part_kind, part_body), = part.items()
+                        given = part_body["mutations"][0]
+                        if part_kind == "as_link" and "set" not in given:
+                            raise ValueError("a spec's entry clears a link: every link of an entry but its object's "
+                                             "own is set")
+                        if part_kind == "as_link" and "def" in given["set"]:
+                            _links_set({"": given["set"]["def"]["mutations"]})
 
 
 def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
@@ -1098,16 +1101,16 @@ def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
     if kind == "map":
         pattern = _pattern(term, "symbols", kind)
         _symbols(store, pattern)
-        _links_set(pattern.spec)
+        _links_set(_members(store, pattern))
         bound = bound | set(pattern.symbols)
     elif kind == "upsert":
         pattern = _pattern(term, "exists", kind)
         _symbols(store, pattern)
-        _links_set(pattern.spec)
+        _links_set(_members(store, pattern))
         bound = bound | set(pattern.symbols)
     elif kind == "update":
         pattern = _pattern(term, "apply", kind)
-        _links_set(pattern.spec)
+        _links_set(_members(store, pattern))
         _unbound(pattern.symbols, bound, kind)
     elif kind == "reduce":
         entries = list(term.symbols)
@@ -1181,12 +1184,32 @@ def _writes_schemas(store: Any, transaction: Any) -> bool:
     return False
 
 
-def _members(pattern: Any) -> dict[str, list[Any]]:
-    """A pattern's spec, by symbol: the members of each, its items in order."""
+def _entries(container: Any) -> list[Any]:
+    """The elements of a container, read through its visitor, in order."""
+    found: list[Any] = []
+    container.as_container(lambda c: c.as_entries(found.extend))
+    return found
+
+
+def _members(store: Any, pattern: Any) -> dict[str, list[Any]]:
+    """A pattern's spec, by symbol: the clauses of the object each binds, its items in order, read through the
+    visitors of its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)); each clause, a
+    `Mutations.OfObject`, as plain data within its symbol's schema, which the interpreter reads ([CAP-327: mutation
+    expressions read with no bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327) reads them through their visitors)."""
+    from . import Builders
+
+    reader = Builders._builder_for(pattern)(pattern, False, store)
+    schemas = Plain._spec_schemas(store, pattern.symbols)
+    clause = store.registered("Mutations.OfObject")
+    names = Plain._Values(store)
     members: dict[str, list[Any]] = {}
-    for item in pattern.spec:
-        for name, written in item.items():
-            members.setdefault(name, []).extend(written)
+    items: list[Any] = []
+    reader.spec.as_value(lambda a: items.extend(_entries(a)))
+    for _, item in items:
+        for name, clauses in _entries(item):
+            schema = schemas.get(name)
+            with Plain._within(None if schema is None else Plain._Clauses(store, schema)):
+                members.setdefault(name, []).extend(Plain._any(given, clause, names)[1] for _, given in _entries(clauses))
     return members
 
 
@@ -1308,7 +1331,7 @@ class Interpreter(abc.ABC):
     def value(self, holder: Any, schema: Any, name: str) -> tuple[bool, Any]:
         """A property's value, `(present, plain)`, as a spec gives it: the property `name` of `holder`, an object of
         `schema` or an entry of the relation whose entry schema is `schema`, its value as `Plain` writes it. Of a
-        pattern (`Schemas.OfPattern`), `name` "spec", which is no property, gives its spec as recorded."""
+        pattern (`Schemas.OfPattern`), `name` "spec" gives its spec, read through its visitors ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
 
     @abc.abstractmethod
     def entries(self, target: Any, schema: Any, name: str) -> list[Any]:
@@ -1346,7 +1369,7 @@ class Interpreter(abc.ABC):
     @abc.abstractmethod
     def assign(self, target: Any, schema: Any, name: str, verb: Any) -> None:
         """Writes a property of an object of `schema`, as a spec's verb gives it, `{"set": {"value": plain}}` or
-        `{"clear": {}}`; of a pattern, `name` "spec", its spec as recorded."""
+        `{"clear": {}}`; of a pattern, `name` "spec", its spec, in place of what it held."""
 
     @abc.abstractmethod
     def insert(self, target: Any, schema: Any, name: str, links: dict[str, Any], values: dict[str, Any]) -> None:
@@ -1544,7 +1567,7 @@ class Interpreter(abc.ABC):
             if kind not in ("map", "upsert", "update"):
                 continue
             pattern = _pattern(term, {"map": "symbols", "upsert": "exists", "update": "apply"}[kind], kind)
-            for symbol, items in _members(pattern).items():
+            for symbol, items in _members(self.store, pattern).items():
                 if symbol not in data:
                     continue
                 target = dict.__getitem__(frame, symbol)
@@ -1814,7 +1837,7 @@ class Interpreter(abc.ABC):
         holds binds a symbol; a cache layer's, each whose spec does not hold, or reads what it does not hold all of,
         so that the layer below decides."""
         store = self.store
-        members = _members(pattern)
+        members = _members(store, pattern)
         frames = [dict(frame)]
         cache = halted is not None and self.cache  # a cache layer's, read-only: what it can know alone
         for name, symbol in pattern.symbols.items():
@@ -1933,10 +1956,6 @@ class Interpreter(abc.ABC):
         (`partial`, the frame as bound so far), an entry linking a symbol not yet bound is left out."""
         for member in members:
             (kind, body), = member.items()
-            if kind == "spec":
-                if self.value(target, schema, "spec") != (True, body["items"]):
-                    return False
-                continue
             name = body["name"]
             if kind == "as_property":
                 if self.value(target, schema, name) != _given(body["mutations"][0]):
@@ -1998,19 +2017,14 @@ class Interpreter(abc.ABC):
 
     def _write_spec(self, pattern: Any, frame: dict[str, Any]) -> None:
         """Writes a pattern's spec over a frame where it does not hold (object identity 76 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided))."""
-        for name, members in _members(pattern).items():
+        for name, members in _members(self.store, pattern).items():
             self._write(frame[name], self._schema(pattern, name, frame), members, frame)
 
     def _write(self, target: Any, schema: Any, members: list[Any], frame: dict[str, Any]) -> None:
-        """Writes what a spec gives of an object where it does not hold: a property's value, an entry, its links
-        resolved and the objects it defines made, and a pattern's spec, as recorded."""
+        """Writes what a spec gives of an object where it does not hold: a property's value, a pattern's spec among them,
+        and an entry, its links resolved and the objects it defines made."""
         for member in members:
             (kind, body), = member.items()
-            if kind == "spec":
-                if not self._holds(target, schema, [member], frame, None):
-                    self._written()
-                    self.assign(target, schema, "spec", {"set": {"value": body["items"]}})
-                continue
             name = body["name"]
             if kind == "as_property":
                 verb = body["mutations"][0]
@@ -2222,8 +2236,6 @@ class InMemory(Interpreter):
 
     def value(self, holder: Any, schema: Any, name: str) -> tuple[bool, Any]:
         visitor = _reader(self.store, holder)
-        if name not in schema.properties:  # a pattern's spec, as recorded
-            return True, [dict(item) for item in visitor._working.spec]
         return Plain._value(getattr(visitor, name), schema.properties[name].schema, Plain._Values(self.store))
 
     def entries(self, target: Any, schema: Any, name: str) -> list[Any]:
@@ -2261,11 +2273,14 @@ class InMemory(Interpreter):
     def assign(self, target: Any, schema: Any, name: str, verb: Any) -> None:
         store = self.store
         builder = _writer(store, schema, target)
-        if name not in schema.properties:  # a pattern's spec, in place of what it held
-            builder._working.spec = tuple(dict(item) for item in verb["set"]["value"])
+        prop = schema.properties[name]
+        decoded = Plain._decode(prop.schema, verb["set"]["value"], (), store) if "set" in verb else None
+        if name == "spec" and schema is store.registered("Schemas.OfPattern") and decoded is None:  # cleared (CAP-331)
+            builder.spec.as_value(lambda a: a.clear())
+        elif name == "spec" and schema is store.registered("Schemas.OfPattern"):  # in place of what it held
+            builder.spec(Plain._spec_value(store, decoded))
         else:
-            prop = schema.properties[name]
-            Plain._set(builder, name, Plain._decode(prop.schema, verb["set"]["value"], (), store) if "set" in verb else None)
+            Plain._set(builder, name, decoded)
         builder.update()
 
     def insert(self, target: Any, schema: Any, name: str, links: dict[str, Any], values: dict[str, Any]) -> None:

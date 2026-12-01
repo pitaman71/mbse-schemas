@@ -11,17 +11,21 @@ are its verbs, named as a visitor's members are (`AsProperty` is `as_property`),
 branch (`{"set": {...}}`), and a list of verbs is a container of that union. A noun (`Ref`, `Def`, `Slice`) is a value
 object nested in a verb. `OfContainer.AsItems` applies its list in modulo order.
 
-A pattern's spec (object identity 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)) is a `Mutations.OfPattern`: for each symbol, the mutations of the
+A pattern's spec (object identity 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)) is the property `spec` that this install adds to
+`Schemas.OfPattern`, its items in order, each a `Mutations.OfPattern` ([CAP-331: a pattern's spec held as schema
+data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): for each symbol, the mutations of the
 object it binds (`OfObject`: a property's, `as_property`, an adjacency's, `as_adjacency`, whose `OfAdjacency` verbs
-insert, remove and clear entries, and, a pattern's, its own spec as recorded, `spec`), a link's `reference` to an object by
+insert, remove and clear entries; a pattern's own spec is its property `spec`), a link's `reference` to an object by
 its symbol or its path (`Ref`, which refines `References.OfObject`, so that a path is written as any object reference
 is, `{"reference": {"path": ...}}`, and a symbol `{"reference": {"symbol": "0"}}`), or defining one where it is linked
 (`Def`'s `schema` and `mutations`). Value verbs are
 nested in them, following the property they name.
 
 Payloads (a property's value) are values of whatever schema the target gives, `Mutations.Payload`, a value of any
-schema; a spec records them untagged, interpreted by the target's schema.
-"""
+schema. `Plain` reads and writes a pattern's spec tracking, as context, the schema of the property each payload is given
+to, by the pattern's symbols' schemas, so that a payload is written bare; where nothing around it says, as in a spec
+given as a pattern's property within another spec, it is tagged with its schema, as any value of any schema is
+([PRI-025: never guess the schema](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-025))."""
 
 from __future__ import annotations
 
@@ -49,7 +53,7 @@ def install(txn: Any) -> Any:
             "AsUnion": S.OfObject, "AsIntersection": S.OfObject, "LinkSet": S.OfObject, "LinkClear": S.OfObject,
             "AsProperty": S.OfObject, "AsObject": S.OfObject, "EntryAsProperty": S.OfObject, "EntryAsLink": S.OfObject,
             "Entry": S.OfObject, "AsAdjacency": S.OfObject, "AdjacencyInsert": S.OfObject,
-            "AdjacencyRemove": S.OfObject, "AdjacencyClear": S.OfObject, "OfPattern": S.OfContainer, "Spec": S.OfObject,
+            "AdjacencyRemove": S.OfObject, "AdjacencyClear": S.OfObject, "OfPattern": S.OfContainer,
             "OfTerm": S.OfUnion, "OfTransaction": S.OfObject, "Session": S.OfObject, "Where": S.OfObject, "OfMap": S.OfObject, "OfReduce": S.OfObject,
             "OfPartition": S.OfObject, "OfBranch": S.OfObject, "OfUpdate": S.OfObject, "OfUpsert": S.OfObject,
             "OfInclude": S.OfObject, "OfExclude": S.OfObject,
@@ -58,6 +62,7 @@ def install(txn: Any) -> Any:
             "Otherwise": S.OfRelation, "Requiring": S.OfRelation, "Applies": S.OfRelation, "Exists": S.OfRelation,
             "IncludesProperty": S.OfRelation, "IncludesAdjacency": S.OfRelation, "ExcludesProperty": S.OfRelation,
             "ExcludesAdjacency": S.OfRelation,
+            "Pattern": S.OfObject,
         })
         .spec([
             lambda _: _.Payload.name("Mutations.Payload"),  # untyped: interpreted by the target's schema
@@ -130,10 +135,8 @@ def install(txn: Any) -> Any:
             lambda _: _.AdjacencyRemove.name("Mutations.OfAdjacency.Remove").properties({
                 "entries": S.OfContainer(lambda c: c.index([S.OfInt]).element([_.Entry]))}),
             lambda _: _.AdjacencyClear.name("Mutations.OfAdjacency.Clear"),  # every entry it holds removed
-            lambda _: _.OfPattern.name("Mutations.OfPattern").index([S.OfStr]).element([  # a spec, by symbol (95)
+            lambda _: _.OfPattern.name("Mutations.OfPattern").index([S.OfStr]).element([  # a spec item, by symbol (95)
                 S.OfContainer(lambda c: c.index([S.OfInt]).element([_.OfObject]))]),
-            lambda _: _.Spec.name("Mutations.OfObject.Spec").properties({  # a pattern's spec, as recorded
-                "items": S.OfContainer(lambda c: c.index([S.OfInt]).element([_.OfPattern]))}),
 
             # --- The unions' branches, each a verb named as a visitor's member is ---
             lambda _: _.OfProperty.name("Mutations.OfProperty").branches([
@@ -173,7 +176,6 @@ def install(txn: Any) -> Any:
             lambda _: _.OfObject.name("Mutations.OfObject").branches([
                 lambda t: t.name("as_property").schema([_.AsProperty]),
                 lambda t: t.name("as_adjacency").schema([_.AsAdjacency]),
-                lambda t: t.name("spec").schema([_.Spec]),
             ]),
             lambda _: _.OfAdjacency.name("Mutations.OfAdjacency").branches([
                 lambda t: t.name("insert").schema([_.AdjacencyInsert]),
@@ -282,4 +284,8 @@ def install(txn: Any) -> Any:
                 "adjacencies": lambda a: a.relation([_.ExcludesAdjacency]).me("term"),
                 "then": lambda a: a.relation([_.Then]).me("term"),
             }),
+            # --- The extension: a pattern's spec, its items in order, each a `Mutations.OfPattern` ([CAP-331: a
+            # pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)) ---
+            lambda _: _.Pattern.name("Schemas.OfPattern").properties({
+                "spec": S.OfContainer(lambda c: c.index([S.OfInt]).element([_.OfPattern]))}),
         ])]))])

@@ -971,24 +971,22 @@ function isConstraint(expression: unknown): boolean {
 // --- OfPattern ---
 
 /** The shape of a frame: symbols, each bound to a reference object, variables, each assigned a value, and the
- * constraints a frame meets, in order ([CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md)). */
+ * constraints a frame meets, in order ([CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md)). Its spec is the property `Mutations.install`
+ * adds, held as its extensions' properties are ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
 class PatternData {
   symbols: Map<string, SymbolData>;
   variables: Map<string, VariableData>;
   requires: ExpressionData[];
   name: string | null;
   description: string | null;
-  /** What must hold of a frame: `Mutations.OfPattern`s, as plain data (object identity 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)). */
-  spec: unknown[];
 
   constructor(fields: { symbols?: Map<string, SymbolData>; variables?: Map<string, VariableData>; requires?: ExpressionData[];
-    name?: string | null; description?: string | null; spec?: unknown[] } = {}) {
+    name?: string | null; description?: string | null } = {}) {
     this.symbols = fields.symbols ?? new Map();
     this.variables = fields.variables ?? new Map();
     this.requires = fields.requires ?? [];
     this.name = fields.name ?? null;
     this.description = fields.description ?? null;
-    this.spec = fields.spec ?? [];
   }
 
   equals(other: unknown): boolean {

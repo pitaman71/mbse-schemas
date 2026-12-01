@@ -838,14 +838,14 @@ def _is_constraint(expression: Any) -> bool:
 @dataclass(eq=False)
 class _PatternData:
     """The shape of a frame: symbols, each bound to a reference object, variables, each assigned a value, and the
-    constraints a frame meets, in order ([CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md))."""
+    constraints a frame meets, in order ([CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md)). Its spec is the property `Mutations.install`
+    adds, held as its extensions' properties are ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
 
     symbols: dict[str, _SymbolData] = field(default_factory=dict)
     variables: dict[str, _VariableData] = field(default_factory=dict)
     requires: tuple[_ExpressionData, ...] = ()
     name: str | None = None
     description: str | None = None
-    spec: tuple[Any, ...] = ()  # what must hold of a frame: `Mutations.OfPattern`s, as plain data (Object identity, 95)
 
     def validate(self) -> list[str]:
         problems = (_name_problems(self.name) + _description_problems(self.description)

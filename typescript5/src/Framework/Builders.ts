@@ -1195,6 +1195,58 @@ class ValueProp extends Prop {
   }
 }
 
+/** A pattern's spec ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): the property `spec` that `Mutations.install` adds to
+ * `Schemas.OfPattern`, a container of `Mutations.OfPattern`s, held as an extension's property is, apart from the data's
+ * fields. Its member is data's `Visitors.OfProperty`, which, called, adds items (`specCall`). */
+class SpecProp extends ValueProp {
+  constructor() {
+    super(null as unknown as S.OfProperty.Data, {
+      get: (data: any) => Proxies._built(data._extended?.get("spec") ?? null),
+      put: (data: any, value: unknown) => {
+        hidden(data, "_extended").set("spec", value);
+      },
+    });
+    this.extension = true;
+  }
+
+  override member(builder: Builder): unknown {
+    const prop = builder.as_schema().properties.get("spec");
+    if (prop === undefined) { // outside a store, whose `Mutations.install` adds it
+      return (): never => {
+        throw new TypeError("a spec is written in a store, whose schemas its symbols name");
+      };
+    }
+    const state = new Proxies._internals._Property(hidden(builder._working, "_extended"), "spec", prop, builder._store as any,
+      builder._proxy, builder._writable, () => {
+        builder._written.push(this);
+      });
+    return Proxies._shell(state, (specs) => specCall(builder, state, specs));
+  }
+}
+
+/** A pattern's spec, called: each callback given, in order, handed the frame, whose members are the symbols declared so
+ * far, each the visitor of the object it binds, which records what it is given (object identity 76, 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)); each
+ * mapping an item as plain data, read within the symbols' schemas; given a spec, it holds it in place of its own. */
+function specCall(builder: Builder, state: any, specs: unknown): unknown {
+  builder._check();
+  const store: any = builder._store;
+  if (Proxies._isContaining(Proxies._durable(specs))) {
+    state.as_value(specs);
+    return builder._proxy;
+  }
+  const symbols = builder._working.symbols;
+  const items = isFunction(specs) ? [specs] : [...(specs as Iterable<unknown>)];
+  const plain = items.map((item) => item instanceof Map ? new Map(item) : Transactions._recorded(store, symbols, item));
+  const elements = PlainModule._spec_read(store, symbols, plain);
+  if (elements.items.length > 0) {
+    state.as_value((a: any) => a.as_container((container: any) => {
+      const held = container.length;
+      for (const [index, value] of elements.items) PlainModule._put(container.at(BigInt(held) + (index as bigint)), value);
+    }));
+  }
+  return builder._proxy;
+}
+
 /** The link an extension's adjacency reaches through, the one of its relation's two that is not `me`; refused where
  * the relation has other than two links, which [CAP-117: extension adjacencies to any relation](mbse:mbse-basis/docs/capabilities/CAP-117.md) leaves open. Its
  * entries may have properties (CAP-117). */
@@ -1710,20 +1762,8 @@ export class PatternBuilder extends KindBuilder {
       ...byName("variables") }),
     requires: new Members("constraint", { accepts: isA(S.OfExpression.Data), build: "ConstraintBuilder", owned: true,
       ...inOrder("requires") }),
+    spec: new SpecProp(),
   });
-
-  /** What must hold of a frame (object identity 76, 95 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)): each callback given, in order, is handed the
-   * frame, whose members are the symbols declared so far, each the visitor of the object it binds, which records what it
-   * is given; its record, a `Mutations.OfPattern` as plain data, is added to the pattern's. */
-  spec(specs: unknown): any {
-    this._check();
-    if (this._store === null) throw new TypeError("a spec is written in a store, whose schemas its symbols name");
-    const items = isFunction(specs) ? [specs] : [...(specs as Iterable<unknown>)];
-    const recorded = items.map((item) => item instanceof Map ? new Map(item) // as recorded, read from the wire
-      : Transactions._recorded(this._store, this._working.symbols, item));
-    this._working.spec = [...this._working.spec, ...recorded];
-    return this._proxy;
-  }
 }
 
 /** An expression: the pattern it ranges over, and the schema of its result; its terms are mbse-expressions'. */

@@ -1,8 +1,9 @@
 /** Shared helpers for the test notebooks. Each notebook runs in its own process and makes its own stores. */
 
+import * as Builders from "@mbse/schemas/Framework/Builders";
 import * as Paths from "@mbse/schemas/Framework/Paths";
 import type * as Visitors from "@mbse/schemas/Framework/Visitors";
-import { _symbol, ToPlain } from "@mbse/schemas/Framework/Plain";
+import { _spec_plain, _symbol, ToPlain } from "@mbse/schemas/Framework/Plain";
 import type { PlainData, PlainMap } from "@mbse/schemas/Framework/Plain";
 import type { Instance } from "@mbse/schemas/Framework/Proxies";
 import type { Callback } from "@mbse/schemas/Framework/Specs";
@@ -168,6 +169,23 @@ export function view(document: any): PlainMap {
     return listed(schema_name(held.get("schema")[0].get("path")), Number(symbol), properties);
   });
   return new Map<string, PlainData>([["root", new Map([["n", 0n]])], ["objects", objects]]);
+}
+
+/** A pattern's spec, read through its visitors (CAP-331): each item, a `Mutations.OfPattern`, as plain data, written
+ * as any value is, its payloads tagged. */
+export function spec_items(store: any, pattern: any): PlainData[] {
+  const found: any[] = [];
+  new Builders.OfPattern.Builder(pattern, false, store).spec.as_value((a: any) => a.as_container((c: any) => c.as_entries(
+    (pairs: any) => {
+      for (const [, element] of pairs) element.as_container((item: any) => { found.push(item); });
+    })));
+  return found.map((item) => ToPlain(store)(store.Mutations.OfPattern, item));
+}
+
+/** A pattern's spec as a transaction writes it (CAP-331): read through its visitors, within its symbols' schemas,
+ * its payloads bare. */
+export function spec_written(store: any, pattern: any): any[] {
+  return _spec_plain(store, pattern.symbols, new Builders.OfPattern.Builder(pattern, false, store).spec) as any[];
 }
 
 /** What a store's snapshot gives, in its transaction `index` (0, its schemas'; 1, its data's), of the schema object it

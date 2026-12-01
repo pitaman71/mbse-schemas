@@ -3662,7 +3662,7 @@ export { shell as _shell, Shelled as _Shelled, Dunders as _Dunders, makeEmpty as
   addEntry as _add_entry, sameStore as _same_store, discard as _discard, makeEntry as _make_entry, tablesOf as _entries_of, single as _single, noteMissed as _note_missed, missed as _missed,
   built as _built, finalized as _finalized, ownerEntries as _owner_entries, ownedLinks as _owned_links, ownerAdjacencies as _owner_adjacencies,
   keyNames as _key_names, makeObjectData as _makeObjectData, linkKey as _link_key, table as _table, read as _read, isEnd as _end,
-  shownParts as _shown_parts,
+  shownParts as _shown_parts, isContaining as _isContaining,
   standalone as _standalone };
 
 /** Internal classes, exposed for protocol conformance tests. */

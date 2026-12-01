@@ -98,6 +98,148 @@ function payload(): any {
   return AT === null ? null : AT.payload;
 }
 
+// --- A pattern's spec, read and written within its symbols' schemas (`AT`) ---
+
+/** What a part of a pattern's spec is within ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): a reader and a writer track, as
+ * context, the schema of the object each clause is of, and so the schema of the property each payload is given to
+ * ([PRI-025: never guess the schema](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-025), [PRI-026: serialization through the visitor protocol](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-026)). Where it says nothing, a payload is tagged with its schema. */
+class InSpec {
+  payload: any = null;
+
+  element(_index: unknown): any {
+    return this;
+  }
+}
+
+/** A pattern's spec: its items, each by symbol, each symbol's clauses of the object it binds, of `schemas`' schema by
+ * symbol; none where the symbol's schema is not known. */
+class Spec extends InSpec {
+  constructor(readonly store: any, readonly schemas: Map<string, any>) {
+    super();
+  }
+
+  override element(_index: unknown): any {
+    return new Item(this.store, this.schemas);
+  }
+}
+
+class Item extends Spec {
+  override element(index: unknown): any {
+    const schema = this.schemas.get(index as string);
+    return schema === undefined ? null : new Clauses(this.store, schema);
+  }
+}
+
+/** The clauses of an object of `schema`, `Mutations.OfObject`s: a property's verbs within its schema, an adjacency's
+ * within its relation's entries. */
+class Clauses extends InSpec {
+  constructor(readonly store: any, readonly schema: any) {
+    super();
+  }
+
+  member(schema: string, member: string, siblings: PlainMap): any {
+    if (schema === "Mutations.OfObject") return this;
+    if (schema === "Mutations.OfObject.AsProperty" && member === "mutations") {
+      return new Verbs(this.schema.properties.get(siblings.get("name")).schema);
+    }
+    if (schema === "Mutations.OfObject.AsAdjacency" && member === "mutations") {
+      return new Entries(this.store, this.schema.adjacencies.get(siblings.get("name")).relation);
+    }
+    return null;
+  }
+}
+
+/** A property's verbs: the value a `set` gives, a payload of the property's schema. */
+class Verbs extends InSpec {
+  constructor(readonly schema: any) {
+    super();
+  }
+
+  member(schema: string, member: string, _siblings: PlainMap): any {
+    if (schema === "Mutations.OfProperty") return this;
+    if (schema === "Mutations.OfProperty.Set" && member === "value") return new Payload(this.schema);
+    return null;
+  }
+}
+
+class Payload extends InSpec {
+  constructor(schema: any) {
+    super();
+    this.payload = Proxies._deref(schema);
+  }
+}
+
+const ENTRY_PARTS = new Set(["Mutations.OfAdjacency", "Mutations.OfAdjacency.Insert", "Mutations.OfAdjacency.Remove",
+  "Mutations.OfEntry", "Mutations.OfEntry.Member"]);
+
+/** An adjacency's verbs, within its relation's entries: an entry's properties' verbs within their schemas, and the
+ * objects its links define within theirs. */
+class Entries extends InSpec {
+  constructor(readonly store: any, readonly relation: any) {
+    super();
+  }
+
+  member(schema: string, member: string, siblings: PlainMap): any {
+    if (ENTRY_PARTS.has(schema)) return this;
+    if (schema === "Mutations.OfEntry.AsProperty" && member === "mutations") {
+      return new Verbs(this.relation.entry.properties.get(siblings.get("name")).schema);
+    }
+    if (schema === "Mutations.OfEntry.AsLink" && member === "mutations") return new Defined(this.store);
+    return null;
+  }
+}
+
+/** A link's verbs: the object a `set` defines where it links it, within its schema, which its `schema` names. */
+class Defined extends InSpec {
+  constructor(readonly store: any) {
+    super();
+  }
+
+  member(schema: string, member: string, siblings: PlainMap): any {
+    if (schema === "Mutations.OfLink" || schema === "Mutations.OfLink.Set") return this;
+    if (schema === "Mutations.OfObject.Def" && member === "mutations") {
+      return new Clauses(this.store, this.store.registered(siblings.get("schema")));
+    }
+    return null;
+  }
+}
+
+/** The schema of the object each of a pattern's symbols binds, by which its clauses are read and written: its own, or
+ * that of the object its reference designates; a symbol whose schema cannot be known is left out. */
+export function _spec_schemas(store: any, symbols: Map<string, any>): Map<string, any> {
+  const schemas = new Map<string, any>();
+  for (const [name, symbol] of symbols) {
+    try {
+      schemas.set(name, Transactions._recordedSchema(store, name, symbol));
+    } catch { // a TypeError or a LookupError
+      continue;
+    }
+  }
+  return schemas;
+}
+
+/** The schema of a pattern's spec: the property `spec` that `Mutations.install` adds to `Schemas.OfPattern`. */
+function specSchema(store: any): any {
+  return store.registered("Schemas.OfPattern").properties.get("spec").schema;
+}
+
+/** A pattern's spec, or items of it, read from plain data within its symbols' schemas (`Spec`): decoded, for its
+ * builder to write. */
+export function _spec_read(store: any, symbols: Map<string, any>, plain: unknown, where: Where = []): any {
+  return within(new Spec(store, _spec_schemas(store, symbols)), () => decode(specSchema(store), plain, where, store));
+}
+
+/** A pattern's spec, read through its visitor, as plain data within its symbols' schemas (`Spec`), written as `ref`
+ * writes values. */
+export function _spec_plain(store: any, symbols: Map<string, any>, read: Readers.OfProperty, ref: Ref | null = null): PlainData {
+  return within(new Spec(store, _spec_schemas(store, symbols)), () => value(read, specSchema(store), ref ?? _names(store))[1]);
+}
+
+/** A pattern's spec as a value, from what `_spec_read` decoded. */
+export function _spec_value(store: any, decoded: unknown): any {
+  return new Assigned(specSchema(store), decoded, store).make();
+}
+
 /** The Python class name of a schema's data (`_ObjectData`, ...), so messages match the Python implementation. */
 export function schemaTypeName(schema: unknown): string {
   const kinds = [Schemas.OfScalar.Data, Schemas.OfObject.Data, Schemas.OfRelation.Data, Schemas.OfAdjacency.Data,
@@ -598,8 +740,8 @@ class Document {
       }
     }
     const transaction = this.store.Mutations.OfTransaction((t: any) => (uid === undefined ? t : t.uid(uid)).mutations([
-      (mu: any) => mu.upsert((u: any) => (uid === undefined ? u : u.key(uid)).exists([(p: any) => p.symbols(symbols).spec(items)]))]));
-    return new Expression(this.store).object(transaction);
+      (mu: any) => mu.upsert((u: any) => (uid === undefined ? u : u.key(uid)).exists([(p: any) => p.symbols(symbols)]))]));
+    return withSpec(new Expression(this.store, this.ref.flat === true).object(transaction), items);
   }
 
   private valueOf(prop: any): PlainData {
@@ -1291,8 +1433,8 @@ class StoreSnapshot {
     return m([["def", m([["schema", this.store.name_of(target.as_schema())], ["mutations", this.members(target, null)]])]]);
   }
 
-  /** What a spec gives of an object: its properties set, then its named adjacencies' entries not yet written, then, a
-   * pattern's, its spec; `wanted` chooses the entries an extension's relations add (a schema the store was made holding). */
+  /** What a spec gives of an object: its properties set, a pattern's spec among them, then its named adjacencies'
+   * entries not yet written; `wanted` chooses the entries an extension's relations add (a schema the store was made holding). */
   private members(visitor: any, wanted: Wanted): PlainData[] {
     const framework = this.isSchema(visitor) && this.store.framework(this.original(visitor));
     const members: PlainData[] = [...visitor.as_properties]
@@ -1322,10 +1464,6 @@ class StoreSnapshot {
         members.push(m([["as_adjacency", m([["name", name], ["mutations", [m([["insert", m([["entries", written]])]])]]])]]));
       }
     }
-    const original: any = this.isSchema(visitor) ? this.original(visitor) : null;
-    if (original instanceof Schemas.OfPattern.Data && visitor._working.spec.length > 0) { // as recorded
-      members.push(m([["spec", m([["items", visitor._working.spec.map((item: PlainMap) => new Map(item))]])]]));
-    }
     return members;
   }
 
@@ -1339,8 +1477,8 @@ class StoreSnapshot {
     });
     const held = Object.fromEntries(symbols.map(([visitor], number) => [String(number), visitor.as_schema()]));
     const transaction = (this.store as any).Mutations.OfTransaction((t: any) => t.mutations([(mu: any) => mu.upsert((u: any) =>
-      u.exists([(p: any) => p.symbols(held).spec(items)]))]));
-    return new Expression(this.store).object(transaction);
+      u.exists([(p: any) => p.symbols(held)]))]));
+    return withSpec(new Expression(this.store).object(transaction), items);
   }
 
   run(): PlainData[] {
@@ -1457,6 +1595,16 @@ function readSnapshot(store: any, transactions: unknown, ignored: Ignored[] | nu
   return bound;
 }
 
+/** A document's or a snapshot's transaction, one upsert of one pattern, with the spec its writer read through the
+ * visitors of the objects it holds, as `Expression` writes a pattern's spec: its first member, a property, within its
+ * symbols' schemas ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
+function withSpec(written: PlainMap, items: PlainMap[]): PlainMap {
+  const upsert = ((written.get("mutations") as PlainMap[])[0]!).get("upsert") as PlainMap;
+  const exists = upsert.get("exists") as PlainMap[];
+  if (items.length > 0) exists[0] = new Map([["spec", items], ...exists[0]!]);
+  return written;
+}
+
 /** A transaction's expression as the wire carries it, nested (object identity 56 in [CAP-129: journals replayed by execution](mbse:mbse-basis/docs/capabilities/CAP-129.md#decided); Store overhaul,
  * 4f): an object as a mapping of its properties and its named adjacencies' entries. An entry of a relation of one other
  * link and no properties is written as what it links, the peer shorthand; of one other link and one property (a name),
@@ -1465,14 +1613,14 @@ function readSnapshot(store: any, transactions: unknown, ignored: Ignored[] | nu
  * of its own), tagged with its kind where its link is a kind union, or with its schema's name where several schemas
  * fill its link; else referred to by its path, as a `References.OfObject` marked with its schema's name,
  * `{"$schema": "References.OfObject", "path": path}`, since a reader cannot tell a reference written bare from an object
- * nested in its place. A pattern's spec is written as recorded. */
+ * nested in its place. A pattern's spec is written within its symbols' schemas (`_spec_plain`). */
 class Expression {
   private readonly names: Ref;
   /** What it nested, each once. */
   private readonly met = new Set<unknown>();
 
-  constructor(private readonly store: any) {
-    this.names = _names(store);
+  constructor(private readonly store: any, flat = false) {
+    this.names = new Document(store, flat).ref;
   }
 
   private reader(value: any): any {
@@ -1483,14 +1631,15 @@ class Expression {
   object(visitor: any): PlainMap {
     const schema = visitor.as_schema();
     const out: PlainMap = new Map();
-    for (const prop of visitor.as_properties) out.set(prop.as_schema().name, value(prop, prop.as_schema().schema, this.names)[1]);
+    const pattern = Builders._linked(visitor) instanceof Schemas.OfPattern.Data;
+    for (const prop of visitor.as_properties) {
+      const name = prop.as_schema().name;
+      out.set(name, pattern && name === "spec" ? _spec_plain(this.store, visitor._working.symbols, prop, this.names)
+        : value(prop, prop.as_schema().schema, this.names)[1]);
+    }
     for (const [name, adjacency] of schema.adjacencies as Map<string, Schemas.OfAdjacency.Data>) {
       const entries = [...visitor[name]];
       if (entries.length > 0) out.set(name, this.entries(entries, adjacency));
-    }
-    const original: any = Builders._linked(visitor);
-    if (original instanceof Schemas.OfPattern.Data && original.spec.length > 0) {
-      out.set("spec", (original.spec as PlainMap[]).map((item) => new Map(item)));
     }
     return out;
   }
@@ -1543,24 +1692,22 @@ function built(store: any, visitor: any, schema: any, body: unknown, where: Wher
   if (!(body instanceof Map)) {
     throw new DecodeError(`expected an object of ${schema.name}, a mapping of its members`, { path: path(...where) });
   }
+  const pattern = schema === store.registered("Schemas.OfPattern");
   for (const [name, plain] of body as PlainMap) {
     const at = [...where, name];
+    if (name === "spec" && pattern) continue; // read within its symbols' schemas, once they are read
     if (schema.properties.has(name)) set(visitor, name, decode(schema.properties.get(name).schema, plain, at, store));
     else if (schema.adjacencies.has(name)) visitor[name](given(store, schema.adjacencies.get(name), plain, at, ignored));
-    else if (name !== "spec" || schema !== store.registered("Schemas.OfPattern")) { // a spec: checked once its symbols are read
-      throw new DecodeError(`${repr(name)} is not a member of ${schema.name}`, { path: path(...at) });
-    }
+    else throw new DecodeError(`${repr(name)} is not a member of ${schema.name}`, { path: path(...at) });
   }
-  if (body.has("spec") && schema === store.registered("Schemas.OfPattern")) {
+  if (body.has("spec") && pattern) {
     checkedSpec(store, visitor._working.symbols, body.get("spec"), [...where, "spec"], ignored);
-    visitor.spec(body.get("spec")); // as recorded
+    visitor.spec(_spec_value(store, _spec_read(store, visitor._working.symbols, body.get("spec"), [...where, "spec"])));
   }
   return visitor;
 }
 
-const SPEC = "expected a spec's mutations: as_property {name, mutations}, as_adjacency {name, mutations}, spec {items}, an "
-  + "entry {mutations}";
-const ITEMS = "expected a pattern's spec: items, a list of mappings of symbols to their objects' mutations";
+const SPEC = "expected a spec's mutations: as_property {name, mutations}, as_adjacency {name, mutations}, an entry {mutations}";
 
 /** Checks a spec read from the wire before anything is written, so that a document refused writes nothing and says where:
  * each symbol the pattern's, each member its object's schema's, each value decoded against its schema. */
@@ -1594,10 +1741,6 @@ function checkedMembers(store: any, schema: any, members: unknown, where: Where,
     const at = [...where, j];
     if (!(member instanceof Map) || member.size !== 1) throw new DecodeError(SPEC, { path: path(...at) });
     const [kind, body] = [...(member as Map<string, any>)][0]!;
-    if (kind === "spec") {
-      checkedItems(store, schema, body, [...at, kind]);
-      return;
-    }
     try {
       const [name, verbs] = [body.get("name"), body.get("mutations")];
       if (verbs === undefined) throw new TypeError(SPEC);
@@ -1625,16 +1768,6 @@ function checkedMembers(store: any, schema: any, members: unknown, where: Where,
     }
   });
   for (const j of dropped.reverse()) (members as unknown[]).splice(j, 1);
-}
-
-/** Checks a pattern's spec given in a spec (`Mutations.OfObject.Spec`): its shape, a list of mappings of symbols to lists
- * of mutations, which it holds as recorded; what they say is checked when the pattern is executed. */
-function checkedItems(store: any, schema: any, body: unknown, where: Where): void {
-  if (schema !== store.registered("Schemas.OfPattern")) throw new DecodeError(`${schema.name} has no spec`, { path: path(...where) });
-  const items = body instanceof Map ? body.get("items") : undefined;
-  if (!Array.isArray(items) || !items.every((item) => item instanceof Map && [...item.values()].every((members) => Array.isArray(members)))) {
-    throw new DecodeError(ITEMS, { path: path(...where, "items") });
-  }
 }
 
 function checkedValues(store: any, schema: any, verbs: Map<string, any>[], where: Where): void {
@@ -1868,5 +2001,5 @@ export function FromPlain(store: Visitors.OfStore): FromPlainCall {
     } });
 }
 
-export { decode as _decode, set as _set, byPath as _by_path, stepsOf as _steps, ownerPath as _owner_path,
+export { decode as _decode, set as _set, put as _put, within as _within, anyValue as _any, Clauses as _Clauses, byPath as _by_path, stepsOf as _steps, ownerPath as _owner_path,
   ownedBy as _owned_by, schemaPath as _schema_path, built as _built };

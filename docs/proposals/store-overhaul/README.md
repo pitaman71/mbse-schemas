@@ -543,24 +543,20 @@ so that main stays current and no branch waits on another.
          which to add it" is gone.
        - What a snapshot read gives is its data, the singletons first: CONF-04 and the portability check validate the
          data but the corpus's root, which holds each case's objects through a relation no case's schema declares.
-       - Not written: a pattern's `spec`, which is not a property of `Schemas.OfPattern` (4f-1); 4f-5 writes it.
+       - Not written: a pattern's `spec`, then not a property of `Schemas.OfPattern` (4f-1); 4f-5 writes it.
    - **4f-5, pattern specs on the wire**: a pattern's `spec` is written and read wherever the pattern is, in a store's
      snapshot, a document and a transaction's expression (by now only the last, as recorded), so that a snapshot
-     carries every pattern whole. It is not a property of `Schemas.OfPattern` (4f-1), which is to be settled when it
-     starts. Required by the user: "plan must include writing pattern specs". Built before 0.22.0, completing 4f.
-     As built: a verb of its own, `Mutations.OfObject.Spec`, the third branch of an
-     object's mutations, holding a list of `Mutations.OfPattern` as recorded, payloads bare; 61 mutation schemas. A
-     store's snapshot gives it after a pattern's members, where the pattern is a symbol or defined where it is linked; a
-     transaction's expression writes a pattern's spec as before, nested. The executor writes it where the pattern holds
-     another, in place of it, and leaves it where it holds; the reader checks its shape (a list of mappings of symbols
-     to lists), refusing it on any schema but `Schemas.OfPattern`, and leaves what it says to be checked when the
-     pattern is executed. The corpus's `module` case gives its pattern a spec, so the corpora carry one, byte-identical
-     between the languages; SNP-04 and SNP-05 cover it.
-
-     Settled while building it, for the user's review: a verb, not a property of `Schemas.OfPattern`, since a pattern's
-     builder's `spec` is a call that records callbacks, and a property's value would be written tagged, where a spec's
-     payloads are bare (4f-1); and its values are not decoded when read, since its symbols are the pattern's, which the
-     same transaction defines.
+     carries every pattern whole. Required by the user: "plan must include writing pattern specs". Built before 0.22.0, completing 4f.
+     As built, since 0.43.0 ([CAP-331: a pattern's spec held as schema data](https://github.com/pitaman71/mbse-basis/blob/main/docs/capabilities/README.md#CAP-331)): the property `spec` that
+     `Mutations.install` adds to `Schemas.OfPattern`, a container of `Mutations.OfPattern`s, written through the
+     `Mutations` builders and read through their visitors; the verb `Mutations.OfObject.Spec` is gone.
+     Wherever a pattern is written, its spec is one of its properties: in a transaction's expression, nested, within
+     its symbols' schemas, its payloads bare, each read by the schema of the property it is given to; in a store's
+     snapshot or a document, among a pattern's members, `as_property`, where no reader knows its symbols' schemas when it
+     reads it (they may be the schemas the same transaction defines), so that its payloads are tagged with their
+     schemas, as any value of any schema is. The executor writes it where the pattern holds another, in place of it,
+     and leaves it where it holds. The corpus's `module` case gives its pattern a spec, so the corpora carry one,
+     byte-identical between the languages; SNP-04, SNP-05 and PAT-05 cover it.
    - **4f-6, what 4f's approval names and 4f-4 left out**, found on checking 4f against it point by point: a store's
      snapshot "upserts its modules and schemas", and an adjacency's verbs are "`insert`, `remove` and `clear`". As
      built: the first transaction's symbols are the root module, then what each module holds, in the order it holds it,

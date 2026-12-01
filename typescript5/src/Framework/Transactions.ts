@@ -9,8 +9,8 @@
  *
  *     (_: any) => _.bob.name("Bob").knows([_.ada])
  *
- * A spec is recorded as a `Mutations.OfPattern`, plain data: for each symbol, the mutations of the object it binds, in
- * order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
+ * Each item of a spec is recorded as a `Mutations.OfPattern`, then held, as schema data, in the pattern's property `spec`
+ * ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): for each symbol, the mutations of the object it binds, in order. A property written is `{"as_property": {"name": ..., "mutations": [{"set": {"value": ...}}]}}`, its value as
  * `Plain` writes a property's; an adjacency's entries are `{"as_adjacency": {"name": ..., "mutations": [{"insert":
  * {"entries": [...]}}]}}`, each entry `{"mutations": [...]}` of its links (`as_link`) and properties (`as_property`), as
  * a snapshot writes an entry, leaving out the object's own link. A link's `reference` names the object another symbol
@@ -69,7 +69,6 @@
 import * as Builders from "./Builders.js";
 import * as Changes from "./Changes.js";
 import { LookupError, path as plainPath, ValueError } from "./Errors.js";
-import * as Json from "./JSON.js";
 import * as Paths from "./Paths.js";
 import * as Plain from "./Plain.js";
 import * as Proposals from "./Proposals.js";
@@ -189,12 +188,10 @@ class State {
         const [present, plain] = Plain._value(read, prop.schema, names);
         const verb = present ? m([["set", m([["value", plain]])]]) : m([["clear", new Map()]]);
         members.push(m([["as_property", m([["name", what], ["mutations", [verb]]])]]));
-      } else if (kind === "adjacency") {
+      } else {
         const [name, entries, verb] = what as [string, RecordedEntry[], string];
         members.push(m([["as_adjacency", m([["name", name], ["mutations", [verb === "clear" ? m([["clear", new Map()]])
           : m([[verb, m([["entries", entries.map((entry) => entry.plain())]])]])]]])]]));
-      } else { // a pattern's own spec, as recorded (`RecordedSpec`)
-        members.push(m([["spec", m([["items", what]])]]));
       }
     }
     return members;
@@ -267,15 +264,19 @@ class RecordedProperty extends Shelled {
   }
 }
 
-/** A pattern's spec, written in a spec (`Mutations.OfObject.Spec`): each callback recorded over the symbols the pattern
- * declares before it in the spec, as a pattern's builder records its own (`PatternBuilder.spec`). */
+/** A pattern's spec, written in a spec: its property `spec` ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)), each callback recorded over the
+ * symbols the pattern declares before it in the spec, as a pattern's builder records its own (`Builders.SpecProp`), and
+ * read within their schemas. */
 function makeRecordedSpec(recorder: Recorder): any {
   return (specs: unknown): unknown => {
     const state = recorder._state;
     const symbols = declared(state);
     const items = Proxies._isFunction(specs) ? [specs] : [...(specs as Iterable<unknown>)];
-    state.written.push(["spec", items.map((item) => _recorded(state.store, symbols, item))]);
-    return recorder._proxy;
+    const elements = Plain._spec_read(state.store, symbols, items.map((item) => _recorded(state.store, symbols, item)));
+    return makeRecordedProperty(recorder, "spec")((p: any) => p.as_value((a: any) => a.as_container((container: any) => {
+      const held = container.length;
+      for (const [index, value] of elements.items) Plain._put(container.at(BigInt(held) + (index as bigint)), value);
+    })));
   };
 }
 
@@ -1205,24 +1206,23 @@ function verbsOf(body: Map<string, any>): [string, Map<string, any>[]][] {
 }
 
 /** Refuses a spec whose entry, inserted or removed, clears a link, which a spec read from the wire may give: every link
- * of an entry but its object's own is set. An entry's property cleared is left out of the entry inserted. */
-function linksSet(spec: Map<string, any[]>[]): void {
-  for (const item of spec) {
-    for (const members of item.values()) {
-      for (const member of members) {
-        const [kind, body] = only(member);
-        if (kind !== "as_adjacency") continue;
-        for (const [, entries] of verbsOf(body)) {
-          for (const entry of entries) {
-            for (const part of entry.get("mutations")) {
-              const [partKind, partBody] = only(part);
-              const given = partBody.get("mutations")[0];
-              if (partKind === "as_link" && !given.has("set")) {
-                throw new ValueError("a spec's entry clears a link: every link of an entry but its object's own is set");
-              }
-              if (partKind === "as_link" && given.get("set").has("def")) {
-                linksSet([new Map([["", given.get("set").get("def").get("mutations")]])]);
-              }
+ * of an entry but its object's own is set; `spec` its clauses by symbol (`membersOf`). An entry's property cleared is
+ * left out of the entry inserted. */
+function linksSet(spec: Map<string, Members>): void {
+  for (const members of spec.values()) {
+    for (const member of members) {
+      const [kind, body] = only(member);
+      if (kind !== "as_adjacency") continue;
+      for (const [, entries] of verbsOf(body)) {
+        for (const entry of entries) {
+          for (const part of entry.get("mutations")) {
+            const [partKind, partBody] = only(part);
+            const given = partBody.get("mutations")[0];
+            if (partKind === "as_link" && !given.has("set")) {
+              throw new ValueError("a spec's entry clears a link: every link of an entry but its object's own is set");
+            }
+            if (partKind === "as_link" && given.get("set").has("def")) {
+              linksSet(new Map([["", given.get("set").get("def").get("mutations")]]));
             }
           }
         }
@@ -1245,11 +1245,11 @@ function check(store: any, term: any, bound: Set<string>): Set<string> {
   if (kind === "map" || kind === "upsert") {
     const pattern = patternOf(term, kind === "map" ? "symbols" : "exists", kind);
     symbols(store, pattern);
-    linksSet(pattern.spec);
+    linksSet(membersOf(store, pattern));
     bound = new Set([...bound, ...pattern.symbols.keys()]);
   } else if (kind === "update") {
     const pattern = patternOf(term, "apply", kind);
-    linksSet(pattern.spec);
+    linksSet(membersOf(store, pattern));
     unbound(pattern.symbols.keys(), bound, kind);
   } else if (kind === "reduce") {
     const entries = [...term.symbols];
@@ -1328,13 +1328,37 @@ export function _writesSchemas(store: any, transaction: any): boolean {
   return false;
 }
 
-/** A pattern's spec, by symbol: the members of each, its items in order. */
-function membersOf(pattern: any): Map<string, Members> {
+/** The elements of a container, read through its visitor, in order. */
+function elementsOf(container: any): [unknown, any][] {
+  const found: [unknown, any][] = [];
+  container.as_container((c: any) => c.as_entries((pairs: Iterable<[unknown, any]>) => {
+    found.push(...pairs);
+  }));
+  return found;
+}
+
+/** A pattern's spec, by symbol: the clauses of the object each binds, its items in order, read through the visitors of
+ * its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)); each clause, a
+ * `Mutations.OfObject`, as plain data within its symbol's schema, which the interpreter reads ([CAP-327: mutation
+ * expressions read with no bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327) reads them through their visitors). */
+function membersOf(store: any, pattern: any): Map<string, Members> {
+  const builder = Builders._builder_for(pattern) as new (...args: unknown[]) => any;
+  const read = new builder(pattern, false, store);
+  const schemas = Plain._spec_schemas(store, pattern.symbols);
+  const clause = store.registered("Mutations.OfObject");
+  const names = Plain._names(store);
   const members = new Map<string, Members>();
-  for (const item of pattern.spec as Map<string, Members>[]) {
-    for (const [name, written] of item) {
-      if (!members.has(name)) members.set(name, []);
-      (members.get(name) as Members).push(...written);
+  let items: [unknown, any][] = [];
+  read.spec.as_value((a: any) => {
+    items = elementsOf(a);
+  });
+  for (const [, item] of items) {
+    for (const [name, clauses] of elementsOf(item)) {
+      const schema = schemas.get(name as string);
+      if (!members.has(name as string)) members.set(name as string, []);
+      Plain._within(schema === undefined ? null : new Plain._Clauses(store, schema), () => {
+        for (const [, given] of elementsOf(clauses)) (members.get(name as string) as Members).push(Plain._any(given, clause, names)[1] as Map<string, any>);
+      });
     }
   }
   return members;
@@ -1463,7 +1487,7 @@ export abstract class Interpreter {
 
   /** A property's value, `[present, plain]`, as a spec gives it: the property `name` of `holder`, an object of `schema`
    * or an entry of the relation whose entry schema is `schema`, its value as `Plain` writes it. Of a pattern
-   * (`Schemas.OfPattern`), `name` "spec", which is no property, gives its spec as recorded. */
+   * (`Schemas.OfPattern`), `name` "spec" gives its spec, read through its visitors ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
   abstract value(holder: any, schema: any, name: string): [boolean, unknown];
 
   /** The entries of an object's adjacency `name`, `schema` the object's, in the order they were added: those of its
@@ -1494,7 +1518,7 @@ export abstract class Interpreter {
   // --- What a layer gives: its writes, which the interpreter makes only writing (`_written`) ---
 
   /** Writes a property of an object of `schema`, as a spec's verb gives it, `{"set": {"value": plain}}` or
-   * `{"clear": {}}`; of a pattern, `name` "spec", its spec as recorded. */
+   * `{"clear": {}}`; of a pattern, `name` "spec", its spec, in place of what it held. */
   abstract assign(target: any, schema: any, name: string, verb: Map<string, any>): void;
 
   /** Adds an entry to an object's adjacency `name`: linking it and `links`, each an object by its link, its properties
@@ -1721,7 +1745,7 @@ export abstract class Interpreter {
       }
       if (kind !== "map" && kind !== "upsert" && kind !== "update") continue;
       const pattern = patternOf(term, kind === "map" ? "symbols" : kind === "upsert" ? "exists" : "apply", kind);
-      for (const [symbol, items] of membersOf(pattern)) {
+      for (const [symbol, items] of membersOf(this.store, pattern)) {
         if (!data.has(symbol)) continue;
         const target = bound(symbol);
         const schema = this.schema_of(target);
@@ -2032,7 +2056,7 @@ export abstract class Interpreter {
    * spec does not hold, or reads what it does not hold all of, so that the layer below decides. */
   _bind(pattern: any, frame: Bound, upsert: boolean, key: unknown = null, halted: Bound[] | null = null): Bound[] {
     const store = this.store;
-    const members = membersOf(pattern);
+    const members = membersOf(this.store, pattern);
     let frames: Bound[] = [new Map(frame)];
     const cache = halted !== null && this.cache; // a cache layer's, read-only: what it can know alone
     for (const [name, symbol] of pattern.symbols) {
@@ -2166,11 +2190,6 @@ export abstract class Interpreter {
   _holds(target: any, schema: any, members: Members, frame: Bound, partial: Bound | null): boolean {
     for (const member of members) {
       const [kind, body] = only(member);
-      if (kind === "spec") {
-        const [, spec] = this.value(target, schema, "spec");
-        if (Json.dumps(spec as Plain.PlainData) !== Json.dumps(body.get("items"))) return false;
-        continue;
-      }
       const name = body.get("name");
       if (kind === "as_property") {
         if (!agree(this.value(target, schema, name), given(body.get("mutations")[0]))) return false;
@@ -2232,23 +2251,16 @@ export abstract class Interpreter {
 
   /** Writes a pattern's spec over a frame where it does not hold (object identity 76 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)). */
   _writeSpec(pattern: any, frame: Bound): void {
-    for (const [name, members] of membersOf(pattern)) {
+    for (const [name, members] of membersOf(this.store, pattern)) {
       this._write(frame.get(name), this._schema(pattern, name, frame), members, frame);
     }
   }
 
-  /** Writes what a spec gives of an object where it does not hold: a property's value, an entry, its links resolved and
-   * the objects it defines made, and a pattern's spec, as recorded. */
+  /** Writes what a spec gives of an object where it does not hold: a property's value, a pattern's spec among them, and
+   * an entry, its links resolved and the objects it defines made. */
   _write(target: any, schema: any, members: Members, frame: Bound): void {
     for (const member of members) {
       const [kind, body] = only(member);
-      if (kind === "spec") {
-        if (!this._holds(target, schema, [member], frame, null)) {
-          this._written();
-          this.assign(target, schema, "spec", new Map([["set", new Map([["value", body.get("items")]])]]));
-        }
-        continue;
-      }
       const name = body.get("name");
       if (kind === "as_property") {
         const verb = body.get("mutations")[0];
@@ -2479,7 +2491,6 @@ export class InMemory extends Interpreter {
 
   value(holder: any, schema: any, name: string): [boolean, unknown] {
     const visitor = reader(this.store, holder);
-    if (!schema.properties.has(name)) return [true, visitor._working.spec]; // a pattern's spec, as recorded
     return Plain._value(visitor[name], schema.properties.get(name).schema, Plain._names(this.store));
   }
 
@@ -2525,12 +2536,12 @@ export class InMemory extends Interpreter {
   assign(target: any, schema: any, name: string, verb: Map<string, any>): void {
     const store = this.store;
     const builder = writer(store, schema, target);
-    if (!schema.properties.has(name)) { // a pattern's spec, in place of what it held
-      builder._working.spec = verb.get("set").get("value").map((item: Map<string, any>) => new Map(item));
-    } else {
-      const prop = schema.properties.get(name);
-      Plain._set(builder, name, verb.has("set") ? Plain._decode(prop.schema, verb.get("set").get("value"), [], store) : null);
-    }
+    const prop = schema.properties.get(name);
+    const decoded = verb.has("set") ? Plain._decode(prop.schema, verb.get("set").get("value"), [], store) : null;
+    if (name === "spec" && schema === store.registered("Schemas.OfPattern")) { // in place of what it held (CAP-331)
+      if (decoded === null) builder.spec.as_value((a: any) => a.clear());
+      else builder.spec(Plain._spec_value(store, decoded));
+    } else Plain._set(builder, name, decoded);
     builder.update();
   }
 

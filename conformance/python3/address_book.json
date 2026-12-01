@@ -5,287 +5,6 @@
         "upsert": {
           "exists": [
             {
-              "symbols": {
-                "0": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfModule"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "1": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfObject"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "2": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfObject"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "3": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfObject"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "4": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfRelation"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "5": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfRelation"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "6": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfModule"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "7": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfRelation"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                "8": {
-                  "schema": [
-                    {
-                      "$schema": "References.OfObject",
-                      "path": {
-                        "singleton": ".",
-                        "next": {
-                          "entry": {
-                            "i": "schemas",
-                            "o": "",
-                            "properties": {
-                              "name": "Schemas"
-                            },
-                            "next": {
-                              "entry": {
-                                "i": "schemas",
-                                "o": "",
-                                "properties": {
-                                  "name": "OfObject"
-                                },
-                                "next": {
-                                  "target": {}
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
-              },
               "spec": [
                 {
                   "0": [
@@ -2332,19 +2051,7 @@
                     }
                   ]
                 }
-              ]
-            }
-          ]
-        }
-      }
-    ]
-  },
-  {
-    "mutations": [
-      {
-        "upsert": {
-          "exists": [
-            {
+              ],
               "symbols": {
                 "0": {
                   "schema": [
@@ -2357,14 +2064,14 @@
                             "i": "schemas",
                             "o": "",
                             "properties": {
-                              "name": "Corpus"
+                              "name": "Schemas"
                             },
                             "next": {
                               "entry": {
                                 "i": "schemas",
                                 "o": "",
                                 "properties": {
-                                  "name": "Root"
+                                  "name": "OfModule"
                                 },
                                 "next": {
                                   "target": {}
@@ -2388,10 +2095,19 @@
                             "i": "schemas",
                             "o": "",
                             "properties": {
-                              "name": "Address"
+                              "name": "Schemas"
                             },
                             "next": {
-                              "target": {}
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfObject"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
                             }
                           }
                         }
@@ -2410,10 +2126,19 @@
                             "i": "schemas",
                             "o": "",
                             "properties": {
-                              "name": "Contact"
+                              "name": "Schemas"
                             },
                             "next": {
-                              "target": {}
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfObject"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
                             }
                           }
                         }
@@ -2432,10 +2157,19 @@
                             "i": "schemas",
                             "o": "",
                             "properties": {
-                              "name": "Contact"
+                              "name": "Schemas"
                             },
                             "next": {
-                              "target": {}
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfObject"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
                             }
                           }
                         }
@@ -2454,10 +2188,19 @@
                             "i": "schemas",
                             "o": "",
                             "properties": {
-                              "name": "Phone"
+                              "name": "Schemas"
                             },
                             "next": {
-                              "target": {}
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfRelation"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
                             }
                           }
                         }
@@ -2476,10 +2219,112 @@
                             "i": "schemas",
                             "o": "",
                             "properties": {
-                              "name": "Phone"
+                              "name": "Schemas"
                             },
                             "next": {
-                              "target": {}
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfRelation"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "6": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Schemas"
+                            },
+                            "next": {
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfModule"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "7": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Schemas"
+                            },
+                            "next": {
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfRelation"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "8": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Schemas"
+                            },
+                            "next": {
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "OfObject"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
                             }
                           }
                         }
@@ -2487,7 +2332,19 @@
                     }
                   ]
                 }
-              },
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "mutations": [
+      {
+        "upsert": {
+          "exists": [
+            {
               "spec": [
                 {
                   "0": [
@@ -2846,7 +2703,150 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "symbols": {
+                "0": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Corpus"
+                            },
+                            "next": {
+                              "entry": {
+                                "i": "schemas",
+                                "o": "",
+                                "properties": {
+                                  "name": "Root"
+                                },
+                                "next": {
+                                  "target": {}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "1": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Address"
+                            },
+                            "next": {
+                              "target": {}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "2": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Contact"
+                            },
+                            "next": {
+                              "target": {}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "3": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Contact"
+                            },
+                            "next": {
+                              "target": {}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "4": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Phone"
+                            },
+                            "next": {
+                              "target": {}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "5": {
+                  "schema": [
+                    {
+                      "$schema": "References.OfObject",
+                      "path": {
+                        "singleton": ".",
+                        "next": {
+                          "entry": {
+                            "i": "schemas",
+                            "o": "",
+                            "properties": {
+                              "name": "Phone"
+                            },
+                            "next": {
+                              "target": {}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         }

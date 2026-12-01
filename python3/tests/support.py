@@ -160,6 +160,21 @@ def document(listed_objects: dict, uid: str | None = None) -> dict:
     return {**({} if uid is None else {"uid": uid}), "mutations": [{"upsert": upsert}]}
 
 
+def spec_items(store: Any, pattern: Any) -> list:
+    """A pattern's spec, read through its visitors (CAP-331): each item, a `Mutations.OfPattern`, as plain data, written
+    as any value is, its payloads tagged."""
+    found: list = []
+    Builders.OfPattern.Builder(pattern, False, store).spec.as_value(lambda a: a.as_container(lambda c: c.as_entries(
+        lambda pairs: [element.as_container(found.append) for _, element in pairs])))
+    return [Plain.ToPlain(store)(store.Mutations.OfPattern, item) for item in found]
+
+
+def spec_written(store: Any, pattern: Any) -> list:
+    """A pattern's spec as a transaction writes it (CAP-331): read through its visitors, within its symbols' schemas,
+    its payloads bare."""
+    return Plain._spec_plain(store, pattern.symbols, Builders.OfPattern.Builder(pattern, False, store).spec)
+
+
 def spec_of(snapshot: list, name: str, index: int = 0) -> list:
     """What a store's snapshot gives, in its transaction `index` (0, its schemas'; 1, its data's), of the schema object it
     finds by its name `name`, or of the symbol `name`."""

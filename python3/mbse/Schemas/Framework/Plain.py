@@ -96,6 +96,146 @@ def _payload() -> Any:
     return None if _AT is None else _AT.payload
 
 
+# --- A pattern's spec, read and written within its symbols' schemas (`_AT`) ---
+
+
+class _InSpec:
+    """What a part of a pattern's spec is within ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)): a reader and a writer track, as
+    context, the schema of the object each clause is of, and so the schema of the property each payload is given to
+    ([PRI-025: never guess the schema](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-025), [PRI-026: serialization through the visitor protocol](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-026)). Where it says nothing, a payload is tagged with its schema."""
+
+    payload: Any = None
+
+    def element(self, index: Any) -> Any:
+        return self
+
+
+class _Spec(_InSpec):
+    """A pattern's spec: its items, each by symbol, each symbol's clauses of the object it binds, of `schemas`' schema
+    by symbol; none where the symbol's schema is not known."""
+
+    def __init__(self, store: Any, schemas: dict[str, Any]) -> None:
+        self.store, self.schemas = store, schemas
+
+    def element(self, index: Any) -> Any:
+        return _Item(self.store, self.schemas)
+
+
+class _Item(_Spec):
+    def element(self, index: Any) -> Any:
+        schema = self.schemas.get(index)
+        return None if schema is None else _Clauses(self.store, schema)
+
+
+class _Clauses(_InSpec):
+    """The clauses of an object of `schema`, `Mutations.OfObject`s: a property's verbs within its schema, an
+    adjacency's within its relation's entries."""
+
+    def __init__(self, store: Any, schema: Any) -> None:
+        self.store, self.schema = store, schema
+
+    def member(self, schema: str, member: str, siblings: dict[str, PlainData]) -> Any:
+        if schema == "Mutations.OfObject":
+            return self
+        if schema == "Mutations.OfObject.AsProperty" and member == "mutations":
+            return _Verbs(self.schema.properties[siblings["name"]].schema)
+        if schema == "Mutations.OfObject.AsAdjacency" and member == "mutations":
+            return _Entries(self.store, self.schema.adjacencies[siblings["name"]].relation)
+        return None
+
+
+class _Verbs(_InSpec):
+    """A property's verbs: the value a `set` gives, a payload of the property's schema."""
+
+    def __init__(self, schema: Any) -> None:
+        self.schema = schema
+
+    def member(self, schema: str, member: str, siblings: dict[str, PlainData]) -> Any:
+        if schema == "Mutations.OfProperty":
+            return self
+        if schema == "Mutations.OfProperty.Set" and member == "value":
+            return _Payload(self.schema)
+        return None
+
+
+class _Payload(_InSpec):
+    def __init__(self, schema: Any) -> None:
+        self.payload = Proxies._deref(schema)
+
+
+_ENTRY_PARTS = {"Mutations.OfAdjacency", "Mutations.OfAdjacency.Insert", "Mutations.OfAdjacency.Remove",
+                "Mutations.OfEntry", "Mutations.OfEntry.Member"}
+
+
+class _Entries(_InSpec):
+    """An adjacency's verbs, within its relation's entries: an entry's properties' verbs within their schemas, and the
+    objects its links define within theirs."""
+
+    def __init__(self, store: Any, relation: Any) -> None:
+        self.store, self.relation = store, relation
+
+    def member(self, schema: str, member: str, siblings: dict[str, PlainData]) -> Any:
+        if schema in _ENTRY_PARTS:
+            return self
+        if schema == "Mutations.OfEntry.AsProperty" and member == "mutations":
+            return _Verbs(self.relation.entry.properties[siblings["name"]].schema)
+        if schema == "Mutations.OfEntry.AsLink" and member == "mutations":
+            return _Defined(self.store)
+        return None
+
+
+class _Defined(_InSpec):
+    """A link's verbs: the object a `set` defines where it links it, within its schema, which its `schema` names."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+
+    def member(self, schema: str, member: str, siblings: dict[str, PlainData]) -> Any:
+        if schema in ("Mutations.OfLink", "Mutations.OfLink.Set"):
+            return self
+        if schema == "Mutations.OfObject.Def" and member == "mutations":
+            return _Clauses(self.store, self.store.registered(siblings["schema"]))
+        return None
+
+
+def _spec_schemas(store: Any, symbols: dict[str, Any]) -> dict[str, Any]:
+    """The schema of the object each of a pattern's symbols binds, by which its clauses are read and written: its own,
+    or that of the object its reference designates; a symbol whose schema cannot be known is left out."""
+    from . import Transactions
+
+    schemas = {}
+    for name, symbol in symbols.items():
+        try:
+            schemas[name] = Transactions._recorded_schema(store, name, symbol)
+        except (TypeError, LookupError):
+            continue
+    return schemas
+
+
+def _spec_schema(store: Any) -> Any:
+    """The schema of a pattern's spec: the property `spec` that `Mutations.install` adds to `Schemas.OfPattern`."""
+    return store.registered("Schemas.OfPattern").properties["spec"].schema
+
+
+def _spec_read(store: Any, symbols: dict[str, Any], plain: PlainData, where: tuple = ()) -> Any:
+    """A pattern's spec, or items of it, read from plain data within its symbols' schemas (`_Spec`): decoded, for its
+    builder to write."""
+    with _within(_Spec(store, _spec_schemas(store, symbols))):
+        return _decode(_spec_schema(store), plain, where, store)
+
+
+def _spec_value(store: Any, decoded: Any) -> Any:
+    """A pattern's spec as a value, from what `_spec_read` decoded."""
+    return _Assigned(_spec_schema(store), decoded, store).make()
+
+
+def _spec_plain(store: Any, symbols: dict[str, Any], read: Readers.OfProperty, ref: Ref | None = None) -> PlainData:
+    """A pattern's spec, read through its visitor, as plain data within its symbols' schemas (`_Spec`), written as
+    `ref` writes values."""
+    with _within(_Spec(store, _spec_schemas(store, symbols))):
+        return _value(read, _spec_schema(store), ref or _Values(store))[1]
+
+
 # --- Writing: plain data read through the visitor protocol ---
 
 
@@ -1012,9 +1152,8 @@ class _Document:
                                  "the store does not hold")
         store = self.store
         transaction = store.Mutations.OfTransaction(lambda t: (t if uid is None else t.uid(uid)).mutations([
-            lambda mu: mu.upsert(lambda u: (u if uid is None else u.key(uid)).exists([
-                lambda p: p.symbols(symbols).spec(items)]))]))
-        return _Expression(store).object(transaction)
+            lambda mu: mu.upsert(lambda u: (u if uid is None else u.key(uid)).exists([lambda p: p.symbols(symbols)]))]))
+        return _with_spec(_Expression(store, self.flat).object(transaction), items)
 
     @staticmethod
     def _spec_entry(row: dict[str, PlainData], adjacency: Any) -> PlainData:
@@ -1025,6 +1164,16 @@ class _Document:
             *({"as_property": {"name": name, "mutations": [{"set": {"value": row[name]}}]}}
               for name in adjacency.relation.entry.properties if name in row),
         ]}
+
+
+def _with_spec(written: dict[str, PlainData], items: list[PlainData]) -> dict[str, PlainData]:
+    """A document's or a snapshot's transaction, one upsert of one pattern, with the spec its writer read through the
+    visitors of the objects it holds, as `_Expression` writes a pattern's spec: its first member, a property, within its
+    symbols' schemas ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
+    upsert = written["mutations"][0]["upsert"]  # type: ignore[index, call-overload]
+    if items:
+        upsert["exists"][0] = {"spec": items, **upsert["exists"][0]}
+    return written
 
 
 _READS = itertools.count(1)  # documents read with no uid of their own, each keyed afresh
@@ -1164,8 +1313,8 @@ class _StoreSnapshot:
         return {"def": {"schema": self.store.name_of(target.as_schema()), "mutations": self._members(target, None)}}
 
     def _members(self, visitor: Any, wanted: Any) -> list[PlainData]:
-        """What a spec gives of an object: its properties set, then its named adjacencies' entries not yet written, then,
-        a pattern's, its spec; `wanted` chooses the entries an extension's relations add (a schema the store was made
+        """What a spec gives of an object: its properties set, a pattern's spec among them, then its named adjacencies'
+        entries not yet written; `wanted` chooses the entries an extension's relations add (a schema the store was made
         holding)."""
         framework = self._schema(visitor) and self.store.framework(visitor._original)
         members: list[PlainData] = [
@@ -1193,8 +1342,6 @@ class _StoreSnapshot:
                 written.append({"mutations": parts})
             if written:
                 members.append({"as_adjacency": {"name": name, "mutations": [{"insert": {"entries": written}}]}})
-        if self._schema(visitor) and isinstance(visitor._original, Schemas.OfPattern.Data) and visitor._working.spec:
-            members.append({"spec": {"items": [dict(item) for item in visitor._working.spec]}})  # as recorded
         return members
 
     def _transaction(self, symbols: list[tuple[Any, Any]]) -> PlainData:
@@ -1208,8 +1355,8 @@ class _StoreSnapshot:
         held = {str(n): v.as_schema() for n, (v, _) in enumerate(symbols)}
         store = self.store
         transaction = store.Mutations.OfTransaction(lambda t: t.mutations([lambda mu: mu.upsert(lambda u: u.exists([
-            lambda p: p.symbols(held).spec(items)]))]))
-        return _Expression(store).object(transaction)
+            lambda p: p.symbols(held)]))]))
+        return _with_spec(_Expression(store).object(transaction), items)
 
     def run(self) -> list[PlainData]:
         store = self.store
@@ -1318,12 +1465,12 @@ class _Expression:
     with no name of its own), tagged with its kind where its link is a kind union, or with its schema's name where
     several schemas fill its link; else referred to by its path, as a `References.OfObject` marked with its schema's
     name, `{"$schema": "References.OfObject", "path": path}`, since a reader cannot tell a reference written bare from an
-    object nested in its place. A pattern's spec is written as recorded."""
+    object nested in its place. A pattern's spec is written within its symbols' schemas (`_spec_plain`)."""
 
-    def __init__(self, store: Any) -> None:
+    def __init__(self, store: Any, flat: bool = False) -> None:
         from . import Builders
 
-        self._store, self._B, self._names = store, Builders, _Values(store)
+        self._store, self._B, self._names = store, Builders, _Values(store, flat)
         self._met: list[Any] = []  # what it nested, each once
 
     def _reader(self, value: Any) -> Any:
@@ -1332,15 +1479,16 @@ class _Expression:
 
     def object(self, visitor: Any) -> dict[str, PlainData]:
         schema = visitor.as_schema()
-        out: dict[str, PlainData] = {prop.as_schema().name: _value(prop, prop.as_schema().schema, self._names)[1]
-                                     for prop in visitor.as_properties}
+        pattern = isinstance(getattr(visitor, "_original", None), Schemas.OfPattern.Data)
+        out: dict[str, PlainData] = {}
+        for prop in visitor.as_properties:
+            name = prop.as_schema().name
+            out[name] = _spec_plain(self._store, visitor._working.symbols, prop, self._names) if pattern and name == "spec" else \
+                _value(prop, prop.as_schema().schema, self._names)[1]
         for name, adjacency in schema.adjacencies.items():
             entries = list(getattr(visitor, name))
             if entries:
                 out[name] = self._entries(entries, adjacency)
-        original = getattr(visitor, "_original", None)
-        if isinstance(original, Schemas.OfPattern.Data) and original.spec:
-            out["spec"] = [dict(item) for item in original.spec]
         return out
 
     def _entries(self, entries: list[Any], adjacency: Any) -> PlainData:
@@ -1390,25 +1538,24 @@ def _built(store: Any, visitor: Any, schema: Any, body: PlainData, where: tuple,
     """Builds, through `visitor`, the object an expression's nested form gives (`_Expression`)."""
     if not isinstance(body, dict):
         raise DecodeError(f"expected an object of {schema.name}, a mapping of its members", path=path(*where))
+    pattern = schema is store.registered("Schemas.OfPattern")
     for name, value in body.items():
         at = (*where, name)
+        if name == "spec" and pattern:
+            continue  # read within its symbols' schemas, once they are read
         if name in schema.properties:
             _set(visitor, name, _decode(schema.properties[name].schema, value, at, store))
         elif name in schema.adjacencies:
             getattr(visitor, name)(_given(store, schema.adjacencies[name], value, at, ignored))
-        elif name == "spec" and schema is store.registered("Schemas.OfPattern"):
-            continue  # checked against its symbols' schemas, once they are read
         else:
             raise DecodeError(f"{name!r} is not a member of {schema.name}", path=path(*at))
-    if "spec" in body and schema is store.registered("Schemas.OfPattern"):
+    if "spec" in body and pattern:
         _checked_spec(store, visitor._working.symbols, body["spec"], (*where, "spec"), ignored)
-        visitor.spec(body["spec"])  # as recorded
+        visitor.spec(_spec_value(store, _spec_read(store, visitor._working.symbols, body["spec"], (*where, "spec"))))
     return visitor
 
 
-_SPEC = ("expected a spec's mutations: as_property {name, mutations}, as_adjacency {name, mutations}, spec {items}, an "
-         "entry {mutations}")
-_ITEMS = "expected a pattern's spec: items, a list of mappings of symbols to their objects' mutations"
+_SPEC = "expected a spec's mutations: as_property {name, mutations}, as_adjacency {name, mutations}, an entry {mutations}"
 
 
 def _checked_spec(store: Any, symbols: dict[str, Any], spec: PlainData, where: tuple,
@@ -1444,9 +1591,6 @@ def _checked_members(store: Any, schema: Any, members: PlainData, where: tuple, 
         if not isinstance(member, dict) or len(member) != 1:
             raise DecodeError(_SPEC, path=path(*at))
         ((kind, body),) = member.items()
-        if kind == "spec":
-            _checked_items(store, schema, body, (*at, kind))
-            continue
         try:
             name, verbs = body["name"], body["mutations"]
             if kind == "as_property" and name in schema.properties:
@@ -1470,17 +1614,6 @@ def _checked_members(store: Any, schema: Any, members: PlainData, where: tuple, 
             raise DecodeError(_SPEC, path=path(*at)) from None
     for j in reversed(dropped):
         del members[j]
-
-
-def _checked_items(store: Any, schema: Any, body: Any, where: tuple) -> None:
-    """Checks a pattern's spec given in a spec (`Mutations.OfObject.Spec`): its shape, a list of mappings of symbols to
-    lists of mutations, which it holds as recorded; what they say is checked when the pattern is executed."""
-    if schema is not store.registered("Schemas.OfPattern"):
-        raise DecodeError(f"{schema.name} has no spec", path=path(*where))
-    items = body.get("items") if isinstance(body, dict) else None
-    if not isinstance(items, list) or not all(isinstance(item, dict) and all(isinstance(members, list)
-                                                                              for members in item.values()) for item in items):
-        raise DecodeError(_ITEMS, path=path(*where, "items"))
 
 
 def _checked_values(store: Any, schema: Any, verbs: list[Any], where: tuple) -> None:

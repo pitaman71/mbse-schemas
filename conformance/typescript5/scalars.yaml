@@ -1,141 +1,7 @@
 - mutations:
   - upsert:
       exists:
-      - symbols:
-          '0':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfModule
-                        next:
-                          target: {}
-          '1':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfObject
-                        next:
-                          target: {}
-          '2':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfObject
-                        next:
-                          target: {}
-          '3':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfRelation
-                        next:
-                          target: {}
-          '4':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfModule
-                        next:
-                          target: {}
-          '5':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfRelation
-                        next:
-                          target: {}
-          '6':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Schemas
-                    next:
-                      entry:
-                        i: schemas
-                        o: ''
-                        properties:
-                          name: OfObject
-                        next:
-                          target: {}
-        spec:
+      - spec:
         - '0':
           - as_property:
               name: name
@@ -748,10 +614,7 @@
                         mutations:
                         - set:
                             value: holds
-- mutations:
-  - upsert:
-      exists:
-      - symbols:
+        symbols:
           '0':
             schema:
             - $schema: References.OfObject
@@ -762,13 +625,13 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Corpus
+                      name: Schemas
                     next:
                       entry:
                         i: schemas
                         o: ''
                         properties:
-                          name: Root
+                          name: OfModule
                         next:
                           target: {}
           '1':
@@ -781,9 +644,15 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Bag
+                      name: Schemas
                     next:
-                      target: {}
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: OfObject
+                        next:
+                          target: {}
           '2':
             schema:
             - $schema: References.OfObject
@@ -794,9 +663,15 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Sample
+                      name: Schemas
                     next:
-                      target: {}
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: OfObject
+                        next:
+                          target: {}
           '3':
             schema:
             - $schema: References.OfObject
@@ -807,9 +682,15 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Sample
+                      name: Schemas
                     next:
-                      target: {}
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: OfRelation
+                        next:
+                          target: {}
           '4':
             schema:
             - $schema: References.OfObject
@@ -820,9 +701,15 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Sample
+                      name: Schemas
                     next:
-                      target: {}
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: OfModule
+                        next:
+                          target: {}
           '5':
             schema:
             - $schema: References.OfObject
@@ -833,9 +720,15 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Sample
+                      name: Schemas
                     next:
-                      target: {}
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: OfRelation
+                        next:
+                          target: {}
           '6':
             schema:
             - $schema: References.OfObject
@@ -846,75 +739,19 @@
                     i: schemas
                     o: ''
                     properties:
-                      name: Sample
+                      name: Schemas
                     next:
-                      target: {}
-          '7':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Sample
-                    next:
-                      target: {}
-          '8':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Sample
-                    next:
-                      target: {}
-          '9':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Sample
-                    next:
-                      target: {}
-          '10':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Sample
-                    next:
-                      target: {}
-          '11':
-            schema:
-            - $schema: References.OfObject
-              path:
-                singleton: '.'
-                next:
-                  entry:
-                    i: schemas
-                    o: ''
-                    properties:
-                      name: Sample
-                    next:
-                      target: {}
-        spec:
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: OfObject
+                        next:
+                          target: {}
+- mutations:
+  - upsert:
+      exists:
+      - spec:
         - '0':
           - as_adjacency:
               name: holds
@@ -1284,3 +1121,166 @@
               mutations:
               - set:
                   value: 2.0
+        symbols:
+          '0':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Corpus
+                    next:
+                      entry:
+                        i: schemas
+                        o: ''
+                        properties:
+                          name: Root
+                        next:
+                          target: {}
+          '1':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Bag
+                    next:
+                      target: {}
+          '2':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '3':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '4':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '5':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '6':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '7':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '8':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '9':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '10':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}
+          '11':
+            schema:
+            - $schema: References.OfObject
+              path:
+                singleton: '.'
+                next:
+                  entry:
+                    i: schemas
+                    o: ''
+                    properties:
+                      name: Sample
+                    next:
+                      target: {}

@@ -388,6 +388,13 @@ class RelationData {
     return problems;
   }
 
+  /** Its entries' properties, by name, in declared order, as its meta-schema names them (`Schemas.OfRelation`'s
+   * `properties`): an entry schema's, `entry.properties`, so that a relation's property is reached as an object schema's
+   * is, `Knows.properties.get("since")` ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)). */
+  get properties(): Map<string, PropertyData> {
+    return this.entry.properties;
+  }
+
   /** Whether the relation is open: it has no `unique` clause, so from each end its entries are a list, in the order
    * added, equal entries kept; with one, they are a set. */
   get open(): boolean {

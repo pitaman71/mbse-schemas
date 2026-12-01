@@ -15,7 +15,8 @@ chain, and, like every transaction, writes all or nothing. Frames, terms and the
 so a transaction can be sharded and run in parallel
 ([CAP-144: transactions sharded and run in parallel](mbse:mbse-basis/docs/capabilities/CAP-144.md)). *How*: a
 transaction starts from one empty frame. `mutations` takes its first term, and each term's `then` takes the next, each
-a list of one entry callback whose call chooses the term (`map`, `upsert`, `update`, `reduce`, `partition`). Any term
+a list of one entry callback whose call chooses the term (`map`, `upsert`, `update`, `reduce`, `partition`,
+`include`, `exclude`). Any term
 may come first, except that a term may refer only to symbols that a term before it binds; a symbol a frame already
 binds keeps its object.
 
@@ -39,6 +40,22 @@ binds keeps its object.
   (`first`, `last`), or `none` where it has no branches, and joins the frames they end with.
   - Python: [T10.5: Reduce and partition](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.5) · TypeScript: [T10.5: Reduce and partition](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.5)
   - Python: [TXN-08: Reduce and partition](mbse:mbse-schemas/python3/tests/31_Transactions.ipynb#TXN-08) · TypeScript: [TXN-08: Reduce and partition](mbse:mbse-schemas/typescript5/tests/31_Transactions.ipynb#TXN-08)
+- **`include`** and **`exclude`** (`properties([...])`, `adjacencies([...])`, `then`) read only. *Why*: a frame carries
+  only what its path's clauses name, and code that reads frames rather than the store, decoupled from it, needs to say
+  what else each frame carries. *How*: an include adds to each frame's journal, of each object a symbol binds, each
+  listed property its schema declares, set to the value it holds or cleared, and each entry of each listed adjacency
+  it declares, its links by their objects' references and those of the relation's properties the include also lists;
+  it does not recurse into the objects an entry links. An exclude filters the listed properties' values, an entry's as
+  an object's, and the listed adjacencies' entries out of it. Each lists property schemas and adjacencies by reference
+  to the schema that declares them, never by name and never a relation: `Person.properties["age"]`,
+  `Knows.properties["since"]`, `Person.adjacencies["knows"]`. A frame passes through the terms in order, and where two
+  name the same property, the later decides. Neither writes; in a cache layer, a frame halts at an include that names
+  what the layer does not hold all of an object it binds, and goes below with the rest of the expression.
+  [CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md).
+  - Python: [T10.8: Carrying more, or less: include and exclude](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.8) · TypeScript: [T10.8: Carrying more, or less: include and exclude](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.8)
+  - Python: [INC-02: Include](mbse:mbse-schemas/python3/tests/42_Includes.ipynb#INC-02) · TypeScript: [INC-02: Include](mbse:mbse-schemas/typescript5/tests/42_Includes.ipynb#INC-02)
+  - Python: [INC-03: Exclude, and the later term deciding](mbse:mbse-schemas/python3/tests/42_Includes.ipynb#INC-03) · TypeScript: [INC-03: Exclude, and the later term deciding](mbse:mbse-schemas/typescript5/tests/42_Includes.ipynb#INC-03)
+  - Python: [INC-05: A cache layer halts a frame at an include naming what it does not hold](mbse:mbse-schemas/python3/tests/42_Includes.ipynb#INC-05) · TypeScript: [INC-05: A cache layer halts a frame at an include naming what it does not hold](mbse:mbse-schemas/typescript5/tests/42_Includes.ipynb#INC-05)
 
 `store.transduce`'s stream gives the frames its chain ends with, and the deprecated `store.transaction` gives them
 back, each a mapping from symbol to object: with no terms,
@@ -50,10 +67,12 @@ schema object by its `References.OfSchema`, which the frame gives by symbol; its
 referenced or changed, those of the term that made it and of the terms before it, not a sibling branch's, in
 `Changes`' verbs: each property a clause names set to the value it holds, or cleared where it holds none, each relation
 entry it names that is held inserted with its properties, and each one it removes, or a map finds absent, removed,
-read or written alike. The schema is not consulted for more. A frame's journal is not what commits: a transaction's
+read or written alike; then what an include on its path adds, less what an exclude takes out (above). The schema
+is not consulted for more. A frame's journal is not what commits: a transaction's
 writes accumulate in its layer's own transaction, which commits them. A symbol that binds a
 counted object is refused (`LookupError`) and left out of the journal, though the frame still lists it. To read more
-of an object, read the store within a transaction: from a singleton, or by giving its reference to a symbol. A
+of an object, name it in an include, or read the store within a transaction: from a singleton, or by giving its
+reference to a symbol. A
 transaction can be built first, with `store.Mutations.OfTransaction(...)`, then run, or written out as a journal's entry
 ([Saving, loading and exchanging data](serialization.md)).
 
@@ -259,7 +278,7 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   ([CAP-142: expressions evaluated in queries](mbse:mbse-basis/docs/capabilities/CAP-142.md)), the executor refuses
   `requires`, variables, a reduce that collects and a partition both `first` and `last`, before writing anything.
   Filter by spec, or in your own code over the frames given back.
-  - Python: [T10.8: What it does not do yet](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.8) · TypeScript: [T10.8: What it does not do yet](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.8)
+  - Python: [T10.9: What it does not do yet](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.9) · TypeScript: [T10.9: What it does not do yet](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.9)
   - Python: [TXN-09: What a transaction refuses before it runs (a symbol no term before binds](mbse:mbse-schemas/python3/tests/31_Transactions.ipynb#TXN-09) · TypeScript: [TXN-09: What a transaction refuses before it runs (a symbol no term before binds](mbse:mbse-schemas/typescript5/tests/31_Transactions.ipynb#TXN-09)
 - **A change to an existing schema is seen only at commit.** A transaction that adds a property to a schema writes no
   object with that property: write the data in a second transaction

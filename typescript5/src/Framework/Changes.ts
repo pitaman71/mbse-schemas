@@ -622,7 +622,8 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
  *   deleted, which has no reference and is left out. A reference the layer holds nothing for, kept unresolved, is its
  *   own target;
  * - `properties`: `[symbol, name]`, each property a clause names of an object a symbol binds;
- * - `entries`: `[symbol, adjacency, entry]`, each entry held that a clause names on an adjacency of one;
+ * - `entries`: `[symbol, adjacency, entry, names]`, each entry held that a clause names on an adjacency of one, or that
+ *   an include ships ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)), and `names`, the properties of its relation it carries;
  * - `removed`: `[symbol, adjacency, links, properties]`, each entry a clause removes, or finds absent, that is not held,
  *   its links each a `Changes.OfLink` as plain data and its properties' values, all of an adjacency none.
  *
@@ -631,11 +632,11 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
  * `References.OfSchema`. Its changes: each entry removed, written on its holder's adjacency, by the links and properties
  * the clause gave, then each entry inserted, written on its holder's adjacency, the holder by its symbol,
  * its other links each by the symbol that binds it, else by its reference, a schema object's a `References.OfSchema`, a
- * counted object by its value, a parameter reference as itself (CAP-312), with every property it holds; each the same
- * entry once. Then each property, set to the value it holds, or cleared where it holds
- * none. */
+ * counted object by its value, a parameter reference as itself (CAP-312), with each property it holds of those it
+ * carries; each the same entry once, carrying what each time it is given carries. Then each property, set to the value
+ * it holds, or cleared where it holds none. */
 export function state(interpreter: any, bound: Map<string, [any, any]>, properties: Iterable<[string, string]>,
-  entries: Iterable<[string, string, any]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): any {
+  entries: Iterable<[string, string, any, Iterable<string>]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): any {
   const store = interpreter.store;
   const keyOf = (x: unknown): string => JSON.stringify(Proxies._link_key(x));
   const symbols: PlainMap = new Map();
@@ -696,22 +697,27 @@ export function state(interpreter: any, bound: Map<string, [any, any]>, properti
     if (given.size > 0) body.set("properties", given);
     changes.push(new Map([["entry", new Map([["remove", body]])]]));
   }
-  const seen = new Set<string>();
-  for (const [symbol, adjacency, entry] of entries) {
+  const inserted = new Map<string, [string, string, PlainMap, PlainMap, Set<string>]>();
+  for (const [symbol, adjacency, entry, names] of entries) {
     const holder = bound.get(symbol)![0];
     const schema = interpreter.schema_of(holder);
     const { relation, me } = schema.adjacencies.get(adjacency);
     const links = new Map([...relation.entry.links.keys()].filter((name: string) => name !== me)
       .map((name: string) => [name, interpreter.link(entry, name)] as [string, unknown]));
-    const others = new Map([...links].map(([name, x]) => [name, link(x)] as [string, PlainMap]));
     const held = values(entry, relation.entry);
     const key = JSON.stringify([relation.name, [...links, [me, holder]].map(([name, x]) => [name, keyOf(x)])
       .sort((a, b) => compareStrings(a[0] as string, b[0] as string)), Json.dumps(canonical(held) as Plain.PlainData)]);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (!inserted.has(key)) {
+      inserted.set(key, [symbol, adjacency, new Map([...links].map(([name, x]) => [name, link(x)] as [string, PlainMap])),
+        held, new Set()]);
+    }
+    for (const name of names) inserted.get(key)![4].add(name);
+  }
+  for (const [symbol, adjacency, others, held, carried] of inserted.values()) {
     const body: PlainMap = new Map<string, unknown>([["holder", new Map([["symbol", symbol]])], ["adjacency", adjacency],
       ["links", others]]);
-    if (held.size > 0) body.set("properties", held);
+    const shown: PlainMap = new Map([...held].filter(([name]) => carried.has(name)));
+    if (shown.size > 0) body.set("properties", shown);
     changes.push(new Map([["entry", new Map([["insert", body]])]]));
   }
   for (const [symbol, name] of properties) {

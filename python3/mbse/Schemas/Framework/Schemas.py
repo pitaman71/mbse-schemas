@@ -341,6 +341,13 @@ class _RelationData:
         return problems
 
     @property
+    def properties(self) -> dict[str, _PropertyData]:
+        """Its entries' properties, by name, in declared order, as its meta-schema names them (`Schemas.OfRelation`'s
+        `properties`): an entry schema's, `entry.properties`, so that a relation's property is reached as an object
+        schema's is, `Knows.properties["since"]` ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design))."""
+        return self.entry.properties
+
+    @property
     def open(self) -> bool:
         """Whether the relation is open: it has no `unique` clause, so from each end its entries are a list, in the order
         added, equal entries kept; with one, they are a set."""

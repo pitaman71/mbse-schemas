@@ -26,10 +26,11 @@
  * makes the frames it passes on through `then`. A map binds each symbol its frame lacks to every object of its schema,
  * reachable from the store's singletons, whose spec holds; an upsert binds what it finds the same way and creates what
  * it does not, writing its spec where it does not hold; an update writes its spec; a reduce drops symbols; a partition
- * runs its branches and joins what they end with. It gives the frames its chain ends with, each the objects its symbols
- * bind, by symbol. A spec holds where the entries it inserts are held and those it removes are absent: an entry is
- * removed where every link and property the removal gives agrees with it, so that run again, a spec that removes writes
- * nothing.
+ * runs its branches and joins what they end with; an include and an exclude write nothing, passing each frame on, what
+ * they list fetched into its journal or filtered out of it ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md)). It gives the frames its
+ * chain ends with, each the objects its symbols bind, by symbol. A spec holds where the entries it inserts are held and
+ * those it removes are absent: an entry is removed where every link and property the removal gives agrees with it, so
+ * that run again, a spec that removes writes nothing.
  *
  * Within a transaction, a layer's scope (`store.transaction((txn: any = null) => { ... })`, the imperative scope,
  * deprecated), the transaction open (`Transaction`, a first
@@ -640,7 +641,7 @@ export class _Remainder {
 }
 
 const STEP = /^(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\])/; // a term's steps: adjacencies, kinds and indexes
-const TERMS = new Set(["map", "reduce", "partition", "update", "upsert", "branch"]);
+const TERMS = new Set(["map", "reduce", "partition", "update", "upsert", "include", "exclude", "branch"]);
 
 /** The position a subterm names, `$.mutations[0].map.then[0].update`, the inverse of `Errors.path`; refused
  * (`ValueError`) where it is no subterm. */
@@ -1158,7 +1159,7 @@ function next(term: any, name: string): any {
   return entries[0][[...entries[0].as_schema().links.keys()].find((link: string) => link !== me) as string];
 }
 
-/** A term's kind: `map`, `reduce`, `partition`, `branch`, `update` or `upsert`. */
+/** A term's kind: `map`, `reduce`, `partition`, `branch`, `update`, `upsert`, `include` or `exclude`. */
 function kindOf(store: any, term: any): string {
   return (store.name_of(term.as_schema()) as string).slice("Mutations.Of".length).toLowerCase();
 }
@@ -1175,6 +1176,19 @@ function patternOf(term: any, adjacency: string, kind: string): any {
     throw new ValueError(`${a(kind)}'s pattern requires constraints: transactions evaluate no expressions yet`);
   }
   return pattern;
+}
+
+/** What an include or an exclude lists ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)): its property schemas and its adjacencies, each the
+ * schema object of the schema that declares it, read through the term's visitor. */
+function listedOf(term: any): [any[], any[]] {
+  return [[...term.properties].map((entry: any) => Proxies._durable(entry.property)),
+    [...term.adjacencies].map((entry: any) => Proxies._durable(entry.adjacency))];
+}
+
+/** The names under which an object's or an entry's schema declares, by its members by name, those of `listed`: a listed
+ * member applies only where the schema declares it, matched by identity, never by name (CAP-324). */
+function declaring(members: Map<string, any>, listed: any[]): string[] {
+  return [...members].filter(([, member]) => listed.some((given) => member === given)).map(([name]) => name);
 }
 
 function a(kind: string): string {
@@ -1247,6 +1261,13 @@ function check(store: any, term: any, bound: Set<string>): Set<string> {
     }
     unbound(collector.symbols, bound, kind);
     bound = new Set([...bound].filter((name) => !collector.symbols.includes(name)));
+  } else if (kind === "include" || kind === "exclude") {
+    const [properties, adjacencies] = listedOf(term);
+    if (!properties.every((listed) => listed instanceof S.OfProperty.Data)
+      || !adjacencies.every((listed) => listed instanceof S.OfAdjacency.Data)) {
+      throw new ValueError(`${a(kind)} lists property schemas in 'properties' and adjacencies in 'adjacencies', each `
+        + "by reference to the schema that declares it: no relation, nor another schema object");
+    }
   } else if (kind === "partition") {
     if (store.member(term, "first") && store.member(term, "last")) {
       throw new ValueError("a partition dispatches to its first matching branch or its last, not both");
@@ -1397,8 +1418,8 @@ export function single(relation: any, me: string): boolean {
 
 /** A layer's transaction interpreter, the base class of each kind of layer's: what every layer interprets alike
  * ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)), so that each refuses what every layer refuses. It drives the
- * walk of a transaction's terms (map, upsert, update, reduce, partition, then), binding symbols; the frames, each
- * annotated with what failed as a term processed it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)); unique clauses, which a layer checks at its
+ * walk of a transaction's terms (map, upsert, update, reduce, partition, include, exclude, then), binding symbols;
+ * the frames, each annotated with what failed as a term processed it ([CAP-309: errors annotated on frames](mbse:mbse-basis/docs/capabilities/README.md#CAP-309)); unique clauses, which a layer checks at its
  * commit (`check_uniques`); and the stream `txn.exec` gives, each frame carrying its scope and, where it halted, its
  * remainder, each input frame's frames ending with its completion marker, the first carrying its journal.
  *
@@ -1670,21 +1691,34 @@ export abstract class Interpreter {
     });
   }
 
-  /** The state a frame's path's clauses reference (CAP-318): of each term that made it, and each ancestor of that term
-   * (`_trail`), each a map, an upsert or an update, the properties each clause names of an object a symbol binds that
-   * has a reference, `[symbol, name]`, and the relation entries it names on an adjacency of one that are held,
-   * `[symbol, adjacency, entry]`, an entry's that links a symbol the frame does not bind, or one refused, left out. The
-   * schema is not consulted for more. */
+  /** The state a frame's path's clauses reference or change (CAP-318): of each term that made it, and each ancestor of
+   * that term (`_trail`), each a map, an upsert or an update, the properties each clause names of an object a symbol
+   * binds that has a reference, `[symbol, name]`; the relation entries it names on an adjacency of one that are held,
+   * `[symbol, adjacency, entry, names]`, `names` the entry's properties it carries, all of them; and those it removes,
+   * or a map finds absent, that are not, `[symbol, adjacency, links, properties]`, its links each a `Changes.OfLink` as
+   * plain data, by the symbol or the path the clause gives, all of an adjacency it clears none and no properties. An
+   * entry's that links a symbol the frame does not bind, or one refused, is left out, and a removal's that defines an
+   * object where it links it or stands a parameter in one's place. The schema is not consulted for more.
+   *
+   * An include on the path adds, of each such object, each property it lists that the object's schema declares, and
+   * each entry held of each adjacency it lists that the schema declares, carrying those of its relation's properties the
+   * include lists; an exclude takes out each property it lists, from objects and from the entries held alike, and each
+   * entry, held or removed, of each adjacency it lists. The terms apply in the path's order, so that the later decides
+   * ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)). */
   _referenced(frame: _Frame, references: Map<string, any>):
-    [[string, string][], [string, string, any][], [string, string, Plain.PlainMap, Plain.PlainMap][]] {
+    [[string, string][], [string, string, any, string[]][], [string, string, Plain.PlainMap, Plain.PlainMap][]] {
     const properties = new Map<string, [string, string]>();
-    const entries: [string, string, any][] = [];
+    const entries: [string, string, any, string[]][] = [];
     const removed: [string, string, Plain.PlainMap, Plain.PlainMap][] = [];
     const bound = (symbol: string): any => Map.prototype.get.call(frame, symbol);
     const data = new Set([...references].filter(([symbol, reference]) => _isReference(this.store, reference)
       && reference !== bound(symbol)).map(([symbol]) => symbol));
     for (const term of frame._trail) {
       const kind = kindOf(this.store, term);
+      if (kind === "include" || kind === "exclude") {
+        this._listing(kind, listedOf(term), frame, data, properties, entries, removed);
+        continue;
+      }
       if (kind !== "map" && kind !== "upsert" && kind !== "update") continue;
       const pattern = patternOf(term, kind === "map" ? "symbols" : kind === "upsert" ? "exists" : "apply", kind);
       for (const [symbol, items] of membersOf(pattern)) {
@@ -1704,7 +1738,8 @@ export abstract class Interpreter {
             for (const spec of specs) {
               if (symbolRefs(spec).some((ref) => !data.has(ref.get("symbol")))) continue;
               const found = held.filter((entry) => this._matches(relation, entry, spec, frame))
-                .map((entry) => [symbol, body.get("name"), entry] as [string, string, any]);
+                .map((entry) => [symbol, body.get("name"), entry, [...relation.entry.properties.keys()]] as
+                  [string, string, any, string[]]);
               entries.push(...found);
               const given = found.length > 0 || verb !== "remove" ? null : removal(spec);
               if (given !== null) removed.push([symbol, body.get("name"), ...given]);
@@ -1714,6 +1749,43 @@ export abstract class Interpreter {
       }
     }
     return [[...properties.values()], entries, removed];
+  }
+
+  /** What an include adds to the state a frame's path references, or an exclude takes out of it, of each object a symbol
+   * binds that has a reference, in place (`_referenced`, CAP-324): never a relation entry a symbol binds, and never the
+   * objects an entry links, which are not bound. */
+  _listing(kind: string, listed: [any[], any[]], frame: _Frame, data: Set<string>,
+    properties: Map<string, [string, string]>, entries: [string, string, any, string[]][],
+    removed: [string, string, Plain.PlainMap, Plain.PlainMap][]): void {
+    const [listedProperties, listedAdjacencies] = listed;
+    const bound = (symbol: string): any => Map.prototype.get.call(frame, symbol);
+    const schemas = new Map([...Map.prototype.keys.call(frame) as IterableIterator<string>].filter((symbol) =>
+      data.has(symbol)).map((symbol) => [symbol, this.schema_of(bound(symbol))] as [string, any]));
+    if (kind === "include") {
+      for (const [symbol, schema] of schemas) {
+        for (const name of declaring(schema.properties, listedProperties)) {
+          const key = JSON.stringify([symbol, name]);
+          if (!properties.has(key)) properties.set(key, [symbol, name]);
+        }
+        for (const adjacency of declaring(schema.adjacencies, listedAdjacencies)) {
+          const carried = declaring(schema.adjacencies.get(adjacency).relation.entry.properties, listedProperties);
+          entries.push(...this.entries(bound(symbol), schema, adjacency).map((entry) =>
+            [symbol, adjacency, entry, carried] as [string, string, any, string[]]));
+        }
+      }
+      return;
+    }
+    for (const [symbol, schema] of schemas) {
+      for (const name of declaring(schema.properties, listedProperties)) properties.delete(JSON.stringify([symbol, name]));
+    }
+    const excluded = new Map([...schemas].map(([symbol, schema]) =>
+      [symbol, declaring(schema.adjacencies, listedAdjacencies)] as [string, string[]]));
+    removed.splice(0, removed.length, ...removed.filter(([symbol, adjacency]) => !excluded.get(symbol)!.includes(adjacency)));
+    entries.splice(0, entries.length, ...entries.filter(([symbol, adjacency]) => !excluded.get(symbol)!.includes(adjacency))
+      .map(([symbol, adjacency, entry, carried]) => {
+        const dropped = declaring(schemas.get(symbol).adjacencies.get(adjacency).relation.entry.properties, listedProperties);
+        return [symbol, adjacency, entry, carried.filter((name) => !dropped.includes(name))] as [string, string, any, string[]];
+      }));
   }
 
   // --- The walk of the terms ---
@@ -1860,6 +1932,19 @@ export abstract class Interpreter {
         else unique.set(identity, kept);
       }
       frames = [...unique.values(), ...passing];
+    } else if (kind === "include" || kind === "exclude") { // reading only: each frame passes on, the term on its path (CAP-324)
+      const listed = listedOf(term);
+      const made: _Frame[] = [];
+      for (const frame of frames) {
+        if (frame.terminal) { // a routing mark: passed through, not interpreted
+          made.push(frame);
+        } else if (kind === "include" && !state.write && this.cache && this._unknown(frame, ...listed)) {
+          state.halt(frame, at); // a cache layer's: what it does not know of an object, the layer below
+        } else {
+          made.push(...on([new _Frame(frame)], frame, term));
+        }
+      }
+      frames = made;
     } else if (kind === "partition") {
       let arms: [(string | number)[], any][] = [...term.branches].map((entry: any, index: number) =>
         [[...at, "branches", index], entry.branch]);
@@ -1881,6 +1966,23 @@ export abstract class Interpreter {
     }
     const after = next(term, "then");
     return after === null ? frames : this._run(after, frames, [...at, "then", 0, kindOf(store, after)], state);
+  }
+
+  /** Whether a cache layer, interpreting an include read-only over a frame, does not know what it lists of an object the
+   * frame binds: the frame holds a reference it cannot resolve, or binds an object whose schema declares a listed
+   * property or adjacency and that it does not hold all of (`knows`), so that the frame halts at the term for the layer
+   * below (CAP-324). */
+  _unknown(frame: _Frame, properties: any[], adjacencies: any[]): boolean {
+    if (this._unresolved(frame)) return true;
+    for (const target of Map.prototype.values.call(frame) as IterableIterator<any>) {
+      if (!this.knows(target)) {
+        const schema = this.schema_of(target);
+        if (declaring(schema.properties, properties).length > 0 || declaring(schema.adjacencies, adjacencies).length > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** The frames a map, an upsert or an update makes of one frame; `halted`, where it interprets read-only, gathers the

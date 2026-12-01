@@ -45,9 +45,12 @@ export function install(txn: any): any {
       AdjacencyRemove: S.OfObject, AdjacencyClear: S.OfObject, OfPattern: S.OfContainer, Spec: S.OfObject,
       OfTerm: S.OfUnion, OfTransaction: S.OfObject, Session: S.OfObject, Where: S.OfObject, OfMap: S.OfObject, OfReduce: S.OfObject,
       OfPartition: S.OfObject, OfBranch: S.OfObject, OfUpdate: S.OfObject, OfUpsert: S.OfObject,
+      OfInclude: S.OfObject, OfExclude: S.OfObject,
       HasRoot: S.OfRelation, Then: S.OfRelation, MapsSymbols: S.OfRelation, MapsVariables: S.OfRelation,
       ReducesSymbols: S.OfRelation, ReducesVariables: S.OfRelation, Branching: S.OfRelation,
       Otherwise: S.OfRelation, Requiring: S.OfRelation, Applies: S.OfRelation, Exists: S.OfRelation,
+      IncludesProperty: S.OfRelation, IncludesAdjacency: S.OfRelation, ExcludesProperty: S.OfRelation,
+      ExcludesAdjacency: S.OfRelation,
     })
     .spec([
       (_: any) => _.Payload.name("Mutations.Payload"), // untyped: interpreted by the target's schema
@@ -178,6 +181,8 @@ export function install(txn: any): any {
         (t: any) => t.name("partition").schema([_.OfPartition]),
         (t: any) => t.name("update").schema([_.OfUpdate]),
         (t: any) => t.name("upsert").schema([_.OfUpsert]),
+        (t: any) => t.name("include").schema([_.OfInclude]),
+        (t: any) => t.name("exclude").schema([_.OfExclude]),
       ]),
       (_: any) => _.HasRoot.name("Mutations.HasRoot").links([
         (t: any) => t.name("transaction"), (t: any) => t.name("term").schema([_.OfTerm])]).uniques([["term"]]),
@@ -203,6 +208,16 @@ export function install(txn: any): any {
         (t: any) => t.name("term"), (t: any) => t.name("pattern").schema([S.OfPattern])]).uniques([["pattern"]]),
       (_: any) => _.Exists.name("Mutations.Exists").links([
         (t: any) => t.name("term"), (t: any) => t.name("pattern").schema([S.OfPattern])]).uniques([["pattern"]]),
+      // an include's and an exclude's members, each a schema object by reference to the schema that declares it, a set
+      // ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#decided))
+      (_: any) => _.IncludesProperty.name("Mutations.IncludesProperty").links([
+        (t: any) => t.name("term"), (t: any) => t.name("property").schema([S.OfProperty])]).uniques([]),
+      (_: any) => _.IncludesAdjacency.name("Mutations.IncludesAdjacency").links([
+        (t: any) => t.name("term"), (t: any) => t.name("adjacency").schema([S.OfAdjacency])]).uniques([]),
+      (_: any) => _.ExcludesProperty.name("Mutations.ExcludesProperty").links([
+        (t: any) => t.name("term"), (t: any) => t.name("property").schema([S.OfProperty])]).uniques([]),
+      (_: any) => _.ExcludesAdjacency.name("Mutations.ExcludesAdjacency").links([
+        (t: any) => t.name("term"), (t: any) => t.name("adjacency").schema([S.OfAdjacency])]).uniques([]),
       (_: any) => _.Session.name("Mutations.OfTransaction.Session").properties({ // what Provenance records
         id: S.OfStr, // the service's: what it knows a validated token by
         who: S.OfStr, // the service's: the identity the token gave, by name
@@ -248,6 +263,16 @@ export function install(txn: any): any {
         key: S.OfStr,
       }).adjacencies({
         exists: (a: any) => a.relation([_.Exists]).me("term"),
+        then: (a: any) => a.relation([_.Then]).me("term"),
+      }),
+      (_: any) => _.OfInclude.name("Mutations.OfInclude").ref(true).adjacencies({ // reads only (CAP-324)
+        properties: (a: any) => a.relation([_.IncludesProperty]).me("term"),
+        adjacencies: (a: any) => a.relation([_.IncludesAdjacency]).me("term"),
+        then: (a: any) => a.relation([_.Then]).me("term"),
+      }),
+      (_: any) => _.OfExclude.name("Mutations.OfExclude").ref(true).adjacencies({ // reads only (CAP-324)
+        properties: (a: any) => a.relation([_.ExcludesProperty]).me("term"),
+        adjacencies: (a: any) => a.relation([_.ExcludesAdjacency]).me("term"),
         then: (a: any) => a.relation([_.Then]).me("term"),
       }),
     ])]))]);

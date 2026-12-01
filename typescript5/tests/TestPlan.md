@@ -79,8 +79,9 @@ use fast-check with a fixed seed and 200 runs per property (Hypothesis in Python
 | `39_Contexts.ipynb` | CTX | 4 | as in Python |
 | `40_Layers.ipynb` | LAY | 8 | as in Python; the base class is an abstract class whose constructor refuses being called for it, and its hooks are absent from its prototype and present on `InMemory`'s (LAY-01), where Python's is an `abc.ABC` whose `__abstractmethods__` are the hooks; the test layer's transaction `layer.transaction((txn) => ...)` |
 | `41_Transduce.ipynb` | TRD | 9 | as in Python; `store.transduce(spec)(inputs)` an observable (`Transactions.Observable`), executing nothing until subscribed to, each subscription one transaction, consumed by `subscribe`, abandoned by unsubscribing within `next`; an input stream an observable, logged as it is subscribed to (`arriving`), and the stream function between two transducers an observable of its own (`carried`), which unsubscribes from the one it reads where it is left; a frame's ints `bigint`s |
+| `42_Includes.ipynb` | INC | 5 | as in Python; a schema's members by name are `Map`s, so a listed member is reached as `Person.properties.get("age")`; a term's `then` is given within its builder's callback, as every suite gives it; the imperative scope's function names the transaction open with a default, `store.transaction((txn: any = null) => { ... })`, and `txn.exec`'s stream is an observable, collected by `items` |
 
-Total: 382 cases, the sum of the rows above, with the same IDs in the same order as the Python suites, SKL-02 retired. Python's DC suite tests its dataclasses
+Total: 387 cases, the sum of the rows above, with the same IDs in the same order as the Python suites, SKL-02 retired. Python's DC suite tests its dataclasses
 adapter, which has no TypeScript counterpart (see `docs/EQUIVALENCE.md`).
 
 ## Language differences

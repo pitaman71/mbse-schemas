@@ -585,7 +585,6 @@ class _Remainder:
 
 
 _STEP = re.compile(r"\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\]")  # a term's steps: adjacencies, kinds and indexes
-_TERMS = {"map", "reduce", "partition", "update", "upsert", "include", "exclude"}
 
 
 def _at(subterm: str) -> tuple[str | int, ...]:
@@ -637,7 +636,7 @@ def _located(store: Any, term: Any) -> tuple[Any, tuple[str | int, ...]]:
     if name == "Mutations.OfTransaction":
         root = _next(target, "mutations")
         return target, () if root is None else ("mutations", 0, _kind(store, root))
-    if name is None or not name.startswith("Mutations.Of") or _kind(store, target) not in {*_TERMS, "branch"}:
+    if name is None or _kind(store, target) is None:
         raise TypeError("txn.exec takes a remainder: a term of a transaction's expression, the expression, a callback "
                         f"building one, or None, not {term!r}")
     steps: list[str | int] = []
@@ -1032,9 +1031,16 @@ def _next(term: Any, name: str) -> Any:
     return getattr(entries[0], next(link for link in entries[0].as_schema().links if link != me))
 
 
-def _kind(store: Any, term: Any) -> str:
-    """A term's kind: `map`, `reduce`, `partition`, `branch`, `update`, `upsert`, `include` or `exclude`."""
-    return store.name_of(term.as_schema()).removeprefix("Mutations.Of").lower()
+def _kind(store: Any, term: Any) -> str | None:
+    """A term's kind, the branch of `Mutations.OfTerm` whose schema is its own, as the union declares its branches:
+    `map`, `reduce`, `partition`, `update`, `upsert`, `include` or `exclude`; `branch` for a partition's arm, a
+    `Mutations.OfBranch`; None for an object of any other schema ([CAP-327: mutation expressions read with no bespoke
+    schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327))."""
+    schema = term.as_schema()
+    if schema is store.registered("Mutations.OfBranch"):
+        return "branch"
+    return next((name for name, branch in store.registered("Mutations.OfTerm").properties.items()
+                 if branch.schema is schema), None)
 
 
 def _pattern(term: Any, adjacency: str, kind: str) -> Any:
@@ -1068,32 +1074,82 @@ def _a(kind: str) -> str:
     return f"an {kind}" if kind[0] in "aeiou" else f"a {kind}"
 
 
-def _verbs(body: Any) -> list[tuple[str, list[Any]]]:
-    """An adjacency's verbs in a spec, in order, each with the entries it gives: `insert` and `remove` theirs, `clear`
-    none (`Mutations.OfAdjacency`)."""
-    return [(kind, [] if kind == "clear" else given["entries"])
-            for verb in body["mutations"] for kind, given in verb.items()]
+def _union(element: Any) -> Any:
+    """The union value an element of a spec's container holds, read through its visitor: a clause, a
+    `Mutations.OfObject`; a verb; an entry's part, a `Mutations.OfEntry.Member`."""
+    found: list[Any] = []
+    element.as_union(found.append)
+    return found[0]
 
 
-def _links_set(spec: Any) -> None:
+def _branch(element: Any) -> tuple[str, Any]:
+    """The branch the union value an element holds holds, read through its visitor ([CAP-327: mutation expressions read
+    with no bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327)): its name, as the union's schema declares its branches, and its visitor; a branch
+    not held reads as empty."""
+    union = _union(element)
+    return next((name, held) for name, held in ((name, getattr(union, name)) for name in union.as_schema().properties)
+                if held.as_schema() is not None)
+
+
+def _elements(prop: Any) -> list[Any]:
+    """The elements of the container a property holds, read through its visitor, in order, without their indices."""
+    return [element for _, element in _held_by(prop)]
+
+
+def _verb(member: Any) -> Any:
+    """The union value of a clause's or an entry's member that says what is done to it, its one verb, read through its
+    visitor: a property's `Mutations.OfProperty`, a link's `Mutations.OfLink`."""
+    return _union(_held_by(member.mutations)[0][1])
+
+
+def _held_object(prop: Any) -> Any:
+    """The value object a property holds, its visitor; None where it holds none, or a parameter reference in its place."""
+    found: list[Any] = []
+    prop.as_object(lambda o: found.extend([o] if o.as_schema() is not None else []))
+    return found[0] if found else None
+
+
+def _parameter_of(prop: Any) -> Any:
+    """The parameter reference a property holds in its value's place, its visitor; None where it holds none (CAP-312)."""
+    found: list[Any] = []
+    prop.as_value(lambda a: a.as_parameter(lambda p: found.extend([p] if p.as_schema() is not None else [])))
+    return found[0] if found else None
+
+
+def _plain(store: Any, prop: Any) -> Any:
+    """The value a property holds as plain data, as `Plain` writes it, read through its visitor by the schema it
+    declares: a reference's path, as the layer's `designated` and a `Changes.OfLink` take it."""
+    return Plain._value(prop, prop.as_schema().schema, Plain._Values(store))[1]
+
+
+def _verbs(clause: Any) -> list[tuple[str, list[Any]]]:
+    """An adjacency's clause's verbs, in order, each the branch it holds by name with the entries it gives, read through
+    their visitors: `insert` and `remove` theirs, `clear` none (`Mutations.OfAdjacency`)."""
+    return [(kind, _elements(verb.entries)) for kind, verb in (_branch(given) for given in _elements(clause.mutations))]
+
+
+def _links_set(spec: dict[str, list[Any]]) -> None:
     """Refuses a spec whose entry, inserted or removed, clears a link, which a spec read from the wire may give: every
-    link of an entry but its object's own is set; `spec` its clauses by symbol (`_members`). An entry's property cleared
+    link of an entry but its object's own is set; `spec` its clauses by symbol (`_clauses`). An entry's property cleared
     is left out of the entry inserted."""
-    for members in spec.values():
-        for member in members:
-            (kind, body), = member.items()
+    for clauses in spec.values():
+        for clause in clauses:
+            kind, body = _branch(clause)
             if kind != "as_adjacency":
                 continue
             for _, entries in _verbs(body):
                 for entry in entries:
-                    for part in entry["mutations"]:
-                        (part_kind, part_body), = part.items()
-                        given = part_body["mutations"][0]
-                        if part_kind == "as_link" and "set" not in given:
+                    for part in _elements(entry.mutations):
+                        part_kind, part_body = _branch(part)
+                        if part_kind != "as_link":
+                            continue
+                        given = _verb(part_body).set
+                        if given.as_schema() is None:
                             raise ValueError("a spec's entry clears a link: every link of an entry but its object's "
                                              "own is set")
-                        if part_kind == "as_link" and "def" in given["set"]:
-                            _links_set({"": given["set"]["def"]["mutations"]})
+                        defined = _held_object(getattr(given, "def"))
+                        if defined is not None:
+                            _links_set({"": _elements(defined.mutations)})
 
 
 def _check(store: Any, term: Any, bound: set[str], shown: set[str]) -> tuple[set[str], set[str]]:
@@ -1110,17 +1166,17 @@ def _check(store: Any, term: Any, bound: set[str], shown: set[str]) -> tuple[set
     if kind == "map":
         pattern = _pattern(term, "symbols", kind)
         _symbols(store, pattern)
-        _links_set(_members(store, pattern))
+        _links_set(_clauses(store, pattern))
         bound, shown = bound | set(pattern.symbols), shown | set(pattern.symbols)
     elif kind == "upsert":
         pattern = _pattern(term, "exists", kind)
         _symbols(store, pattern)
-        _links_set(_members(store, pattern))
+        _links_set(_clauses(store, pattern))
         _placed(store, pattern, shown)
         bound, shown = bound | set(pattern.symbols), shown | set(pattern.symbols)
     elif kind == "update":
         pattern = _pattern(term, "apply", kind)
-        _links_set(_members(store, pattern))
+        _links_set(_clauses(store, pattern))
         _unbound(pattern.symbols, bound, kind)
     elif kind == "reduce":
         entries = list(term.symbols)
@@ -1329,22 +1385,6 @@ def _held_by(prop: Any) -> list[Any]:
     return found
 
 
-def _members(store: Any, pattern: Any) -> dict[str, list[Any]]:
-    """A pattern's spec, by symbol: the clauses of the object each binds, its items in order, read through the
-    visitors of its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)); each clause, a
-    `Mutations.OfObject`, as plain data within its symbol's schema, which the interpreter reads ([CAP-327: mutation
-    expressions read with no bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327) reads them through their visitors)."""
-    schemas = Plain._spec_schemas(store, pattern.symbols)
-    clause = store.registered("Mutations.OfObject")
-    names = Plain._Values(store)
-    members: dict[str, list[Any]] = {}
-    for name, given in _clauses(store, pattern).items():
-        schema = schemas.get(name)
-        with Plain._within(None if schema is None else Plain._Clauses(store, schema)):
-            members[name] = [Plain._any(written, clause, names)[1] for written in given]
-    return members
-
-
 def _clauses(store: Any, pattern: Any) -> dict[str, list[Any]]:
     """A pattern's spec, by symbol: the clauses of the object each binds, each a `Mutations.OfObject` union's visitor,
     its items in order, read through the visitors of its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
@@ -1358,57 +1398,77 @@ def _clauses(store: Any, pattern: Any) -> dict[str, list[Any]]:
     return clauses
 
 
-def _identifies(store: Any, schema: Any, member: Any) -> bool:
-    """Whether a spec's member gives its object's identity, by which an upsert finds it: a schema object's name (86),
+def _identifies(store: Any, schema: Any, clause: Any) -> bool:
+    """Whether a spec's clause gives its object's identity, by which an upsert finds it: a schema object's name (86),
     an owned object's owning entry (60)."""
-    (kind, body), = member.items()
+    kind, body = _branch(clause)
     if kind == "as_property":
-        return body["name"] == "name" and _meta(store, schema)
-    return kind == "as_adjacency" and schema.adjacencies[body["name"]].owner and \
-        any(verb == "insert" for verb, _ in _verbs(body))
+        return body.name.get() == "name" and _meta(store, schema)
+    return schema.adjacencies[body.name.get()].owner and any(verb == "insert" for verb, _ in _verbs(body))
 
 
-def _removal(entry: Any) -> tuple[dict[str, Any], dict[str, Any]] | None:
+def _removal(store: Any, relation: Any, entry: Any) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """An entry a spec removes, as a `Changes.OfEntry.Remove` names it: its links, each a `Changes.OfLink` as plain data,
-    by the symbol or the path the spec gives, and the properties it gives values; None where it defines an object where
-    it links it, or stands a parameter in one's place, which a removal cannot name."""
+    by the symbol or the path the spec gives, and the properties it gives values, as plain data; None where it defines
+    an object where it links it, or stands a parameter in one's place, which a removal cannot name. Read through the
+    entry's visitors."""
     links: dict[str, Any] = {}
     values: dict[str, Any] = {}
-    for item in entry["mutations"]:
-        (kind, body), = item.items()
-        verb = body["mutations"][0]
+    for part in _elements(entry.mutations):
+        kind, body = _branch(part)
+        name = body.name.get()
         if kind == "as_property":
-            values.update({body["name"]: verb["set"]["value"]} if "set" in verb else {})
+            present, plain = _given(store, body, relation.entry.properties)
+            values.update({name: plain} if present else {})
             continue
-        given = verb["set"].get("reference")
-        if given is None or Plain._is_marked(given):
+        given = _held_object(_verb(body).set.reference)
+        if given is None:
             return None
-        links[body["name"]] = {"symbol": given["symbol"]} if "symbol" in given else {"reference": {"path": given["path"]}}
+        symbol = given.symbol.get()
+        links[name] = {"symbol": symbol} if symbol is not None else {"reference": {"path": _plain(store, given.path)}}
     return links, values
 
 
-def _symbol_refs(entry: Any) -> list[dict[str, Any]]:
-    """The references to symbols an entry gives, its own and those of the objects it defines."""
+def _symbol_refs(entry: Any) -> list[str]:
+    """The symbols whose objects an entry links, read through its visitors, its own and those of the objects it
+    defines."""
     found = []
-    for item in entry["mutations"]:
-        (kind, body), = item.items()
+    for part in _elements(entry.mutations):
+        kind, body = _branch(part)
         if kind == "as_link":
-            held = body["mutations"][0]["set"]
-            if "reference" in held and "symbol" in held["reference"]:
-                found.append(held["reference"])
-            elif "def" in held:
-                for member in held["def"]["mutations"]:
-                    (member_kind, member_body), = member.items()
-                    if member_kind == "as_adjacency":
-                        for _, nested in _verbs(member_body):
+            held = _verb(body).set
+            symbol = held.reference.symbol.get()
+            defined = _held_object(getattr(held, "def"))
+            if symbol is not None:
+                found.append(symbol)
+            elif defined is not None:
+                for clause in _elements(defined.mutations):
+                    clause_kind, clause_body = _branch(clause)
+                    if clause_kind == "as_adjacency":
+                        for _, nested in _verbs(clause_body):
                             for given in nested:
                                 found += _symbol_refs(given)
     return found
 
 
-def _given(verb: Any) -> Any:
-    """A spec's property verb as `(present, plain)`."""
-    return (True, verb["set"]["value"]) if "set" in verb else (False, None)
+def _payload(store: Any, member: Any, properties: Mapping[str, Any]) -> Any:
+    """The value a spec's property clause, or an entry's, gives, read through its visitor, as schema data: the value its
+    verb's `set` holds as a value of the property's schema, `properties` its holder's (a scalar, or a value carrying its
+    schema, a parameter reference standing in its place among them); None where it clears the property."""
+    held = _verb(member).set
+    if held.as_schema() is None:
+        return None
+    return Plain._held_by(store, held.value, properties[member.name.get()].schema)
+
+
+def _given(store: Any, member: Any, properties: Mapping[str, Any]) -> tuple[bool, Any]:
+    """What a spec's property clause, or an entry's, gives, as `(present, plain)`, read through its visitor: the value
+    its verb's `set` gives, as `Plain` writes a value of the property's schema, `properties` its holder's; absent where
+    it clears the property. A layer's `value` gives a property's value the same way, so that the two compare."""
+    held = _verb(member).set
+    if held.as_schema() is None:
+        return False, None
+    return True, Plain._value(held.value, properties[member.name.get()].schema, Plain._Values(store))[1]
 
 
 # --- The interpreter: what every layer interprets alike ---
@@ -1512,15 +1572,16 @@ class Interpreter(abc.ABC):
     # --- What a layer gives: its writes, which the interpreter makes only writing (`_written`) ---
 
     @abc.abstractmethod
-    def assign(self, target: Any, schema: Any, name: str, verb: Any) -> None:
-        """Writes a property of an object of `schema`, as a spec's verb gives it, `{"set": {"value": plain}}` or
-        `{"clear": {}}`; of a pattern, `name` "spec", its spec, in place of what it held."""
+    def assign(self, target: Any, schema: Any, name: str, value: Any) -> None:
+        """Writes a property of an object of `schema`, as a spec gives it: set to `value`, a scalar or a value carrying
+        its schema (a parameter reference standing in its place among them), or cleared where it is None; of a pattern,
+        `name` "spec", its spec, in place of what it held."""
 
     @abc.abstractmethod
     def insert(self, target: Any, schema: Any, name: str, links: dict[str, Any], values: dict[str, Any]) -> None:
         """Adds an entry to an object's adjacency `name`: linking it and `links`, each an object by its link, its
-        properties `values`, plain, by name; replacing the one it holds where its relation lets it hold one at most,
-        but where a removal from the relation removed nothing (CAP-293)."""
+        properties `values` by name, each a scalar or a value carrying its schema; replacing the one it holds where its
+        relation lets it hold one at most, but where a removal from the relation removed nothing (CAP-293)."""
 
     @abc.abstractmethod
     def remove(self, target: Any, schema: Any, name: str, positions: list[int]) -> None:
@@ -1530,8 +1591,9 @@ class Interpreter(abc.ABC):
 
     @abc.abstractmethod
     def create(self, schema: Any, values: dict[str, Any], within: tuple[Any, str] | None = None) -> Any:
-        """A new object of `schema`, its properties `values` set, each by a spec's verb; `within`, where it is defined
-        where an adjacency links it, the schema of the object that holds the adjacency and its name."""
+        """A new object of `schema`, its properties `values` set by name, each a scalar or a value carrying its schema;
+        `within`, where it is defined where an adjacency links it, the schema of the object that holds the adjacency and
+        its name."""
 
     @abc.abstractmethod
     def upserted(self, index: tuple[Any, ...], made: Any = None) -> Any:
@@ -1712,28 +1774,28 @@ class Interpreter(abc.ABC):
             if kind not in ("map", "upsert", "update"):
                 continue
             pattern = _pattern(term, {"map": "symbols", "upsert": "exists", "update": "apply"}[kind], kind)
-            for symbol, items in _members(self.store, pattern).items():
+            for symbol, clauses in _clauses(self.store, pattern).items():
                 if symbol not in data:
                     continue
                 target = dict.__getitem__(frame, symbol)
                 schema = self.schema_of(target)
-                properties.update(dict.fromkeys((symbol, body["name"]) for item in items
-                                                for kind_, body in item.items() if kind_ == "as_property"))
-                for body in (body for item in items for kind_, body in item.items() if kind_ == "as_adjacency"):
-                    relation = schema.adjacencies[body["name"]].relation
-                    held = self.entries(target, schema, body["name"])
+                written = [(kind_, body, body.name.get()) for kind_, body in map(_branch, clauses)]
+                properties.update(dict.fromkeys((symbol, name) for kind_, _, name in written if kind_ == "as_property"))
+                for body, name in ((body, name) for kind_, body, name in written if kind_ == "as_adjacency"):
+                    relation = schema.adjacencies[name].relation
+                    held = self.entries(target, schema, name)
                     for verb, specs in _verbs(body):
                         if verb == "clear" and not held:  # every entry of the adjacency removed
-                            removed.append((symbol, body["name"], {}, {}))
+                            removed.append((symbol, name, {}, {}))
                         for spec in specs:
-                            if any(ref["symbol"] not in data for ref in _symbol_refs(spec)):
+                            if any(given not in data for given in _symbol_refs(spec)):
                                 continue
-                            found = [(symbol, body["name"], entry, tuple(relation.entry.properties)) for entry in held
+                            found = [(symbol, name, entry, tuple(relation.entry.properties)) for entry in held
                                      if self._matches(relation, entry, spec, frame)]
                             entries += found
-                            removal = None if found or verb != "remove" else _removal(spec)
+                            removal = None if found or verb != "remove" else _removal(self.store, relation, spec)
                             if removal is not None:
-                                removed.append((symbol, body["name"], *removal))
+                                removed.append((symbol, name, *removal))
         return list(properties), entries, removed
 
     def _listing(self, kind: str, listed: tuple[list[Any], list[Any]], frame: _Frame, data: set[str],
@@ -1983,7 +2045,7 @@ class Interpreter(abc.ABC):
         holds binds a symbol; a cache layer's, each whose spec does not hold, or reads what it does not hold all of,
         so that the layer below decides."""
         store = self.store
-        members = _members(store, pattern)
+        clauses = _clauses(store, pattern)
         frames = [dict(frame)]
         cache = halted is not None and self.cache  # a cache layer's, read-only: what it can know alone
         for name in _in_order(store, pattern, frame) if upsert else [name for name in pattern.symbols if name not in frame]:
@@ -2014,14 +2076,13 @@ class Interpreter(abc.ABC):
                         self.upserted(index, made)
                     grown.append({**partial, name: made})
                     continue
-                own = members.get(name, [])
-                identifying = [member for member in own if _identifies(store, schema, member)]
-                located = None if identifying else self._located(pattern, members, name, schema, partial)
+                own = clauses.get(name, [])
+                identifying = [clause for clause in own if _identifies(store, schema, clause)]
+                located = None if identifying else self._located(pattern, clauses, name, schema, partial)
                 if located is not None:  # placed by its owner's entries, which a symbol bound before it gives (60)
                     found = located
                 elif identifying and _meta(store, schema):  # a schema object by its name, the store's own included (86)
-                    (_, body), = identifying[0].items()
-                    found = self.named(schema, _given(body["mutations"][0])[1])
+                    found = self.named(schema, _given(store, _branch(identifying[0])[1], schema.properties)[1])
                 else:
                     found = [target for target in self.candidates(schema)
                              if self._holds(target, schema, identifying or own, partial, partial)]
@@ -2040,10 +2101,10 @@ class Interpreter(abc.ABC):
             return frames
         kept = []
         for bound in frames:
-            if cache and not all(self.knows(bound[name]) for name in members):
+            if cache and not all(self.knows(bound[name]) for name in clauses):
                 halted.append(bound)  # what its spec reads, it does not hold all of: below
-            elif all(self._holds(bound[name], self._schema(pattern, name, bound), items, bound, None)
-                     for name, items in members.items()):
+            elif all(self._holds(bound[name], self._schema(pattern, name, bound), given, bound, None)
+                     for name, given in clauses.items()):
                 kept.append(bound)
             elif cache:  # a cache layer drops no frame of its own judgment: what does not hold here, below decides
                 halted.append(bound)
@@ -2063,49 +2124,53 @@ class Interpreter(abc.ABC):
     def _created(self, schema: Any, identifying: list[Any]) -> Any:
         """An object an upsert makes where it finds none: a schema object made with the name it was looked up by, so
         that what links it before its spec is written links a named schema (86)."""
-        values = {body["name"]: body["mutations"][0]
-                  for member in identifying for kind, body in member.items() if kind == "as_property"}
+        values = {}
+        for clause in identifying:
+            kind, body = _branch(clause)
+            if kind == "as_property":
+                values[body.name.get()] = _payload(self.store, body, schema.properties)
         self._written()
         return self.create(schema, values)
 
-    def _located(self, pattern: Any, members: dict[str, list[Any]], name: str, schema: Any,
+    def _located(self, pattern: Any, clauses: dict[str, list[Any]], name: str, schema: Any,
                  frame: dict[str, Any]) -> Any:
         """Where a symbol's object is owned through an adjacency it has no name for, the entry that places it in a
         symbol's spec bound before it (object identity 60 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)): the objects linked by each of the owner's entries
         agreeing with the properties it gives, one where they give its keys, every one where they leave them open,
         none where none agrees; None where no spec gives such an entry."""
         owning = [a for a in (*schema.adjacencies.values(), *schema.anonymous) if a.owner]
-        for other, items in members.items():
+        for other, given in clauses.items():
             if other not in frame or not owning:
                 continue
-            for item in items:
-                (kind, body), = item.items()
+            for clause in given:
+                kind, body = _branch(clause)
                 if kind != "as_adjacency":
                     continue
                 other_schema = self._schema(pattern, other, frame)
-                relation = other_schema.adjacencies[body["name"]].relation
+                adjacency = body.name.get()
+                relation = other_schema.adjacencies[adjacency].relation
                 for entry in (entry for verb, entries in _verbs(body) if verb == "insert" for entry in entries):
-                    link = next((part["as_link"]["name"] for part in entry["mutations"] if "as_link" in part
-                                 and part["as_link"]["mutations"][0]["set"].get("reference", {}).get("symbol") == name),
-                                None)
+                    parts = [_branch(part) for part in _elements(entry.mutations)]
+                    link = next((part.name.get() for part_kind, part in parts if part_kind == "as_link"
+                                 and _verb(part).set.reference.symbol.get() == name), None)
                     if link is None or not any(a.relation is relation and a.me == link for a in owning):
                         continue
-                    given = [part["as_property"] for part in entry["mutations"] if "as_property" in part]
-                    return [self.link(held, link) for held in self.entries(frame[other], other_schema, body["name"])
-                            if all(self.value(held, relation.entry, p["name"]) == _given(p["mutations"][0])
-                                   for p in given)]
+                    properties = [part for part_kind, part in parts if part_kind == "as_property"]
+                    return [self.link(held, link) for held in self.entries(frame[other], other_schema, adjacency)
+                            if all(self.value(held, relation.entry, p.name.get()) ==
+                                   _given(self.store, p, relation.entry.properties) for p in properties)]
         return None
 
-    def _holds(self, target: Any, schema: Any, members: list[Any], frame: dict[str, Any],
+    def _holds(self, target: Any, schema: Any, clauses: list[Any], frame: dict[str, Any],
                partial: dict[str, Any] | None) -> bool:
         """Whether what a spec gives of an object holds of `target`: its properties' values, the entries it inserts
         held, and those it removes absent, none where it clears the adjacency. Finding the object of a symbol
         (`partial`, the frame as bound so far), an entry linking a symbol not yet bound is left out."""
-        for member in members:
-            (kind, body), = member.items()
-            name = body["name"]
+        for clause in clauses:
+            kind, body = _branch(clause)
+            name = body.name.get()
             if kind == "as_property":
-                if self.value(target, schema, name) != _given(body["mutations"][0]):
+                if self.value(target, schema, name) != _given(self.store, body, schema.properties):
                     return False
                 continue
             relation = schema.adjacencies[name].relation
@@ -2115,8 +2180,7 @@ class Interpreter(abc.ABC):
                 if verb == "clear" and held:
                     return False
                 for entry in entries:
-                    if partial is not None and any(target_ref.get("symbol") not in partial
-                                                   for target_ref in _symbol_refs(entry)):
+                    if partial is not None and any(symbol not in partial for symbol in _symbol_refs(entry)):
                         continue
                     if verb == "insert" and self._match(relation, unmatched, entry, frame) is None:
                         return False
@@ -2126,59 +2190,62 @@ class Interpreter(abc.ABC):
 
     def _matches(self, relation: Any, held: Any, entry: Any, frame: dict[str, Any]) -> bool:
         """Whether an entry held is one a spec gives: the objects it links, and its properties' values."""
-        for item in entry["mutations"]:
-            (kind, body), = item.items()
-            name = body["name"]
+        for part in _elements(entry.mutations):
+            kind, body = _branch(part)
+            name = body.name.get()
             if kind == "as_property":
-                if self.value(held, relation.entry, name) != _given(body["mutations"][0]):
+                if self.value(held, relation.entry, name) != _given(self.store, body, relation.entry.properties):
                     return False
                 continue
-            given = body["mutations"][0]["set"]
+            given = _verb(body).set
             linked = self.link(held, name)
-            if Proxies._is_parameter(linked) or Plain._is_marked(given.get("reference")):  # by the parameter's name (CAP-312)
-                if "reference" not in given or not Proxies._is_parameter(linked) or \
-                        Proxies._link_key(linked) != Proxies._link_key(self._resolve(given["reference"], frame)):
+            defined = _held_object(getattr(given, "def"))
+            if Proxies._is_parameter(linked) or _parameter_of(given.reference) is not None:  # by the parameter's name (CAP-312)
+                if defined is not None or not Proxies._is_parameter(linked) or \
+                        Proxies._link_key(linked) != Proxies._link_key(self._resolve(given, frame)):
                     return False
                 continue
-            if "def" in given:
-                definition = given["def"]
-                schema = self.store.registered(definition["schema"])
+            if defined is not None:
+                schema = self.store.registered(defined.schema.get())
                 if self.schema_of(linked) is not schema or not self._holds(
-                        linked, schema, definition["mutations"], frame, None):
+                        linked, schema, _elements(defined.mutations), frame, None):
                     return False
-            elif linked is not self._resolve(given["reference"], frame):
+            elif linked is not self._resolve(given, frame):
                 return False
         return True
 
-    def _resolve(self, ref: dict[str, Any], frame: dict[str, Any]) -> Any:
-        """The object a spec's reference names: the one a symbol binds, or the one at a path; or the parameter
-        reference standing in its place (CAP-312)."""
-        if Plain._is_marked(ref):
-            return Proxies._durable(Plain._unmarked(self.store, ref))
-        if "symbol" in ref:
-            return Proxies._durable(frame[ref["symbol"]])
-        found = Proxies._durable(self.designated(ref["path"]))
+    def _resolve(self, given: Any, frame: dict[str, Any]) -> Any:
+        """The object a spec's link set refers to, read through its visitor: the one a symbol binds, or the one at a
+        path; or the parameter reference standing in its place (CAP-312), a value of its own."""
+        parameter = _parameter_of(given.reference)
+        if parameter is not None:
+            return Proxies._durable(Proxies._standalone(parameter.as_schema(), Proxies._durable(parameter),
+                                                        self.store).create())
+        reference = _held_object(given.reference)
+        symbol = reference.symbol.get()
+        if symbol is not None:
+            return Proxies._durable(frame[symbol])
+        found = Proxies._durable(self.designated(_plain(self.store, reference.path)))
         if found is None:
             raise LookupError("no object of the store has the path a spec refers to")
         return found
 
     def _write_spec(self, pattern: Any, frame: dict[str, Any]) -> None:
         """Writes a pattern's spec over a frame where it does not hold (object identity 76 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided))."""
-        for name, members in _members(self.store, pattern).items():
-            self._write(frame[name], self._schema(pattern, name, frame), members, frame)
+        for name, clauses in _clauses(self.store, pattern).items():
+            self._write(frame[name], self._schema(pattern, name, frame), clauses, frame)
 
-    def _write(self, target: Any, schema: Any, members: list[Any], frame: dict[str, Any]) -> None:
+    def _write(self, target: Any, schema: Any, clauses: list[Any], frame: dict[str, Any]) -> None:
         """Writes what a spec gives of an object where it does not hold: a property's value, a pattern's spec among them,
         and an entry, its links resolved and the objects it defines made."""
-        for member in members:
-            (kind, body), = member.items()
-            name = body["name"]
+        for clause in clauses:
+            kind, body = _branch(clause)
+            name = body.name.get()
             if kind == "as_property":
-                verb = body["mutations"][0]
-                if self.value(target, schema, name) == _given(verb):
+                if self.value(target, schema, name) == _given(self.store, body, schema.properties):
                     continue
                 self._written()
-                self.assign(target, schema, name, verb)
+                self.assign(target, schema, name, _payload(self.store, body, schema.properties))
                 continue
             adjacency = schema.adjacencies[name]
             for verb, entries in _verbs(body):
@@ -2218,25 +2285,26 @@ class Interpreter(abc.ABC):
     def _insert(self, target: Any, schema: Any, name: str, entry: Any, frame: dict[str, Any]) -> None:
         """Adds an entry a spec gives to an object's adjacency: its links resolved, the objects it defines made, its
         properties as given, but one cleared, with which it is inserted without it."""
+        properties = schema.adjacencies[name].relation.entry.properties
         links: dict[str, Any] = {}
         values: dict[str, Any] = {}
-        for item in entry["mutations"]:
-            (kind, body), = item.items()
+        for part in _elements(entry.mutations):
+            kind, body = _branch(part)
             if kind == "as_property":
-                verb = body["mutations"][0]
-                if "set" in verb:  # a property cleared: the entry is inserted without it
-                    values[body["name"]] = verb["set"]["value"]
+                value = _payload(self.store, body, properties)
+                if value is not None:  # a property cleared: the entry is inserted without it
+                    values[body.name.get()] = value
                 continue
-            given = body["mutations"][0]["set"]
-            if "def" in given:
-                definition = given["def"]
-                defined = self.store.registered(definition["schema"])
+            given = _verb(body).set
+            defined = _held_object(getattr(given, "def"))
+            if defined is not None:
+                made_of = self.store.registered(defined.schema.get())
                 self._written()
-                made = self.create(defined, {}, (schema, name))
-                self._write(made, defined, definition["mutations"], frame)
-                links[body["name"]] = made
+                made = self.create(made_of, {}, (schema, name))
+                self._write(made, made_of, _elements(defined.mutations), frame)
+                links[body.name.get()] = made
             else:
-                links[body["name"]] = self._resolve(given["reference"], frame)
+                links[body.name.get()] = self._resolve(given, frame)
         self._written()
         self.insert(target, schema, name, links, values)
 
@@ -2339,6 +2407,13 @@ def _defining(store: Any, schema: Any, name: str, defined: Any) -> Any:
     return _writer(store, defined)
 
 
+def _written_as(store: Any, schema: Any, value: Any) -> Any:
+    """A value a spec gives, as a store in memory writes it through a builder: decoded from its plain form, as `Plain`
+    writes a property of `schema` holding it, so that a container is written over what the builder holds at each index,
+    as a property read from plain data is (CAP-327, a private detail of `InMemory`)."""
+    return Plain._decode(schema, Plain._plain_of(store, schema, value), (), store)
+
+
 class InMemory(Interpreter):
     """The interpreter of a store in memory, `Builders.Store`, coupled with it: it reads the store's objects, its
     proxies' durable objects, as the store's own visitors and builders do, within the transaction open, and writes them
@@ -2417,11 +2492,11 @@ class InMemory(Interpreter):
 
     # --- Its writes, through its builders ---
 
-    def assign(self, target: Any, schema: Any, name: str, verb: Any) -> None:
+    def assign(self, target: Any, schema: Any, name: str, value: Any) -> None:
         store = self.store
         builder = _writer(store, schema, target)
         prop = schema.properties[name]
-        decoded = Plain._decode(prop.schema, verb["set"]["value"], (), store) if "set" in verb else None
+        decoded = None if value is None else _written_as(store, prop.schema, value)
         if name == "spec" and schema is store.registered("Schemas.OfPattern") and decoded is None:  # cleared (CAP-331)
             builder.spec.as_value(lambda a: a.clear())
         elif name == "spec" and schema is store.registered("Schemas.OfPattern"):  # in place of what it held
@@ -2434,7 +2509,7 @@ class InMemory(Interpreter):
         store = self.store
         adjacency = schema.adjacencies[name]
         properties = adjacency.relation.entry.properties
-        decoded = {prop: Plain._decode(properties[prop].schema, plain, (), store) for prop, plain in values.items()}
+        decoded = {prop: _written_as(store, properties[prop].schema, value) for prop, value in values.items()}
 
         def fill(added: Any) -> Any:
             for link, linked in links.items():
@@ -2467,8 +2542,8 @@ class InMemory(Interpreter):
     def create(self, schema: Any, values: dict[str, Any], within: tuple[Any, str] | None = None) -> Any:
         store = self.store
         builder = _writer(store, schema) if within is None else _defining(store, *within, schema)
-        for name, verb in values.items():
-            Plain._set(builder, name, Plain._decode(schema.properties[name].schema, verb["set"]["value"], (), store))
+        for name, value in values.items():
+            Plain._set(builder, name, _written_as(store, schema.properties[name].schema, value))
         return Proxies._durable(builder.create())
 
     def upserted(self, index: tuple[Any, ...], made: Any = None) -> Any:

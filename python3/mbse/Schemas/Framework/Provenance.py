@@ -257,10 +257,10 @@ def _made_record(interpreter: Any, expression: Any, uid: str) -> Any:
     where, session = _given(store, expression, "where"), _given(store, expression, "session") or {}
     if _given(store, expression, "session") is not None and session.get("id") is None:
         raise ValueError("a transaction's session has no id: a service gives it, and who, before executing it")
-    values = {"when": {"set": {"value": when}}}
-    if where is not None:
-        values["where"] = {"set": {"value": where}}
     records = store.registered("Provenance.OfTransaction")
+    values: dict[str, Any] = {"when": when}
+    if where is not None:  # the expression's, read as a value of the record's own schema
+        values["where"] = Plain.FromPlain(store).Value(records.properties["where"].schema, where)
     record = _filed(interpreter, "Provenance.Transactions", "transactions", "uid", uid,
                     interpreter.create(records, values))
     sid, who = session.get("id") or UNKNOWN, session.get("who") or UNKNOWN
@@ -268,9 +268,9 @@ def _made_record(interpreter: Any, expression: Any, uid: str) -> Any:
     identity = _directed(interpreter, "Provenance.Identities", "identities", "name", who)
     sessions = store.registered("Provenance.OfSession")
     if found is None:
-        given = {name: {"set": {"value": session[name]}} for name in ("locale", "device") if session.get(name) is not None}
+        given = {name: session[name] for name in ("locale", "device") if session.get(name) is not None}
         found = _filed(interpreter, "Provenance.Sessions", "sessions", "id", sid,
-                       interpreter.create(sessions, {"started": {"set": {"value": when}}, **given}))
+                       interpreter.create(sessions, {"started": when, **given}))
         if identity is None:
             identity = _filed(interpreter, "Provenance.Identities", "identities", "name", who,
                               interpreter.create(store.registered("Provenance.OfIdentity"), {}))

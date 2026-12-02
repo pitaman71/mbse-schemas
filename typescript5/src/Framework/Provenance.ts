@@ -266,16 +266,17 @@ export function _uid(store: any, proposals: Proposals.OfStore): string {
 /** A transaction's record, made, with its session, found or made, and the session's identity. */
 function madeRecord(interpreter: any, expression: unknown, uid: string): any {
   const store = interpreter.store;
-  const set = (value: unknown): Map<string, unknown> => new Map([["set", new Map([["value", value]])]]);
   const when = given(store, expression, "when") ?? now();
   const where = given(store, expression, "where");
   const session: Map<string, unknown> = given(store, expression, "session") ?? new Map();
   if (given(store, expression, "session") !== null && (session.get("id") ?? null) === null) {
     throw new ValueError("a transaction's session has no id: a service gives it, and who, before executing it");
   }
-  const values = new Map([["when", set(when)]]);
-  if (where !== null) values.set("where", set(where));
   const records = store.registered("Provenance.OfTransaction");
+  const values = new Map<string, unknown>([["when", when]]);
+  if (where !== null) { // the expression's, read as a value of the record's own schema
+    values.set("where", Plain.FromPlain(store).Value(records.properties.get("where").schema, where));
+  }
   const record = filed(interpreter, "Provenance.Transactions", "transactions", "uid", uid,
     interpreter.create(records, values));
   const [sid, who] = [(session.get("id") ?? UNKNOWN) as string, (session.get("who") ?? UNKNOWN) as string];
@@ -283,8 +284,8 @@ function madeRecord(interpreter: any, expression: unknown, uid: string): any {
   let identity = directed(interpreter, "Provenance.Identities", "identities", "name", who);
   const sessions = store.registered("Provenance.OfSession");
   if (found === null) {
-    const started = new Map([["started", set(when)]]);
-    for (const name of ["locale", "device"]) if ((session.get(name) ?? null) !== null) started.set(name, set(session.get(name)));
+    const started = new Map<string, unknown>([["started", when]]);
+    for (const name of ["locale", "device"]) if ((session.get(name) ?? null) !== null) started.set(name, session.get(name));
     found = filed(interpreter, "Provenance.Sessions", "sessions", "id", sid, interpreter.create(sessions, started));
     identity ??= filed(interpreter, "Provenance.Identities", "identities", "name", who,
       interpreter.create(store.registered("Provenance.OfIdentity"), new Map()));

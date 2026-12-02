@@ -639,7 +639,6 @@ export class _Remainder {
 }
 
 const STEP = /^(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[(\d+)\])/; // a term's steps: adjacencies, kinds and indexes
-const TERMS = new Set(["map", "reduce", "partition", "update", "upsert", "include", "exclude", "branch"]);
 
 /** The position a subterm names, `$.mutations[0].map.then[0].update`, the inverse of `Errors.path`; refused
  * (`ValueError`) where it is no subterm. */
@@ -692,7 +691,7 @@ function located(store: any, term: unknown): [any, (string | number)[]] {
     const root = next(target, "mutations");
     return [target, root === null ? [] : ["mutations", 0, kindOf(store, root)]];
   }
-  if (name === null || !name.startsWith("Mutations.Of") || !TERMS.has(kindOf(store, target))) {
+  if (name === null || kindOf(store, target) === "") {
     throw new TypeError("txn.exec takes a remainder: a term of a transaction's expression, the expression, a callback "
       + `building one, or null, not ${repr(term)}`);
   }
@@ -895,8 +894,6 @@ class Halt {}
 
 /** What a frame's reference binds where it designates nothing the layer holds. */
 const ABSENT = Symbol("absent");
-
-type Members = Map<string, any>[];
 
 /** The objects a frame binds, by symbol, as the interpreter binds them. */
 type Bound = Map<string, any>;
@@ -1159,9 +1156,15 @@ function next(term: any, name: string): any {
   return entries[0][[...entries[0].as_schema().links.keys()].find((link: string) => link !== me) as string];
 }
 
-/** A term's kind: `map`, `reduce`, `partition`, `branch`, `update`, `upsert`, `include` or `exclude`. */
+/** A term's kind, the branch of `Mutations.OfTerm` whose schema is its own, as the union declares its branches: `map`,
+ * `reduce`, `partition`, `update`, `upsert`, `include` or `exclude`; `branch` for a partition's arm, a
+ * `Mutations.OfBranch`; `""` for an object of any other schema ([CAP-327: mutation expressions read with no bespoke
+ * schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327)). */
 function kindOf(store: any, term: any): string {
-  return (store.name_of(term.as_schema()) as string).slice("Mutations.Of".length).toLowerCase();
+  const schema = term.as_schema();
+  if (schema === store.registered("Mutations.OfBranch")) return "branch";
+  return ([...store.registered("Mutations.OfTerm").properties].find(([, branch]: [string, any]) => branch.schema === schema)
+    ?.[0] ?? "") as string;
 }
 
 /** The pattern a term's adjacency links, refused where it is an expression (87). */
@@ -1195,34 +1198,88 @@ function a(kind: string): string {
   return "aeiou".includes(kind[0] as string) ? `an ${kind}` : `a ${kind}`;
 }
 
-/** An adjacency's verbs in a spec, in order, each with the entries it gives: `insert` and `remove` theirs, `clear` none
- * (`Mutations.OfAdjacency`). */
-function verbsOf(body: Map<string, any>): [string, Map<string, any>[]][] {
-  return body.get("mutations").map((verb: Map<string, any>) => {
-    const [kind, given] = only(verb);
-    return [kind, kind === "clear" ? [] : given.get("entries")];
+/** The union value an element of a spec's container holds, read through its visitor: a clause, a `Mutations.OfObject`;
+ * a verb; an entry's part, a `Mutations.OfEntry.Member`. */
+function unionOf(element: any): any {
+  let found: any = null;
+  element.as_union((u: any) => {
+    found = u;
+  });
+  return found;
+}
+
+/** The branch the union value an element holds holds, read through its visitor ([CAP-327: mutation expressions read with no
+ * bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327)): its name, as the union's schema declares its branches, and its visitor; a branch not held reads as
+ * empty. */
+function branchOf(element: any): [string, any] {
+  const union = unionOf(element);
+  return [...union.as_schema().properties.keys()].map((name: string) => [name, union[name]] as [string, any])
+    .find(([, held]) => held.as_schema() !== null) as [string, any];
+}
+
+/** The elements of the container a property holds, read through its visitor, in order, without their indices. */
+function elementsHeld(property: any): any[] {
+  return heldBy(property).map(([, element]) => element);
+}
+
+/** The union value of a clause's or an entry's member that says what is done to it, its one verb, read through its
+ * visitor: a property's `Mutations.OfProperty`, a link's `Mutations.OfLink`. */
+function verbOf(member: any): any {
+  return unionOf((heldBy(member.mutations)[0] as [unknown, any])[1]);
+}
+
+/** The value object a property holds, its visitor; null where it holds none, or a parameter reference in its place. */
+function heldObject(property: any): any {
+  let found: any = null;
+  property.as_object((o: any) => {
+    if (o.as_schema() !== null) found = o;
+  });
+  return found;
+}
+
+/** The parameter reference a property holds in its value's place, its visitor; null where it holds none (CAP-312). */
+function parameterOf(property: any): any {
+  let found: any = null;
+  property.as_value((a: any) => a.as_parameter((p: any) => {
+    if (p.as_schema() !== null) found = p;
+  }));
+  return found;
+}
+
+/** The value a property holds as plain data, as `Plain` writes it, read through its visitor by the schema it declares: a
+ * reference's path, as the layer's `designated` and a `Changes.OfLink` take it. */
+function plainOf(store: any, property: any): unknown {
+  return Plain._value(property, property.as_schema().schema, Plain._names(store))[1];
+}
+
+/** An adjacency's clause's verbs, in order, each the branch it holds by name with the entries it gives, read through
+ * their visitors: `insert` and `remove` theirs, `clear` none (`Mutations.OfAdjacency`). */
+function verbsOf(clause: any): [string, any[]][] {
+  return elementsHeld(clause.mutations).map((given) => {
+    const [kind, verb] = branchOf(given);
+    return [kind, elementsHeld(verb.entries)];
   });
 }
 
 /** Refuses a spec whose entry, inserted or removed, clears a link, which a spec read from the wire may give: every link
- * of an entry but its object's own is set; `spec` its clauses by symbol (`membersOf`). An entry's property cleared is
+ * of an entry but its object's own is set; `spec` its clauses by symbol (`clausesOf`). An entry's property cleared is
  * left out of the entry inserted. */
-function linksSet(spec: Map<string, Members>): void {
-  for (const members of spec.values()) {
-    for (const member of members) {
-      const [kind, body] = only(member);
+function linksSet(spec: Map<string, any[]>): void {
+  for (const clauses of spec.values()) {
+    for (const clause of clauses) {
+      const [kind, body] = branchOf(clause);
       if (kind !== "as_adjacency") continue;
       for (const [, entries] of verbsOf(body)) {
         for (const entry of entries) {
-          for (const part of entry.get("mutations")) {
-            const [partKind, partBody] = only(part);
-            const given = partBody.get("mutations")[0];
-            if (partKind === "as_link" && !given.has("set")) {
+          for (const part of elementsHeld(entry.mutations)) {
+            const [partKind, partBody] = branchOf(part);
+            if (partKind !== "as_link") continue;
+            const given = verbOf(partBody).set;
+            if (given.as_schema() === null) {
               throw new ValueError("a spec's entry clears a link: every link of an entry but its object's own is set");
             }
-            if (partKind === "as_link" && given.get("set").has("def")) {
-              linksSet(new Map([["", given.get("set").get("def").get("mutations")]]));
-            }
+            const defined = heldObject(given.def);
+            if (defined !== null) linksSet(new Map([["", elementsHeld(defined.mutations)]]));
           }
         }
       }
@@ -1246,13 +1303,13 @@ function check(store: any, term: any, bound: Set<string>, shown: Set<string>): [
   if (kind === "map" || kind === "upsert") {
     const pattern = patternOf(term, kind === "map" ? "symbols" : "exists", kind);
     symbols(store, pattern);
-    linksSet(membersOf(store, pattern));
+    linksSet(clausesOf(store, pattern));
     if (kind === "upsert") placed(store, pattern, shown);
     bound = new Set([...bound, ...pattern.symbols.keys()]);
     shown = new Set([...shown, ...pattern.symbols.keys()]);
   } else if (kind === "update") {
     const pattern = patternOf(term, "apply", kind);
-    linksSet(membersOf(store, pattern));
+    linksSet(clausesOf(store, pattern));
     unbound(pattern.symbols.keys(), bound, kind);
   } else if (kind === "reduce") {
     const entries = [...term.symbols];
@@ -1490,24 +1547,6 @@ function heldBy(property: any): [unknown, any][] {
   return found;
 }
 
-/** A pattern's spec, by symbol: the clauses of the object each binds, its items in order, read through the visitors of
- * its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)); each clause, a
- * `Mutations.OfObject`, as plain data within its symbol's schema, which the interpreter reads ([CAP-327: mutation
- * expressions read with no bespoke schema-aware code](mbse:mbse-basis/docs/capabilities/README.md#CAP-327) reads them through their visitors). */
-function membersOf(store: any, pattern: any): Map<string, Members> {
-  const schemas = Plain._spec_schemas(store, pattern.symbols);
-  const clause = store.registered("Mutations.OfObject");
-  const names = Plain._names(store);
-  const members = new Map<string, Members>();
-  for (const [name, given] of clausesOf(store, pattern)) {
-    const schema = schemas.get(name);
-    Plain._within(schema === undefined ? null : new Plain._Clauses(store, schema), () => {
-      members.set(name, given.map((written) => Plain._any(written, clause, names)[1] as Map<string, any>));
-    });
-  }
-  return members;
-}
-
 /** A pattern's spec, by symbol: the clauses of the object each binds, each a `Mutations.OfObject` union's visitor, its
  * items in order, read through the visitors of its spec, a container of `Mutations.OfPattern`s ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
 function clausesOf(store: any, pattern: any): Map<string, any[]> {
@@ -1523,55 +1562,54 @@ function clausesOf(store: any, pattern: any): Map<string, any[]> {
   return clauses;
 }
 
-/** A spec item's one member: its kind and its body. */
-function only(item: Map<string, any>): [string, any] {
-  return [...item][0] as [string, any];
-}
-
-/** Whether a spec's member gives its object's identity, by which an upsert finds it: a schema object's name (86), an
+/** Whether a spec's clause gives its object's identity, by which an upsert finds it: a schema object's name (86), an
  * owned object's owning entry (60). */
-function identifies(store: any, schema: any, member: Map<string, any>): boolean {
-  const [kind, body] = only(member);
-  if (kind === "as_property") return body.get("name") === "name" && meta(store, schema);
-  return kind === "as_adjacency" && schema.adjacencies.get(body.get("name")).owner
-    && verbsOf(body).some(([verb]) => verb === "insert");
+function identifies(store: any, schema: any, clause: any): boolean {
+  const [kind, body] = branchOf(clause);
+  if (kind === "as_property") return body.name.get() === "name" && meta(store, schema);
+  return schema.adjacencies.get(body.name.get()).owner && verbsOf(body).some(([verb]) => verb === "insert");
 }
 
 /** An entry a spec removes, as a `Changes.OfEntry.Remove` names it: its links, each a `Changes.OfLink` as plain data, by
- * the symbol or the path the spec gives, and the properties it gives values; null where it defines an object where it
- * links it, or stands a parameter in one's place, which a removal cannot name. */
-function removal(entry: Map<string, any>): [Plain.PlainMap, Plain.PlainMap] | null {
+ * the symbol or the path the spec gives, and the properties it gives values, as plain data; null where it defines an
+ * object where it links it, or stands a parameter in one's place, which a removal cannot name. Read through the entry's
+ * visitors. */
+function removal(store: any, relation: any, entry: any): [Plain.PlainMap, Plain.PlainMap] | null {
   const links: Plain.PlainMap = new Map();
   const values: Plain.PlainMap = new Map();
-  for (const item of entry.get("mutations") as Map<string, any>[]) {
-    const [kind, body] = [...item][0] as [string, any];
-    const verb = body.get("mutations")[0];
+  for (const part of elementsHeld(entry.mutations)) {
+    const [kind, body] = branchOf(part);
+    const name = body.name.get();
     if (kind === "as_property") {
-      if (verb.has("set")) values.set(body.get("name"), verb.get("set").get("value"));
+      const [present, plain] = given(store, body, relation.entry.properties);
+      if (present) values.set(name, plain as Plain.PlainData);
       continue;
     }
-    const given = verb.get("set").get("reference");
-    if (given === undefined || Plain._is_marked(given)) return null;
-    links.set(body.get("name"), given.has("symbol") ? new Map([["symbol", given.get("symbol")]])
-      : new Map([["reference", new Map([["path", given.get("path")]])]]));
+    const reference = heldObject(verbOf(body).set.reference);
+    if (reference === null) return null;
+    const symbol = reference.symbol.get();
+    links.set(name, symbol !== null ? new Map([["symbol", symbol]])
+      : new Map([["reference", new Map([["path", plainOf(store, reference.path) as Plain.PlainData]])]]));
   }
   return [links, values];
 }
 
-/** The references to symbols an entry gives, its own and those of the objects it defines. */
-function symbolRefs(entry: Map<string, any>): Map<string, any>[] {
-  const found: Map<string, any>[] = [];
-  for (const item of entry.get("mutations")) {
-    const [kind, body] = only(item);
+/** The symbols whose objects an entry links, read through its visitors, its own and those of the objects it defines. */
+function symbolRefs(entry: any): string[] {
+  const found: string[] = [];
+  for (const part of elementsHeld(entry.mutations)) {
+    const [kind, body] = branchOf(part);
     if (kind === "as_link") {
-      const held = body.get("mutations")[0].get("set");
-      if (held.has("reference") && held.get("reference").has("symbol")) {
-        found.push(held.get("reference"));
-      } else if (held.has("def")) {
-        for (const member of held.get("def").get("mutations")) {
-          const [memberKind, memberBody] = only(member);
-          if (memberKind === "as_adjacency") {
-            for (const [, nested] of verbsOf(memberBody)) for (const given of nested) found.push(...symbolRefs(given));
+      const held = verbOf(body).set;
+      const symbol = held.reference.symbol.get();
+      const defined = heldObject(held.def);
+      if (symbol !== null) {
+        found.push(symbol);
+      } else if (defined !== null) {
+        for (const clause of elementsHeld(defined.mutations)) {
+          const [clauseKind, clauseBody] = branchOf(clause);
+          if (clauseKind === "as_adjacency") {
+            for (const [, nested] of verbsOf(clauseBody)) for (const each of nested) found.push(...symbolRefs(each));
           }
         }
       }
@@ -1580,9 +1618,22 @@ function symbolRefs(entry: Map<string, any>): Map<string, any>[] {
   return found;
 }
 
-/** A spec's property verb as `[present, plain]`. */
-function given(verb: Map<string, any>): [boolean, unknown] {
-  return verb.has("set") ? [true, verb.get("set").get("value")] : [false, null];
+/** The value a spec's property clause, or an entry's, gives, read through its visitor, as schema data: the value its
+ * verb's `set` holds as a value of the property's schema, `properties` its holder's (a scalar, or a value carrying its
+ * schema, a parameter reference standing in its place among them); null where it clears the property. */
+function payloadOf(store: any, member: any, properties: Map<string, any>): unknown {
+  const held = verbOf(member).set;
+  if (held.as_schema() === null) return null;
+  return Plain._held_by(store, held.value, properties.get(member.name.get()).schema);
+}
+
+/** What a spec's property clause, or an entry's, gives, as `[present, plain]`, read through its visitor: the value its
+ * verb's `set` gives, as `Plain` writes a value of the property's schema, `properties` its holder's; absent where it
+ * clears the property. A layer's `value` gives a property's value the same way, so that the two compare. */
+function given(store: any, member: any, properties: Map<string, any>): [boolean, unknown] {
+  const held = verbOf(member).set;
+  if (held.as_schema() === null) return [false, null];
+  return [true, Plain._value(held.value, properties.get(member.name.get()).schema, Plain._names(store))[1]];
 }
 
 /** Whether two `[present, plain]` agree: both absent, or both present with the same plain value. */
@@ -1676,12 +1727,13 @@ export abstract class Interpreter {
 
   // --- What a layer gives: its writes, which the interpreter makes only writing (`_written`) ---
 
-  /** Writes a property of an object of `schema`, as a spec's verb gives it, `{"set": {"value": plain}}` or
-   * `{"clear": {}}`; of a pattern, `name` "spec", its spec, in place of what it held. */
-  abstract assign(target: any, schema: any, name: string, verb: Map<string, any>): void;
+  /** Writes a property of an object of `schema`, as a spec gives it: set to `value`, a scalar or a value carrying its
+   * schema (a parameter reference standing in its place among them), or cleared where it is null; of a pattern, `name`
+   * "spec", its spec, in place of what it held. */
+  abstract assign(target: any, schema: any, name: string, value: unknown): void;
 
   /** Adds an entry to an object's adjacency `name`: linking it and `links`, each an object by its link, its properties
-   * `values`, plain, by name; replacing the one it holds where its relation lets it hold one at most, but where a
+   * `values` by name, each a scalar or a value carrying its schema; replacing the one it holds where its relation lets it hold one at most, but where a
    * removal from the relation removed nothing (CAP-293). */
   abstract insert(target: any, schema: any, name: string, links: Map<string, any>, values: Map<string, unknown>): void;
 
@@ -1690,9 +1742,10 @@ export abstract class Interpreter {
    * (CAP-293). */
   abstract remove(target: any, schema: any, name: string, positions: number[]): void;
 
-  /** A new object of `schema`, its properties `values` set, each by a spec's verb; `within`, where it is defined where
-   * an adjacency links it, the schema of the object that holds the adjacency and its name. */
-  abstract create(schema: any, values: Map<string, Map<string, any>>, within?: [any, string] | null): any;
+  /** A new object of `schema`, its properties `values` set by name, each a scalar or a value carrying its schema;
+   * `within`, where it is defined where an adjacency links it, the schema of the object that holds the adjacency and its
+   * name. */
+  abstract create(schema: any, values: Map<string, unknown>, within?: [any, string] | null): any;
 
   /** The counted object an upsert made for `index`, as long as the layer holds it, null where none (63); given `made`,
    * remembers it. */
@@ -1904,28 +1957,31 @@ export abstract class Interpreter {
       }
       if (kind !== "map" && kind !== "upsert" && kind !== "update") continue;
       const pattern = patternOf(term, kind === "map" ? "symbols" : kind === "upsert" ? "exists" : "apply", kind);
-      for (const [symbol, items] of membersOf(this.store, pattern)) {
+      for (const [symbol, clauses] of clausesOf(this.store, pattern)) {
         if (!data.has(symbol)) continue;
         const target = bound(symbol);
         const schema = this.schema_of(target);
-        const of = (kind_: string): any[] => items.filter((item) => item.has(kind_)).map((item) => item.get(kind_));
-        for (const body of of("as_property")) {
-          const key = JSON.stringify([symbol, body.get("name")]);
-          if (!properties.has(key)) properties.set(key, [symbol, body.get("name")]);
+        const written = clauses.map((clause) => {
+          const [kind_, body] = branchOf(clause);
+          return [kind_, body, body.name.get()] as [string, any, string];
+        });
+        for (const [, , name] of written.filter(([kind_]) => kind_ === "as_property")) {
+          const key = JSON.stringify([symbol, name]);
+          if (!properties.has(key)) properties.set(key, [symbol, name]);
         }
-        for (const body of of("as_adjacency")) {
-          const relation = schema.adjacencies.get(body.get("name")).relation;
-          const held = this.entries(target, schema, body.get("name"));
+        for (const [, body, name] of written.filter(([kind_]) => kind_ === "as_adjacency")) {
+          const relation = schema.adjacencies.get(name).relation;
+          const held = this.entries(target, schema, name);
           for (const [verb, specs] of verbsOf(body)) {
-            if (verb === "clear" && held.length === 0) removed.push([symbol, body.get("name"), new Map(), new Map()]);
+            if (verb === "clear" && held.length === 0) removed.push([symbol, name, new Map(), new Map()]);
             for (const spec of specs) {
-              if (symbolRefs(spec).some((ref) => !data.has(ref.get("symbol")))) continue;
+              if (symbolRefs(spec).some((symbol_) => !data.has(symbol_))) continue;
               const found = held.filter((entry) => this._matches(relation, entry, spec, frame))
-                .map((entry) => [symbol, body.get("name"), entry, [...relation.entry.properties.keys()]] as
+                .map((entry) => [symbol, name, entry, [...relation.entry.properties.keys()]] as
                   [string, string, any, string[]]);
               entries.push(...found);
-              const given = found.length > 0 || verb !== "remove" ? null : removal(spec);
-              if (given !== null) removed.push([symbol, body.get("name"), ...given]);
+              const removing = found.length > 0 || verb !== "remove" ? null : removal(this.store, relation, spec);
+              if (removing !== null) removed.push([symbol, name, ...removing]);
             }
           }
         }
@@ -2216,7 +2272,7 @@ export abstract class Interpreter {
    * spec does not hold, or reads what it does not hold all of, so that the layer below decides. */
   _bind(pattern: any, frame: Bound, upsert: boolean, key: unknown = null, halted: Bound[] | null = null): Bound[] {
     const store = this.store;
-    const members = membersOf(this.store, pattern);
+    const clauses = clausesOf(this.store, pattern);
     let frames: Bound[] = [new Map(frame)];
     const cache = halted !== null && this.cache; // a cache layer's, read-only: what it can know alone
     for (const name of upsert ? inOrder(store, pattern, frame) : [...pattern.symbols.keys()].filter((symbol: string) => !frame.has(symbol))) {
@@ -2251,15 +2307,14 @@ export abstract class Interpreter {
           grown.push(new Map([...partial, [name, made]]));
           continue;
         }
-        const own = members.get(name) ?? [];
-        const identifying = own.filter((member) => identifies(store, schema, member));
-        const located = identifying.length > 0 ? null : this._located(pattern, members, name, schema, partial);
+        const own = clauses.get(name) ?? [];
+        const identifying = own.filter((clause) => identifies(store, schema, clause));
+        const located = identifying.length > 0 ? null : this._located(pattern, clauses, name, schema, partial);
         let found: any[];
         if (located !== null) { // placed by its owner's entries, which a symbol bound before it gives (60)
           found = located;
         } else if (identifying.length > 0 && meta(store, schema)) { // a schema object by its name, the store's own included (86)
-          const [, body] = only(identifying[0]!);
-          found = this.named(schema, given(body.get("mutations")[0])[1] as string | null);
+          found = this.named(schema, given(store, branchOf(identifying[0])[1], schema.properties)[1] as string | null);
         } else {
           const finding = identifying.length > 0 ? identifying : own;
           found = this.candidates(schema).filter((target: unknown) => this._holds(target, schema, finding, partial, partial));
@@ -2281,10 +2336,10 @@ export abstract class Interpreter {
     }
     const kept: Bound[] = [];
     for (const bound of frames) {
-      if (cache && ![...members.keys()].every((name) => this.knows(bound.get(name)))) {
+      if (cache && ![...clauses.keys()].every((name) => this.knows(bound.get(name)))) {
         halted!.push(bound); // what its spec reads, it does not hold all of: below
-      } else if ([...members].every(([name, items]) =>
-        this._holds(bound.get(name), this._schema(pattern, name, bound), items, bound, null))) {
+      } else if ([...clauses].every(([name, written]) =>
+        this._holds(bound.get(name), this._schema(pattern, name, bound), written, bound, null))) {
         kept.push(bound);
       } else if (cache) {
         halted!.push(bound); // a cache layer drops no frame of its own judgment: what does not hold here, below decides
@@ -2307,11 +2362,11 @@ export abstract class Interpreter {
 
   /** An object an upsert makes where it finds none: a schema object made with the name it was looked up by, so that what
    * links it before its spec is written links a named schema (86). */
-  _created(schema: any, identifying: Members): any {
-    const values = new Map<string, Map<string, any>>();
-    for (const member of identifying) {
-      const [kind, body] = only(member);
-      if (kind === "as_property") values.set(body.get("name"), body.get("mutations")[0]);
+  _created(schema: any, identifying: any[]): any {
+    const values = new Map<string, unknown>();
+    for (const clause of identifying) {
+      const [kind, body] = branchOf(clause);
+      if (kind === "as_property") values.set(body.name.get(), payloadOf(this.store, body, schema.properties));
     }
     this._written();
     return this.create(schema, values);
@@ -2321,24 +2376,25 @@ export abstract class Interpreter {
    * spec bound before it (object identity 60 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)): the objects linked by each of the owner's entries agreeing with the
    * properties it gives, one where they give its keys, every one where they leave them open, none where none agrees;
    * null where no spec gives such an entry. */
-  _located(pattern: any, members: Map<string, Members>, name: string, schema: any, frame: Bound): unknown[] | null {
+  _located(pattern: any, clauses: Map<string, any[]>, name: string, schema: any, frame: Bound): unknown[] | null {
     const owning = [...schema.adjacencies.values(), ...schema.anonymous].filter((a: any) => a.owner);
-    for (const [other, items] of members) {
+    for (const [other, written] of clauses) {
       if (!frame.has(other) || owning.length === 0) continue;
-      for (const item of items) {
-        const [kind, body] = only(item);
+      for (const clause of written) {
+        const [kind, body] = branchOf(clause);
         if (kind !== "as_adjacency") continue;
         const otherSchema = this._schema(pattern, other, frame);
-        const relation = otherSchema.adjacencies.get(body.get("name")).relation;
+        const adjacency = body.name.get();
+        const relation = otherSchema.adjacencies.get(adjacency).relation;
         for (const entry of verbsOf(body).filter(([verb]) => verb === "insert").flatMap(([, entries]) => entries)) {
-          const parts: Map<string, any>[] = entry.get("mutations");
-          const link = parts.find((part) => part.has("as_link")
-            && part.get("as_link").get("mutations")[0].get("set").get("reference")?.get("symbol") === name)?.get("as_link").get("name");
+          const parts = elementsHeld(entry.mutations).map(branchOf);
+          const link = parts.find(([partKind, part]) => partKind === "as_link"
+            && verbOf(part).set.reference.symbol.get() === name)?.[1].name.get();
           if (link === undefined || !owning.some((a: any) => a.relation === relation && a.me === link)) continue;
-          const properties = parts.filter((part) => part.has("as_property")).map((part) => part.get("as_property"));
-          return this.entries(frame.get(other), otherSchema, body.get("name"))
-            .filter((held: any) => properties.every((p) => agree(this.value(held, relation.entry, p.get("name")),
-              given(p.get("mutations")[0]))))
+          const properties = parts.filter(([partKind]) => partKind === "as_property").map(([, part]) => part);
+          return this.entries(frame.get(other), otherSchema, adjacency)
+            .filter((held: any) => properties.every((p) => agree(this.value(held, relation.entry, p.name.get()),
+              given(this.store, p, relation.entry.properties))))
             .map((held: any) => this.link(held, link));
         }
       }
@@ -2349,12 +2405,12 @@ export abstract class Interpreter {
   /** Whether what a spec gives of an object holds of `target`: its properties' values, the entries it inserts held, and
    * those it removes absent, none where it clears the adjacency. Finding the object of a symbol (`partial`, the frame as
    * bound so far), an entry linking a symbol not yet bound is left out. */
-  _holds(target: any, schema: any, members: Members, frame: Bound, partial: Bound | null): boolean {
-    for (const member of members) {
-      const [kind, body] = only(member);
-      const name = body.get("name");
+  _holds(target: any, schema: any, clauses: any[], frame: Bound, partial: Bound | null): boolean {
+    for (const clause of clauses) {
+      const [kind, body] = branchOf(clause);
+      const name = body.name.get();
       if (kind === "as_property") {
-        if (!agree(this.value(target, schema, name), given(body.get("mutations")[0]))) return false;
+        if (!agree(this.value(target, schema, name), given(this.store, body, schema.properties))) return false;
         continue;
       }
       const relation = schema.adjacencies.get(name).relation;
@@ -2363,7 +2419,7 @@ export abstract class Interpreter {
       for (const [verb, entries] of verbsOf(body)) {
         if (verb === "clear" && held.length > 0) return false;
         for (const entry of entries) {
-          if (partial !== null && symbolRefs(entry).some((ref) => !partial.has(ref.get("symbol")))) continue;
+          if (partial !== null && symbolRefs(entry).some((symbol) => !partial.has(symbol))) continue;
           if (verb === "insert" && this._match(relation, unmatched, entry, frame) === null) return false;
           if (verb === "remove" && this._removed(relation, held, [entry], frame).length > 0) return false;
         }
@@ -2373,62 +2429,66 @@ export abstract class Interpreter {
   }
 
   /** Whether an entry held is one a spec gives: the objects it links, and its properties' values. */
-  _matches(relation: any, held: any, entry: Map<string, any>, frame: Bound): boolean {
-    for (const item of entry.get("mutations")) {
-      const [kind, body] = only(item);
-      const name = body.get("name");
+  _matches(relation: any, held: any, entry: any, frame: Bound): boolean {
+    for (const part of elementsHeld(entry.mutations)) {
+      const [kind, body] = branchOf(part);
+      const name = body.name.get();
       if (kind === "as_property") {
-        if (!agree(this.value(held, relation.entry, name), given(body.get("mutations")[0]))) return false;
+        if (!agree(this.value(held, relation.entry, name), given(this.store, body, relation.entry.properties))) return false;
         continue;
       }
-      const wanted = body.get("mutations")[0].get("set");
+      const wanted = verbOf(body).set;
       const linked = this.link(held, name);
-      if (Proxies._is_parameter(linked) || Plain._is_marked(wanted.get("reference"))) { // by the parameter's name (CAP-312)
-        if (!wanted.has("reference") || !Proxies._is_parameter(linked) || JSON.stringify(Proxies._link_key(linked))
-          !== JSON.stringify(Proxies._link_key(this._resolve(wanted.get("reference"), frame)))) return false;
+      const defined = heldObject(wanted.def);
+      if (Proxies._is_parameter(linked) || parameterOf(wanted.reference) !== null) { // by the parameter's name (CAP-312)
+        if (defined !== null || !Proxies._is_parameter(linked) || JSON.stringify(Proxies._link_key(linked))
+          !== JSON.stringify(Proxies._link_key(this._resolve(wanted, frame)))) return false;
         continue;
       }
-      if (wanted.has("def")) {
-        const definition = wanted.get("def");
-        const schema = this.store.registered(definition.get("schema"));
-        if (this.schema_of(linked) !== schema || !this._holds(linked, schema, definition.get("mutations"), frame, null)) {
+      if (defined !== null) {
+        const schema = this.store.registered(defined.schema.get());
+        if (this.schema_of(linked) !== schema || !this._holds(linked, schema, elementsHeld(defined.mutations), frame, null)) {
           return false;
         }
-      } else if (linked !== this._resolve(wanted.get("reference"), frame)) {
+      } else if (linked !== this._resolve(wanted, frame)) {
         return false;
       }
     }
     return true;
   }
 
-  /** The object a spec's reference names: the one a symbol binds, or the one at a path; or the parameter reference
-   * standing in its place (CAP-312). */
-  _resolve(ref: Map<string, any>, frame: Bound): any {
-    if (Plain._is_marked(ref)) return Proxies._durable(Plain._unmarked(this.store, ref));
-    if (ref.has("symbol")) return Proxies._durable(frame.get(ref.get("symbol")));
-    const found = Proxies._durable(this.designated(ref.get("path")));
+  /** The object a spec's link set refers to, read through its visitor: the one a symbol binds, or the one at a path; or
+   * the parameter reference standing in its place (CAP-312), a value of its own. */
+  _resolve(wanted: any, frame: Bound): any {
+    const parameter = parameterOf(wanted.reference);
+    if (parameter !== null) {
+      return Proxies._durable(Proxies._standalone(parameter.as_schema(), Proxies._durable(parameter), this.store).create());
+    }
+    const reference = heldObject(wanted.reference);
+    const symbol = reference.symbol.get();
+    if (symbol !== null) return Proxies._durable(frame.get(symbol));
+    const found = Proxies._durable(this.designated(plainOf(this.store, reference.path)));
     if (found === null || found === undefined) throw new LookupError("no object of the store has the path a spec refers to");
     return found;
   }
 
   /** Writes a pattern's spec over a frame where it does not hold (object identity 76 in [CAP-137: patterns of symbols, variables and specs](mbse:mbse-basis/docs/capabilities/CAP-137.md#decided)). */
   _writeSpec(pattern: any, frame: Bound): void {
-    for (const [name, members] of membersOf(this.store, pattern)) {
-      this._write(frame.get(name), this._schema(pattern, name, frame), members, frame);
+    for (const [name, clauses] of clausesOf(this.store, pattern)) {
+      this._write(frame.get(name), this._schema(pattern, name, frame), clauses, frame);
     }
   }
 
   /** Writes what a spec gives of an object where it does not hold: a property's value, a pattern's spec among them, and
    * an entry, its links resolved and the objects it defines made. */
-  _write(target: any, schema: any, members: Members, frame: Bound): void {
-    for (const member of members) {
-      const [kind, body] = only(member);
-      const name = body.get("name");
+  _write(target: any, schema: any, clauses: any[], frame: Bound): void {
+    for (const clause of clauses) {
+      const [kind, body] = branchOf(clause);
+      const name = body.name.get();
       if (kind === "as_property") {
-        const verb = body.get("mutations")[0];
-        if (agree(this.value(target, schema, name), given(verb))) continue;
+        if (agree(this.value(target, schema, name), given(this.store, body, schema.properties))) continue;
         this._written();
-        this.assign(target, schema, name, verb);
+        this.assign(target, schema, name, payloadOf(this.store, body, schema.properties));
         continue;
       }
       const adjacency = schema.adjacencies.get(name);
@@ -2446,7 +2506,7 @@ export abstract class Interpreter {
   }
 
   /** The positions of the entries `held` that agree with one of the entries a spec removes. */
-  _removed(relation: any, held: any[], entries: Map<string, any>[], frame: Bound): number[] {
+  _removed(relation: any, held: any[], entries: any[], frame: Bound): number[] {
     return held.flatMap((candidate, index) =>
       (entries.some((entry) => this._matches(relation, candidate, entry, frame)) ? [index] : []));
   }
@@ -2454,7 +2514,7 @@ export abstract class Interpreter {
   /** Removes from an object's adjacency, `held` as read, each entry that agrees with one of `entries`, a spec's removal,
    * or every entry where it gives null (`clear`); a removal that removed nothing is given the layer too, which notes it
    * (CAP-293). */
-  _remove(target: any, schema: any, name: string, entries: Map<string, any>[] | null, held: any[], frame: Bound): void {
+  _remove(target: any, schema: any, name: string, entries: any[] | null, held: any[], frame: Bound): void {
     const relation = schema.adjacencies.get(name).relation;
     const removed = entries === null ? held.map((_, index) => index) : this._removed(relation, held, entries, frame);
     if (removed.length > 0) this._written();
@@ -2463,33 +2523,34 @@ export abstract class Interpreter {
 
   /** The first of the entries `held` that agrees with an entry a spec gives, taken from them, so that the k-th equal
    * entry a spec gives is the k-th such entry held; null where none agrees. */
-  _match(relation: any, held: any[], entry: Map<string, any>, frame: Bound): unknown {
+  _match(relation: any, held: any[], entry: any, frame: Bound): unknown {
     const index = held.findIndex((candidate) => this._matches(relation, candidate, entry, frame));
     return index < 0 ? null : held.splice(index, 1)[0];
   }
 
   /** Adds an entry a spec gives to an object's adjacency: its links resolved, the objects it defines made, its
    * properties as given, but one cleared, with which it is inserted without it. */
-  _insert(target: any, schema: any, name: string, entry: Map<string, any>, frame: Bound): void {
+  _insert(target: any, schema: any, name: string, entry: any, frame: Bound): void {
+    const properties = schema.adjacencies.get(name).relation.entry.properties;
     const links = new Map<string, any>();
     const values = new Map<string, unknown>();
-    for (const item of entry.get("mutations")) {
-      const [kind, body] = only(item);
+    for (const part of elementsHeld(entry.mutations)) {
+      const [kind, body] = branchOf(part);
       if (kind === "as_property") {
-        const verb = body.get("mutations")[0];
-        if (verb.has("set")) values.set(body.get("name"), verb.get("set").get("value")); // a property cleared: left out
+        const value = payloadOf(this.store, body, properties);
+        if (value !== null) values.set(body.name.get(), value); // a property cleared: left out
         continue;
       }
-      const wanted = body.get("mutations")[0].get("set");
-      if (wanted.has("def")) {
-        const definition = wanted.get("def");
-        const defined = this.store.registered(definition.get("schema"));
+      const wanted = verbOf(body).set;
+      const defined = heldObject(wanted.def);
+      if (defined !== null) {
+        const madeOf = this.store.registered(defined.schema.get());
         this._written();
-        const made = this.create(defined, new Map(), [schema, name]);
-        this._write(made, defined, definition.get("mutations"), frame);
-        links.set(body.get("name"), made);
+        const made = this.create(madeOf, new Map(), [schema, name]);
+        this._write(made, madeOf, elementsHeld(defined.mutations), frame);
+        links.set(body.name.get(), made);
       } else {
-        links.set(body.get("name"), this._resolve(wanted.get("reference"), frame));
+        links.set(body.name.get(), this._resolve(wanted, frame));
       }
     }
     this._written();
@@ -2610,6 +2671,13 @@ function collected(stream: Observable<any>): any[] {
  * read-only over what it holds all of, halting a frame elsewhere, and sends each frame and the rest of the expression to
  * the layer below's transaction, writing (`_cached`); an install it runs the layer below's first, then its own
  * ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). */
+/** A value a spec gives, as a store in memory writes it through a builder: decoded from its plain form, as `Plain` writes a
+ * property of `schema` holding it, so that a container is written over what the builder holds at each index, as a
+ * property read from plain data is (CAP-327, a private detail of `InMemory`). */
+function writtenAs(store: any, schema: any, value: unknown): unknown {
+  return Plain._decode(schema, Plain._plain_of(store, schema, value), [], store);
+}
+
 export class InMemory extends Interpreter {
   // --- Its reads ---
 
@@ -2695,11 +2763,11 @@ export class InMemory extends Interpreter {
 
   // --- Its writes, through its builders ---
 
-  assign(target: any, schema: any, name: string, verb: Map<string, any>): void {
+  assign(target: any, schema: any, name: string, value: unknown): void {
     const store = this.store;
     const builder = writer(store, schema, target);
     const prop = schema.properties.get(name);
-    const decoded = verb.has("set") ? Plain._decode(prop.schema, verb.get("set").get("value"), [], store) : null;
+    const decoded = value === null ? null : writtenAs(store, prop.schema, value);
     if (name === "spec" && schema === store.registered("Schemas.OfPattern")) { // in place of what it held (CAP-331)
       if (decoded === null) builder.spec.as_value((a: any) => a.clear());
       else builder.spec(Plain._spec_value(store, decoded));
@@ -2711,8 +2779,8 @@ export class InMemory extends Interpreter {
     const store = this.store;
     const adjacency = schema.adjacencies.get(name);
     const properties = adjacency.relation.entry.properties;
-    const decoded = new Map([...values].map(([prop, plain]) =>
-      [prop, Plain._decode(properties.get(prop).schema, plain as Plain.PlainData, [], store)] as const));
+    const decoded = new Map([...values].map(([prop, value]) =>
+      [prop, writtenAs(store, properties.get(prop).schema, value)] as const));
     const fill = (added: any): any => {
       for (const [link, held] of links) added[link](held);
       for (const [prop, value] of decoded) Plain._set(added, prop, value);
@@ -2742,12 +2810,10 @@ export class InMemory extends Interpreter {
     builder.update();
   }
 
-  create(schema: any, values: Map<string, Map<string, any>>, within: [any, string] | null = null): any {
+  create(schema: any, values: Map<string, unknown>, within: [any, string] | null = null): any {
     const store = this.store;
     const builder = within === null ? writer(store, schema) : defining(store, within[0], within[1], schema);
-    for (const [name, verb] of values) {
-      Plain._set(builder, name, Plain._decode(schema.properties.get(name).schema, verb.get("set").get("value"), [], store));
-    }
+    for (const [name, value] of values) Plain._set(builder, name, writtenAs(store, schema.properties.get(name).schema, value));
     return Proxies._durable(builder.create());
   }
 

@@ -272,9 +272,11 @@ function madeRecord(interpreter: any, expression: unknown, uid: string): any {
   if (given(store, expression, "session") !== null && (session.get("id") ?? null) === null) {
     throw new ValueError("a transaction's session has no id: a service gives it, and who, before executing it");
   }
-  const values = new Map<string, unknown>([["when", when]]);
-  if (where !== null) values.set("where", where);
   const records = store.registered("Provenance.OfTransaction");
+  const values = new Map<string, unknown>([["when", when]]);
+  if (where !== null) { // the expression's, read as a value of the record's own schema
+    values.set("where", Plain.FromPlain(store).Value(records.properties.get("where").schema, where));
+  }
   const record = filed(interpreter, "Provenance.Transactions", "transactions", "uid", uid,
     interpreter.create(records, values));
   const [sid, who] = [(session.get("id") ?? UNKNOWN) as string, (session.get("who") ?? UNKNOWN) as string];

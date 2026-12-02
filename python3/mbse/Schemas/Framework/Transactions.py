@@ -1451,6 +1451,16 @@ def _symbol_refs(entry: Any) -> list[str]:
     return found
 
 
+def _payload(store: Any, member: Any, properties: Mapping[str, Any]) -> Any:
+    """The value a spec's property clause, or an entry's, gives, read through its visitor, as schema data: the value its
+    verb's `set` holds as a value of the property's schema, `properties` its holder's (a scalar, or a value carrying its
+    schema, a parameter reference standing in its place among them); None where it clears the property."""
+    held = _verb(member).set
+    if held.as_schema() is None:
+        return None
+    return Plain._held_by(store, held.value, properties[member.name.get()].schema)
+
+
 def _given(store: Any, member: Any, properties: Mapping[str, Any]) -> tuple[bool, Any]:
     """What a spec's property clause, or an entry's, gives, as `(present, plain)`, read through its visitor: the value
     its verb's `set` gives, as `Plain` writes a value of the property's schema, `properties` its holder's; absent where
@@ -1562,16 +1572,16 @@ class Interpreter(abc.ABC):
     # --- What a layer gives: its writes, which the interpreter makes only writing (`_written`) ---
 
     @abc.abstractmethod
-    def assign(self, target: Any, schema: Any, name: str, given: tuple[bool, Any]) -> None:
-        """Writes a property of an object of `schema`, as a spec gives it, `(present, plain)`, as `value` gives a
-        property's value: set to `plain`, or cleared where it is absent; of a pattern, `name` "spec", its spec, in place
-        of what it held."""
+    def assign(self, target: Any, schema: Any, name: str, value: Any) -> None:
+        """Writes a property of an object of `schema`, as a spec gives it: set to `value`, a scalar or a value carrying
+        its schema (a parameter reference standing in its place among them), or cleared where it is None; of a pattern,
+        `name` "spec", its spec, in place of what it held."""
 
     @abc.abstractmethod
     def insert(self, target: Any, schema: Any, name: str, links: dict[str, Any], values: dict[str, Any]) -> None:
         """Adds an entry to an object's adjacency `name`: linking it and `links`, each an object by its link, its
-        properties `values`, plain, by name; replacing the one it holds where its relation lets it hold one at most,
-        but where a removal from the relation removed nothing (CAP-293)."""
+        properties `values` by name, each a scalar or a value carrying its schema; replacing the one it holds where its
+        relation lets it hold one at most, but where a removal from the relation removed nothing (CAP-293)."""
 
     @abc.abstractmethod
     def remove(self, target: Any, schema: Any, name: str, positions: list[int]) -> None:
@@ -1581,8 +1591,9 @@ class Interpreter(abc.ABC):
 
     @abc.abstractmethod
     def create(self, schema: Any, values: dict[str, Any], within: tuple[Any, str] | None = None) -> Any:
-        """A new object of `schema`, its properties `values` set, plain, by name; `within`, where it is defined where an
-        adjacency links it, the schema of the object that holds the adjacency and its name."""
+        """A new object of `schema`, its properties `values` set by name, each a scalar or a value carrying its schema;
+        `within`, where it is defined where an adjacency links it, the schema of the object that holds the adjacency and
+        its name."""
 
     @abc.abstractmethod
     def upserted(self, index: tuple[Any, ...], made: Any = None) -> Any:
@@ -2117,7 +2128,7 @@ class Interpreter(abc.ABC):
         for clause in identifying:
             kind, body = _branch(clause)
             if kind == "as_property":
-                values[body.name.get()] = _given(self.store, body, schema.properties)[1]
+                values[body.name.get()] = _payload(self.store, body, schema.properties)
         self._written()
         return self.create(schema, values)
 
@@ -2231,12 +2242,10 @@ class Interpreter(abc.ABC):
             kind, body = _branch(clause)
             name = body.name.get()
             if kind == "as_property":
-                held = self.value(target, schema, name)
-                given = _given(self.store, body, schema.properties)
-                if held == given:
+                if self.value(target, schema, name) == _given(self.store, body, schema.properties):
                     continue
                 self._written()
-                self.assign(target, schema, name, given)
+                self.assign(target, schema, name, _payload(self.store, body, schema.properties))
                 continue
             adjacency = schema.adjacencies[name]
             for verb, entries in _verbs(body):
@@ -2282,9 +2291,9 @@ class Interpreter(abc.ABC):
         for part in _elements(entry.mutations):
             kind, body = _branch(part)
             if kind == "as_property":
-                present, plain = _given(self.store, body, properties)
-                if present:  # a property cleared: the entry is inserted without it
-                    values[body.name.get()] = plain
+                value = _payload(self.store, body, properties)
+                if value is not None:  # a property cleared: the entry is inserted without it
+                    values[body.name.get()] = value
                 continue
             given = _verb(body).set
             defined = _held_object(getattr(given, "def"))
@@ -2398,6 +2407,13 @@ def _defining(store: Any, schema: Any, name: str, defined: Any) -> Any:
     return _writer(store, defined)
 
 
+def _written_as(store: Any, schema: Any, value: Any) -> Any:
+    """A value a spec gives, as a store in memory writes it through a builder: decoded from its plain form, as `Plain`
+    writes a property of `schema` holding it, so that a container is written over what the builder holds at each index,
+    as a property read from plain data is (CAP-327, a private detail of `InMemory`)."""
+    return Plain._decode(schema, Plain._plain_of(store, schema, value), (), store)
+
+
 class InMemory(Interpreter):
     """The interpreter of a store in memory, `Builders.Store`, coupled with it: it reads the store's objects, its
     proxies' durable objects, as the store's own visitors and builders do, within the transaction open, and writes them
@@ -2476,12 +2492,11 @@ class InMemory(Interpreter):
 
     # --- Its writes, through its builders ---
 
-    def assign(self, target: Any, schema: Any, name: str, given: tuple[bool, Any]) -> None:
+    def assign(self, target: Any, schema: Any, name: str, value: Any) -> None:
         store = self.store
         builder = _writer(store, schema, target)
         prop = schema.properties[name]
-        present, plain = given
-        decoded = Plain._decode(prop.schema, plain, (), store) if present else None
+        decoded = None if value is None else _written_as(store, prop.schema, value)
         if name == "spec" and schema is store.registered("Schemas.OfPattern") and decoded is None:  # cleared (CAP-331)
             builder.spec.as_value(lambda a: a.clear())
         elif name == "spec" and schema is store.registered("Schemas.OfPattern"):  # in place of what it held
@@ -2494,7 +2509,7 @@ class InMemory(Interpreter):
         store = self.store
         adjacency = schema.adjacencies[name]
         properties = adjacency.relation.entry.properties
-        decoded = {prop: Plain._decode(properties[prop].schema, plain, (), store) for prop, plain in values.items()}
+        decoded = {prop: _written_as(store, properties[prop].schema, value) for prop, value in values.items()}
 
         def fill(added: Any) -> Any:
             for link, linked in links.items():
@@ -2527,8 +2542,8 @@ class InMemory(Interpreter):
     def create(self, schema: Any, values: dict[str, Any], within: tuple[Any, str] | None = None) -> Any:
         store = self.store
         builder = _writer(store, schema) if within is None else _defining(store, *within, schema)
-        for name, plain in values.items():
-            Plain._set(builder, name, Plain._decode(schema.properties[name].schema, plain, (), store))
+        for name, value in values.items():
+            Plain._set(builder, name, _written_as(store, schema.properties[name].schema, value))
         return Proxies._durable(builder.create())
 
     def upserted(self, index: tuple[Any, ...], made: Any = None) -> Any:

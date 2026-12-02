@@ -257,10 +257,10 @@ def _made_record(interpreter: Any, expression: Any, uid: str) -> Any:
     where, session = _given(store, expression, "where"), _given(store, expression, "session") or {}
     if _given(store, expression, "session") is not None and session.get("id") is None:
         raise ValueError("a transaction's session has no id: a service gives it, and who, before executing it")
-    values = {"when": when}
-    if where is not None:
-        values["where"] = where
     records = store.registered("Provenance.OfTransaction")
+    values: dict[str, Any] = {"when": when}
+    if where is not None:  # the expression's, read as a value of the record's own schema
+        values["where"] = Plain.FromPlain(store).Value(records.properties["where"].schema, where)
     record = _filed(interpreter, "Provenance.Transactions", "transactions", "uid", uid,
                     interpreter.create(records, values))
     sid, who = session.get("id") or UNKNOWN, session.get("who") or UNKNOWN

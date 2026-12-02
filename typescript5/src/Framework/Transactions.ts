@@ -1618,6 +1618,15 @@ function symbolRefs(entry: any): string[] {
   return found;
 }
 
+/** The value a spec's property clause, or an entry's, gives, read through its visitor, as schema data: the value its
+ * verb's `set` holds as a value of the property's schema, `properties` its holder's (a scalar, or a value carrying its
+ * schema, a parameter reference standing in its place among them); null where it clears the property. */
+function payloadOf(store: any, member: any, properties: Map<string, any>): unknown {
+  const held = verbOf(member).set;
+  if (held.as_schema() === null) return null;
+  return Plain._held_by(store, held.value, properties.get(member.name.get()).schema);
+}
+
 /** What a spec's property clause, or an entry's, gives, as `[present, plain]`, read through its visitor: the value its
  * verb's `set` gives, as `Plain` writes a value of the property's schema, `properties` its holder's; absent where it
  * clears the property. A layer's `value` gives a property's value the same way, so that the two compare. */
@@ -1718,13 +1727,13 @@ export abstract class Interpreter {
 
   // --- What a layer gives: its writes, which the interpreter makes only writing (`_written`) ---
 
-  /** Writes a property of an object of `schema`, as a spec gives it, `[present, plain]`, as `value` gives a property's
-   * value: set to `plain`, or cleared where it is absent; of a pattern, `name` "spec", its spec, in place of what it
-   * held. */
-  abstract assign(target: any, schema: any, name: string, given: [boolean, unknown]): void;
+  /** Writes a property of an object of `schema`, as a spec gives it: set to `value`, a scalar or a value carrying its
+   * schema (a parameter reference standing in its place among them), or cleared where it is null; of a pattern, `name`
+   * "spec", its spec, in place of what it held. */
+  abstract assign(target: any, schema: any, name: string, value: unknown): void;
 
   /** Adds an entry to an object's adjacency `name`: linking it and `links`, each an object by its link, its properties
-   * `values`, plain, by name; replacing the one it holds where its relation lets it hold one at most, but where a
+   * `values` by name, each a scalar or a value carrying its schema; replacing the one it holds where its relation lets it hold one at most, but where a
    * removal from the relation removed nothing (CAP-293). */
   abstract insert(target: any, schema: any, name: string, links: Map<string, any>, values: Map<string, unknown>): void;
 
@@ -1733,8 +1742,9 @@ export abstract class Interpreter {
    * (CAP-293). */
   abstract remove(target: any, schema: any, name: string, positions: number[]): void;
 
-  /** A new object of `schema`, its properties `values` set, plain, by name; `within`, where it is defined where an
-   * adjacency links it, the schema of the object that holds the adjacency and its name. */
+  /** A new object of `schema`, its properties `values` set by name, each a scalar or a value carrying its schema;
+   * `within`, where it is defined where an adjacency links it, the schema of the object that holds the adjacency and its
+   * name. */
   abstract create(schema: any, values: Map<string, unknown>, within?: [any, string] | null): any;
 
   /** The counted object an upsert made for `index`, as long as the layer holds it, null where none (63); given `made`,
@@ -2356,7 +2366,7 @@ export abstract class Interpreter {
     const values = new Map<string, unknown>();
     for (const clause of identifying) {
       const [kind, body] = branchOf(clause);
-      if (kind === "as_property") values.set(body.name.get(), given(this.store, body, schema.properties)[1]);
+      if (kind === "as_property") values.set(body.name.get(), payloadOf(this.store, body, schema.properties));
     }
     this._written();
     return this.create(schema, values);
@@ -2476,11 +2486,9 @@ export abstract class Interpreter {
       const [kind, body] = branchOf(clause);
       const name = body.name.get();
       if (kind === "as_property") {
-        const held = this.value(target, schema, name);
-        const wanted = given(this.store, body, schema.properties);
-        if (agree(held, wanted)) continue;
+        if (agree(this.value(target, schema, name), given(this.store, body, schema.properties))) continue;
         this._written();
-        this.assign(target, schema, name, wanted);
+        this.assign(target, schema, name, payloadOf(this.store, body, schema.properties));
         continue;
       }
       const adjacency = schema.adjacencies.get(name);
@@ -2529,8 +2537,8 @@ export abstract class Interpreter {
     for (const part of elementsHeld(entry.mutations)) {
       const [kind, body] = branchOf(part);
       if (kind === "as_property") {
-        const [present, plain] = given(this.store, body, properties);
-        if (present) values.set(body.name.get(), plain); // a property cleared: left out
+        const value = payloadOf(this.store, body, properties);
+        if (value !== null) values.set(body.name.get(), value); // a property cleared: left out
         continue;
       }
       const wanted = verbOf(body).set;
@@ -2663,6 +2671,13 @@ function collected(stream: Observable<any>): any[] {
  * read-only over what it holds all of, halting a frame elsewhere, and sends each frame and the rest of the expression to
  * the layer below's transaction, writing (`_cached`); an install it runs the layer below's first, then its own
  * ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#a-cache-layer-and-the-layer-below)). */
+/** A value a spec gives, as a store in memory writes it through a builder: decoded from its plain form, as `Plain` writes a
+ * property of `schema` holding it, so that a container is written over what the builder holds at each index, as a
+ * property read from plain data is (CAP-327, a private detail of `InMemory`). */
+function writtenAs(store: any, schema: any, value: unknown): unknown {
+  return Plain._decode(schema, Plain._plain_of(store, schema, value), [], store);
+}
+
 export class InMemory extends Interpreter {
   // --- Its reads ---
 
@@ -2748,12 +2763,11 @@ export class InMemory extends Interpreter {
 
   // --- Its writes, through its builders ---
 
-  assign(target: any, schema: any, name: string, given: [boolean, unknown]): void {
+  assign(target: any, schema: any, name: string, value: unknown): void {
     const store = this.store;
     const builder = writer(store, schema, target);
     const prop = schema.properties.get(name);
-    const [present, plain] = given;
-    const decoded = present ? Plain._decode(prop.schema, plain as Plain.PlainData, [], store) : null;
+    const decoded = value === null ? null : writtenAs(store, prop.schema, value);
     if (name === "spec" && schema === store.registered("Schemas.OfPattern")) { // in place of what it held (CAP-331)
       if (decoded === null) builder.spec.as_value((a: any) => a.clear());
       else builder.spec(Plain._spec_value(store, decoded));
@@ -2765,8 +2779,8 @@ export class InMemory extends Interpreter {
     const store = this.store;
     const adjacency = schema.adjacencies.get(name);
     const properties = adjacency.relation.entry.properties;
-    const decoded = new Map([...values].map(([prop, plain]) =>
-      [prop, Plain._decode(properties.get(prop).schema, plain as Plain.PlainData, [], store)] as const));
+    const decoded = new Map([...values].map(([prop, value]) =>
+      [prop, writtenAs(store, properties.get(prop).schema, value)] as const));
     const fill = (added: any): any => {
       for (const [link, held] of links) added[link](held);
       for (const [prop, value] of decoded) Plain._set(added, prop, value);
@@ -2799,9 +2813,7 @@ export class InMemory extends Interpreter {
   create(schema: any, values: Map<string, unknown>, within: [any, string] | null = null): any {
     const store = this.store;
     const builder = within === null ? writer(store, schema) : defining(store, within[0], within[1], schema);
-    for (const [name, plain] of values) {
-      Plain._set(builder, name, Plain._decode(schema.properties.get(name).schema, plain as Plain.PlainData, [], store));
-    }
+    for (const [name, value] of values) Plain._set(builder, name, writtenAs(store, schema.properties.get(name).schema, value));
     return Proxies._durable(builder.create());
   }
 

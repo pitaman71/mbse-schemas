@@ -56,8 +56,9 @@ term is, as the wire writes it, and in what expression.
 A symbol of a meta-schema (`store.Schemas.OfObject`, ...) binds schema objects: a module's `install(txn)` upserts its
 schemas, each found by its name, so that a transaction defines and extends schemas (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)).
 
-An upsert's symbol of an owned schema is written with its one owning entry in the same clause, its owner a singleton, a
-symbol given a reference, an object reference, or a symbol so written; the expression's check refuses it otherwise,
+An upsert's symbol of an owned schema, unless a term before it binds it, is written with its one owning entry in the
+same clause, giving every key, its owner a singleton, a symbol given a reference, an object reference, a symbol a term
+before it binds, or a symbol so written; the expression's check refuses it otherwise,
 before anything runs, and the upsert binds each owner before what it owns, so that it finds or creates the object
 through that entry whatever order the clause declares its symbols in ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md)):
 
@@ -1095,10 +1096,11 @@ def _links_set(spec: Any) -> None:
                             _links_set({"": given["set"]["def"]["mutations"]})
 
 
-def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
-    """Checks a term and those after it, given the symbols bound before it: that each refers only to symbols a term
-    before it binds (85), and binds no variable and evaluates no expression (87). Gives the symbols bound after the
-    chain."""
+def _check(store: Any, term: Any, bound: set[str], shown: set[str]) -> tuple[set[str], set[str]]:
+    """Checks a term and those after it, given the symbols bound before it, and those of them that a term of the same
+    expression binds, which the expression shows bound, rather than an input frame alone: that each refers only to
+    symbols a term before it binds (85), binds no variable and evaluates no expression (87), and that an upsert places
+    each owned object it may create ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#decided-by-an-agent-for-review)). Gives both after the chain."""
     kind = _kind(store, term)
     if kind == "branch":
         if list(term.requires):
@@ -1109,13 +1111,13 @@ def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
         pattern = _pattern(term, "symbols", kind)
         _symbols(store, pattern)
         _links_set(_members(store, pattern))
-        bound = bound | set(pattern.symbols)
+        bound, shown = bound | set(pattern.symbols), shown | set(pattern.symbols)
     elif kind == "upsert":
         pattern = _pattern(term, "exists", kind)
         _symbols(store, pattern)
         _links_set(_members(store, pattern))
-        _placed(store, pattern)
-        bound = bound | set(pattern.symbols)
+        _placed(store, pattern, shown)
+        bound, shown = bound | set(pattern.symbols), shown | set(pattern.symbols)
     elif kind == "update":
         pattern = _pattern(term, "apply", kind)
         _links_set(_members(store, pattern))
@@ -1129,7 +1131,7 @@ def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
             raise ValueError("a reduce that collects (`suffixes`, `computes`, `variables`): transactions evaluate no "
                              "expressions yet; a reduce drops symbols")
         _unbound(collector.symbols, bound, kind)
-        bound = bound - set(collector.symbols)
+        bound, shown = bound - set(collector.symbols), shown - set(collector.symbols)
     elif kind in ("include", "exclude"):
         properties, adjacencies = _listed(term)
         if not all(isinstance(listed, S.OfProperty.Data) for listed in properties) or \
@@ -1141,10 +1143,25 @@ def _check(store: Any, term: Any, bound: set[str]) -> set[str]:
             raise ValueError("a partition dispatches to its first matching branch or its last, not both")
         arms = [entry.branch for entry in term.branches]
         otherwise = _next(term, "none")
-        joined = [_check(store, arm, bound) for arm in ([*arms, otherwise] if otherwise is not None else arms)]
-        bound = set.intersection(*joined) if joined else bound
+        joined = [_check(store, arm, bound, shown) for arm in ([*arms, otherwise] if otherwise is not None else arms)]
+        if joined:
+            bound, shown = set.intersection(*(b for b, _ in joined)), set.intersection(*(s for _, s in joined))
     after = _next(term, "then")
-    return bound if after is None else _check(store, after, bound)
+    return (bound, shown) if after is None else _check(store, after, bound, shown)
+
+
+def _listed_before(store: Any, terms: Iterable[Any]) -> set[str]:
+    """The symbols that maps and upserts among `terms`, and within the branches of a partition among them, list: those
+    a term before a remainder binds, which its expression shows (CAP-326)."""
+    listed: set[str] = set()
+    for term in terms:
+        kind = _kind(store, term)
+        if kind in ("map", "upsert"):
+            listed |= set(_pattern(term, {"map": "symbols", "upsert": "exists"}[kind], kind).symbols)
+        elif kind == "partition":
+            arms = [entry.branch for entry in term.branches]
+            listed |= _listed_before(store, [t for arm in [*arms, _next(term, "none")] if arm is not None for t in _chain(arm)])
+    return listed
 
 
 def _unbound(symbols: Iterable[str], bound: set[str], kind: str) -> None:
@@ -1165,10 +1182,11 @@ def _symbols(store: Any, pattern: Any) -> None:
                              "object schema")
 
 
-def _owning(store: Any, pattern: Any) -> dict[str, list[str | None]]:
+def _owning(store: Any, pattern: Any) -> dict[str, list[tuple[str | None, list[str]]]]:
     """The owning entries a pattern's spec writes for each of its symbols given an owned schema ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)),
-    each as the owner it links: the owner's symbol, or None where the entry gives the owner otherwise, by an object
-    reference, which places it as a symbol given a reference is placed. An owning entry is an `as_adjacency` clause's
+    each as the owner it links, the owner's symbol, or None where the entry gives the owner otherwise, by an object
+    reference, which places it as a symbol given a reference is placed; and the keys it leaves open, those of the
+    relation's keys (`Proxies._key_names`) it gives no value. An owning entry is an `as_adjacency` clause's
     entry inserted, in the symbol's own clauses through an adjacency of its schema marked `owner()`, or in another
     symbol's, linking it through the link such an adjacency fills. A symbol given a reference, a singleton's, a counted
     object's (until [INI-082: eliminate counted objects](mbse:mbse-basis/proposals/PRIORITIES.md#ini-082--eliminate-counted-objects)) and a meta-schema's, placed by its name (object identity 86), are left out: the
@@ -1176,7 +1194,7 @@ def _owning(store: Any, pattern: Any) -> dict[str, list[str | None]]:
     ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
     clauses = _clauses(store, pattern)
     schemas = {name: _recorded_schema(store, name, symbol) for name, symbol in pattern.symbols.items()}
-    owning: dict[str, list[str | None]] = {}
+    owning: dict[str, list[tuple[str | None, list[str]]]] = {}
     for name, symbol in pattern.symbols.items():
         schema = symbol.schema
         if schema is None or Proxies._counted_schema(schema) or schema.singleton is not None or _meta(store, schema):
@@ -1194,49 +1212,65 @@ def _owning(store: Any, pattern: Any) -> dict[str, list[str | None]]:
                     if inserted.as_schema() is None:
                         continue
                     for _, entry in _held_by(inserted.entries):
-                        links = _linked_symbols(entry)
+                        links, values = _entry_given(entry)
+                        relation = adjacency.relation
                         if other == name and adjacency.owner:  # its own: the entry links its owner
-                            found.append(next(iter(links.values()), None))
-                        elif any(linked == name and any(a.relation is adjacency.relation and a.me == link for a in owners)
-                                 for link, linked in links.items()):  # its owner's: the entry links it
-                            found.append(other)
+                            link = next(link for link in relation.entry.links if link != adjacency.me)
+                            keys = Proxies._key_names(relation, link, adjacency.me)
+                            found.append((links.get(link), [key for key in keys if key not in values]))
+                            continue
+                        for link, linked in links.items():  # its owner's: the entry links it
+                            if linked == name and any(a.relation is relation and a.me == link for a in owners):
+                                keys = Proxies._key_names(relation, adjacency.me, link)
+                                found.append((other, [key for key in keys if key not in values]))
     return owning
 
 
-def _linked_symbols(entry: Any) -> dict[str, str | None]:
-    """The links an entry's clause sets, read through its visitors, each the symbol whose object it links, or None where
-    it links an object otherwise: by an object reference, a parameter reference, or one it defines."""
+def _entry_given(entry: Any) -> tuple[dict[str, str | None], set[str]]:
+    """What an entry's clause gives, read through its visitors, each part the branch its union holds: the links it sets,
+    each the symbol whose object it links, or None where it links an object otherwise, by an object reference, a
+    parameter reference, or one it defines; and the properties it gives a value."""
     links: dict[str, str | None] = {}
+    values: set[str] = set()
     for _, part in _held_by(entry.mutations):
-        link = part.as_link
+        link, value = part.as_link, part.as_property
         if link.as_schema() is not None:
             for _, verb in _held_by(link.mutations):
                 links[link.name.get()] = verb.set.reference.symbol.get()
-    return links
+            continue
+        values.update(value.name.get() for _, verb in _held_by(value.mutations) if verb.set.as_schema() is not None)
+    return links, values
 
 
-def _placed(store: Any, pattern: Any) -> None:
-    """Refuses an upsert's symbol given an owned schema that its clause writes without its owning entry, or with more
-    than one, and symbols whose owners own each other, none placed by a singleton or a reference: an upsert finds or
+def _placed(store: Any, pattern: Any, shown: set[str]) -> None:
+    """Refuses an upsert's symbol given an owned schema that its clause writes without its owning entry, with more
+    than one, or with one that leaves a key open, and symbols whose owners own each other, none placed by a singleton or a reference: an upsert finds or
     creates an owned object through its owning entry, written in the same clause, its owner itself placed by the rule
-    ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design))."""
-    owning = _owning(store, pattern)
+    ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). A symbol `shown` bound by a term before it, which the upsert finds and never
+    creates, is not checked, and places what it owns."""
+    owning = {name: owners for name, owners in _owning(store, pattern).items() if name not in shown}
     for name, owners in owning.items():
         if len(owners) != 1:
             schema = store.name_of(pattern.symbols[name].schema)
             written = "without its owning entry" if not owners else f"with {len(owners)} owning entries"
             raise ValueError(f"symbol {name!r} of an upsert, a {schema!r}, is written {written}: an upsert finds or "
                              "creates an owned object through its one owning entry, written in the same clause")
+        (_, open_keys), = owners
+        if open_keys:
+            schema = store.name_of(pattern.symbols[name].schema)
+            keys = ", ".join(repr(key) for key in open_keys)
+            raise ValueError(f"symbol {name!r} of an upsert, a {schema!r}, is written with its owning entry leaving "
+                             f"{keys} open: an owning entry gives every key, so that the upsert finds what it created")
     for name in owning:
         chain = [name]
-        owner = owning[name][0]
+        owner = owning[name][0][0]
         while owner in owning:  # an owner placed by a singleton, a reference or an object reference ends it
             if owner in chain:
                 cycle = ", ".join(repr(symbol) for symbol in chain[chain.index(owner):])
                 raise ValueError(f"symbols {cycle} of an upsert own each other: an owned object's chain of owners starts "
                                  "from a singleton, a symbol given a reference or an object reference")
             chain.append(owner)
-            owner = owning[owner][0]
+            owner = owning[owner][0][0]
 
 
 def _in_order(store: Any, pattern: Any, frame: Mapping[str, Any]) -> list[str]:
@@ -1248,7 +1282,7 @@ def _in_order(store: Any, pattern: Any, frame: Mapping[str, Any]) -> list[str]:
     waiting = [name for name in pattern.symbols if name not in frame]
     ordered = []
     while waiting:
-        name = next(name for name in waiting if not any(owner in waiting for owner in owning.get(name, [])))
+        name = next(name for name in waiting if not any(owner in waiting for owner, _ in owning.get(name, [])))
         waiting.remove(name)
         ordered.append(name)
     return ordered
@@ -1618,7 +1652,7 @@ class Interpreter(abc.ABC):
         made: list[_Frame] = []
         try:
             if root is not None:
-                _check(self.store, root, set())
+                _check(self.store, root, set(), set())
             run = _Run(transaction, True, None)
             made = [_Frame()] if root is None else self._run(root, [_Frame()], ("mutations", 0, _kind(self.store, root)),
                                                             run)
@@ -1742,7 +1776,8 @@ class Interpreter(abc.ABC):
         if frame.errors or not remainder.at:  # annotated, given back as it is; or nothing to execute
             return [frame]
         term = _term_at(remainder.transaction, remainder.at)
-        _check(self.store, term, set(frame))
+        shown = set(frame) & _listed_before(self.store, _ancestors(remainder.transaction, remainder.at))  # not an input frame's alone
+        _check(self.store, term, set(frame), shown)
         run = _Run(remainder.transaction, write, scope)
         made = self._run(term, [frame], remainder.at, run)
         return made + run.halted + run.failed

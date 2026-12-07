@@ -1958,15 +1958,11 @@ class FromPlain:
 
     def Value(self, schema: Schemas.OfAny.Data, plain: PlainData) -> Any:
         """A standalone value, read from the plain form `ToPlain(store).Value` writes and built through the store's
-        builder of its schema, which the store registers; a scalar as itself."""
+        builder of its schema, whether or not the store registers it by name, so that what the writer writes, the
+        reader reads ([CAP-333: any value built-in serialization writes, it reads](mbse:mbse-basis/docs/capabilities/README.md#CAP-333)); a scalar as itself."""
         schema = Proxies._deref(schema)  # a path names its schema
         decoded = _decode(schema, plain, (), self._store)
         if isinstance(decoded, (_Record, _Elements)):
-            try:
-                name = self._store.name_of(decoded.schema)
-            except LookupError:
-                raise TypeError("a standalone value is built through the store's builder of its schema, which the store "
-                                "registers; this one is not registered") from None
-            decoded = _Assigned(name, decoded, self._store)
+            decoded = _Assigned(decoded.schema, decoded, self._store)  # built by its schema, which may have no name
         return decoded.make() if isinstance(decoded, _Assigned) else decoded
 

@@ -40,9 +40,11 @@ reading one executes it, in the store given.
    - Python: [PLN-06: Reading a document executes it](mbse:mbse-schemas/python3/tests/05_Plain.ipynb#PLN-06) · TypeScript: [PLN-06: Reading a document executes it](mbse:mbse-schemas/typescript5/tests/05_Plain.ipynb#PLN-06)
 3. **Any schema, not just objects.** `ToPlain` and `FromPlain` dispatch on the schema's kind, and have per-kind entry
    points; a standalone value (a value object, a union value, a container, a value of any schema) is written nested,
-   as a property holding it writes it.
+   as a property holding it writes it, and read back through its schema's builder, whether or not the store registers
+   that schema by name.
    - Python: [T06.8: Any schema, not just objects](mbse:mbse-schemas/python3/tutorials/06_Saving_And_Loading.ipynb#T06.8) · TypeScript: [T06.8: Any schema, not just objects](mbse:mbse-schemas/typescript5/tutorials/06_Saving_And_Loading.ipynb#T06.8)
    - Python: [PLN-18: A standalone value is written nested](mbse:mbse-schemas/python3/tests/05_Plain.ipynb#PLN-18) · TypeScript: [PLN-18: A standalone value is written nested](mbse:mbse-schemas/typescript5/tests/05_Plain.ipynb#PLN-18)
+   - Python: [PLN-20: A standalone value of a schema with no name read back](mbse:mbse-schemas/python3/tests/05_Plain.ipynb#PLN-20) · TypeScript: [PLN-20: A standalone value of a schema with no name read back](mbse:mbse-schemas/typescript5/tests/05_Plain.ipynb#PLN-20)
 4. **JSON and YAML.** *Why*: JSON for machines, YAML for people, with the same values. *How*: `JSON.ToJSON(store)` and
    `JSON.FromJSON(store)`, `YAML.ToYAML(store)` and `YAML.FromYAML(store)`, mirror `Plain` exactly, `.Reachable`
    included; `JSON.dumps` and `JSON.loads` (and YAML's) write and read plain data.

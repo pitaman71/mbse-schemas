@@ -152,7 +152,7 @@ def _proxy(durable: Any, life: _Life) -> Any:
     if isinstance(durable, _ContainerData):
         made.__dict__.update(durable.__dict__)
     else:
-        for name in cls.__slots__:
+        for name in (name for klass in cls.__mro__ for name in klass.__dict__.get("__slots__", ())):
             if name not in ("__weakref__", "_durable", "_life"):
                 object.__setattr__(made, name, _get(durable, name))
     object.__setattr__(made, "_durable", durable)
@@ -1956,6 +1956,64 @@ class _RecordData(_Lived):
 
     def as_adjacencies(self, cb: Any) -> _RecordData:
         return self  # a value object has none
+
+
+_OWN_VALUES = _RecordData.__dict__["_own_values"]  # the slot that holds a value object's own values
+
+
+class _Deferred(_RecordData):
+    """A value object built only where it is first read, privately ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): a frame's journal
+    ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), which `_deferred` makes and `_defer` places. Its values are those of the value `make`
+    builds, held by nothing, the first time anything reads them; until then, nothing is built, and it shows only its
+    schema."""
+
+    __slots__ = ("_make",)
+
+    def __init__(self, schema: Any, make: Callable[[], Any]):
+        super().__init__(schema, {})
+        object.__setattr__(self, "_make", make)
+
+    @property  # type: ignore[override]
+    def _own_values(self) -> dict[str, Any]:
+        make = object.__getattribute__(self, "_make")
+        if make is not None:
+            object.__setattr__(self, "_make", None)
+            _OWN_VALUES.__set__(self, _OWN_VALUES.__get__(_durable(make())))
+        return _OWN_VALUES.__get__(self)
+
+    @_own_values.setter
+    def _own_values(self, values: dict[str, Any]) -> None:
+        _OWN_VALUES.__set__(self, values)
+
+
+def _deferred(schema: Any, make: Callable[[], Any]) -> _RecordData:
+    """A value object of `schema` that `make` builds only where it is first read (`_Deferred`, CAP-334)."""
+    return _Deferred(schema, make)
+
+
+def _unbuilt(value: Any) -> Callable[[], Any] | None:
+    """What builds `value`, a value object `_deferred` made, where it is not built yet; else None."""
+    value = _durable(value)
+    return object.__getattribute__(value, "_make") if isinstance(value, _Deferred) else None
+
+
+def _defer(holder: Any, name: str, schema: Any, make: Callable[[], Any]) -> None:
+    """Places in `holder`, a value object held by nothing, as the value of its property `name`, one of `schema` that
+    `make` builds only where it is first read (`_Deferred`, CAP-334), first among its values."""
+    holder = _durable(holder)
+    deferred = _Deferred(schema, make)
+    object.__setattr__(deferred, "_owner", holder)
+    values = _OWN_VALUES.__get__(holder)
+    rest = dict(values)
+    values.clear()
+    values[name] = deferred
+    values.update(rest)
+
+
+def _pending(holder: Any, name: str) -> bool:
+    """Whether the value of `holder`'s property `name` is not built yet (`_defer`, CAP-334): it is built where it is
+    first read."""
+    return _unbuilt(_OWN_VALUES.__get__(_durable(holder)).get(name)) is not None
 
 
 def _member(owner: Any, name: str) -> Any:

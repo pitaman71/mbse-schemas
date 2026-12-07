@@ -209,6 +209,7 @@ def _frame(store: Any, frame: Mapping[str, Any]) -> Any:
     from . import Changes, Transactions
 
     journal = frame.journal if isinstance(frame, Transactions._Frame) else None
+    unbuilt = Proxies._unbuilt(journal) is not None  # placed by `of`, built where it is first read (CAP-334)
     errors = [(error.subterm, error.kind, error.message) for error in getattr(frame, "errors", ())]
     symbols: dict[str, Any] = {}
     for name, target in dict.items(frame) if isinstance(frame, dict) else frame.items():
@@ -222,7 +223,8 @@ def _frame(store: Any, frame: Mapping[str, Any]) -> Any:
     terminal = getattr(frame, "terminal", False)
 
     def written(f: Any) -> Any:
-        f.journal(journal)
+        if not unbuilt:
+            f.journal(journal)
         if errors:
             f.errors([lambda x, e=error: x.as_object(lambda r: r.subterm(e[0]).kind(e[1]).message(e[2]))
                       for error in errors])
@@ -265,7 +267,13 @@ def of(store: Any, x: Any) -> Any:
     `txn.exec` gives for each frame. It gives no `References.OfParameter`, since a parameter is not an object that a
     store holds: a parameter reference is built by its name, `store.References.OfParameter(lambda p: p.name(...))`."""
     if isinstance(x, Mapping):
-        return store.References.OfFrame(_frame(store, x))
+        from . import Transactions
+
+        make = Proxies._unbuilt(x.journal) if isinstance(x, Transactions._Frame) else None
+        value = store.References.OfFrame(_frame(store, x))
+        if make is not None:  # its journal, built where it is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))
+            Proxies._defer(value, "journal", store.registered("Changes.Transaction"), make)
+        return value
     if isinstance(x, Proxies._Entry):
         return store.References.OfEntry(_entry(store, x))
     return store.References.OfObject(_object(store, x))

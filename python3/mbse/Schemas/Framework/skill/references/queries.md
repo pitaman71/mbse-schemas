@@ -80,8 +80,10 @@ referenced or changed, those of the term that made it and of the terms before it
 `Changes`' verbs: each property a clause names set to the value it holds, or cleared where it holds none, each relation
 entry it names that is held inserted with its properties, and each one it removes, or a map finds absent, removed,
 read or written alike; then what an include on its path adds, less what an exclude takes out (above). The schema
-is not consulted for more. A frame's journal is not what commits: a transaction's
-writes accumulate in its layer's own transaction, which commits them. A symbol that binds a
+is not consulted for more. The state a journal holds is read as the frame is given back, but the journal is built
+only where it is read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), so that a caller that reads only a stream's outcome
+pays nothing for journals, and one read later is the same, whatever was written since. A frame's journal is not what
+commits: a transaction's writes accumulate in its layer's own transaction, which commits them. A symbol that binds a
 counted object is refused (`LookupError`) and left out of the journal, though the frame still lists it. To read more
 of an object, name it in an include, or read the store within a transaction: from a singleton, or by giving its
 reference to a symbol. A
@@ -89,6 +91,7 @@ transaction can be built first, with `store.Mutations.OfTransaction(...)`, then 
 ([Saving, loading and exchanging data](serialization.md)).
 
 - Python: [EXE-09: A frame is its journal](mbse:mbse-schemas/python3/tests/38_Exec.ipynb#EXE-09) · TypeScript: [EXE-09: A frame is its journal](mbse:mbse-schemas/typescript5/tests/38_Exec.ipynb#EXE-09)
+- Python: [TRD-10: A frame's journal built only where it is read](mbse:mbse-schemas/python3/tests/41_Transduce.ipynb#TRD-10) · TypeScript: [TRD-10: A frame's journal built only where it is read](mbse:mbse-schemas/typescript5/tests/41_Transduce.ipynb#TRD-10)
 
 ## Patterns
 

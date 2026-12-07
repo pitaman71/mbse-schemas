@@ -157,12 +157,13 @@ function frameOf(store: any, frame: Map<string, unknown>): Callback {
     }
   }
   const given = frame instanceof Transactions._Frame ? frame.journal : null;
+  const unbuilt = Proxies._unbuilt(given) !== null; // placed by `of`, built where it is first read (CAP-334)
   const journal = given ?? Plain.FromPlain(store)(store.registered("Changes.Transaction"),
     new Map([["symbols", symbols]]));
   const [scope, remainder] = frame instanceof Transactions._Frame ? [frame.scope, frame.remainder] : [null, null];
   const terminal = frame instanceof Transactions._Frame && frame.terminal;
   return (f: any) => {
-    f.journal(journal);
+    if (!unbuilt) f.journal(journal);
     if (errors.length > 0) {
       f.errors(errors.map(([subterm, kind, message]) => (x: any) =>
         x.as_object((r: any) => r.subterm(subterm).kind(kind).message(message))));
@@ -266,7 +267,14 @@ export function implied(store: any, pathPlain: unknown): any {
  * for each frame. It gives no `References.OfParameter`, since a parameter is not an object that a store holds: a
  * parameter reference is built by its name, `store.References.OfParameter((p: any) => p.name(...))`. */
 export function of(store: any, x: unknown): any {
-  if (x instanceof Map) return store.References.OfFrame(frameOf(store, x));
+  if (x instanceof Map) {
+    const make = x instanceof Transactions._Frame ? Proxies._unbuilt(x.journal) : null;
+    const value = store.References.OfFrame(frameOf(store, x));
+    if (make !== null) { // its journal, built where it is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))
+      Proxies._defer(value, "journal", store.registered("Changes.Transaction"), make);
+    }
+    return value;
+  }
   const inner = Proxies._innerOf(x);
   if (inner instanceof Proxies._internals._Entry) return store.References.OfEntry(entryOf(store, inner));
   return store.References.OfObject(object(store, x));

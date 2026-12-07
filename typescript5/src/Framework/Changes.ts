@@ -613,9 +613,11 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
   return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain as Plain.PlainData);
 }
 
-/** A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)): a `Changes.Transaction`, a value of the store
- * whose schemas `interpreter` reads by, with no id, of the state a frame's path's clauses reference, read through the
- * interpreter's hooks (`schema_of`, `value`, `link`, `given`), as `gather` reads what changed:
+/** A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)), as the plain form of a `Changes.Transaction` of the store whose
+ * schemas `interpreter` reads by, with no id: read now, and built into a value only where it is read
+ * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), by the frame that holds it, so that what is built then is what would have been built now.
+ * It holds the state a frame's path's clauses reference, read through the interpreter's hooks (`schema_of`, `value`,
+ * `link`, `given`), as `gather` reads what changed:
  *
  * - `bound`: each of the frame's symbols, `[target, reference]`, the object it binds and what `interpreter.given` gives
  *   for it: a `References.OfObject`; a schema object as itself; or a `Transactions.Refused`, a counted object or one
@@ -636,7 +638,7 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
  * carries; each the same entry once, carrying what each time it is given carries. Then each property, set to the value
  * it holds, or cleared where it holds none. */
 export function state(interpreter: any, bound: Map<string, [any, any]>, properties: Iterable<[string, string]>,
-  entries: Iterable<[string, string, any, Iterable<string>]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): any {
+  entries: Iterable<[string, string, any, Iterable<string>]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): PlainMap {
   const store = interpreter.store;
   const keyOf = (x: unknown): string => JSON.stringify(Proxies._link_key(x));
   const symbols: PlainMap = new Map();
@@ -727,8 +729,7 @@ export function state(interpreter: any, bound: Map<string, [any, any]>, properti
       ? new Map([["set", new Map<string, unknown>([["holder", symbol], ["name", name], ["value", plain]])]])
       : new Map([["clear", new Map([["holder", symbol], ["name", name]])]])]]));
   }
-  const plain = new Map<string, unknown>([["symbols", symbols], ["changes", changes]]);
-  return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain as Plain.PlainData);
+  return new Map<string, Plain.PlainData>([["symbols", symbols], ["changes", changes as Plain.PlainData]]);
 }
 
 /** A frame's bindings, read from its journal (CAP-318): each symbol's reference, by its name. */

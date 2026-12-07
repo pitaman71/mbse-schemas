@@ -2430,6 +2430,62 @@ function isRecordData(value: unknown): boolean {
   return innerOf(value) instanceof _RecordData;
 }
 
+/** A value object built only where it is first read, privately ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): a frame's journal
+ * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), which `_deferred` makes and `_defer` places. Its values are those of the value `make`
+ * builds, held by nothing, the first time anything reads them; until then, nothing is built, and it shows only its
+ * schema. */
+class _Deferred extends _RecordData {
+  _make: (() => unknown) | null;
+
+  constructor(schema: RecordSchema, make: () => unknown) {
+    super(schema, new Map());
+    this._make = make;
+    let values: Values = this._ownValues;
+    Object.defineProperty(this, "_ownValues", {
+      get: (): Values => {
+        const pending = this._make;
+        if (pending !== null) {
+          this._make = null;
+          values = innerOf(_durable(pending()))._ownValues;
+        }
+        return values;
+      },
+      enumerable: true,
+    });
+  }
+}
+
+/** A value object of `schema` that `make` builds only where it is first read (`_Deferred`, CAP-334). */
+export function _deferred(schema: RecordSchema, make: () => unknown): any {
+  const deferred = new _Deferred(schema, make);
+  return shell(deferred, (spec) => deferred._call(spec));
+}
+
+/** What builds `value`, a value object `_deferred` made, where it is not built yet; else null. */
+export function _unbuilt(value: unknown): (() => unknown) | null {
+  const inner = innerOf(_durable(value));
+  return inner instanceof _Deferred ? inner._make : null;
+}
+
+/** Places in `holder`, a value object held by nothing, as the value of its property `name`, one of `schema` that `make`
+ * builds only where it is first read (`_Deferred`, CAP-334), first among its values. */
+export function _defer(holder: unknown, name: string, schema: RecordSchema, make: () => unknown): void {
+  const state: _RecordData = innerOf(_durable(holder));
+  const deferred = _deferred(schema, make);
+  innerOf(deferred)._owner = state._proxy;
+  const values = state._ownValues;
+  const rest = [...values];
+  values.clear();
+  values.set(name, deferred);
+  for (const [key, value] of rest) values.set(key, value);
+}
+
+/** Whether the value of `holder`'s property `name` is not built yet (`_defer`, CAP-334): it is built where it is first
+ * read. */
+export function _pending(holder: unknown, name: string): boolean {
+  return _unbuilt((innerOf(_durable(holder)) as _RecordData)._ownValues.get(name)) !== null;
+}
+
 /** A data instance's or a value object's member, read-only: a property, or a union's branch or an intersection's part,
  * the visitor of its schema's kind; a flat intersection's part's property, as its own; or an adjacency. */
 function member(owner: unknown, name: string): unknown {

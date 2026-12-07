@@ -612,14 +612,11 @@ export function state(interpreter: any, bound: Map<string, [any, any]>, properti
   const keyOf = (x: unknown): string => JSON.stringify(Proxies._link_key(x));
   const symbols = new Map<string, Writer>();
   const named = new Map<string, string>(); // the symbol that binds an object, by the object
-  /** What `interpreter.given` gives for an object, as a `References.OfObject`: a schema object by its reference from
-   * the root module, a `References.OfSchema`. A reference is named by its path alone, a `References.OfObject`, as a
-   * frame's journal has always named one, a refinement's (a `References.OfSchema` kept unresolved) among them. */
-  const given = (reference: any): unknown => {
-    if (!Transactions._isReference(store, reference)) return schemaReference(store, reference);
-    if (reference.as_schema() === store.registered("References.OfObject")) return reference;
-    return store.References.OfObject((r: any) => r.path(object(reference.path)));
-  };
+  /** What `interpreter.given` gives for an object, as a `References.OfObject`: a reference as itself, a refinement's (a
+   * `References.OfSchema` kept unresolved) keeping its schema, which serialization marks; a schema object by its
+   * reference from the root module, a `References.OfSchema`. */
+  const given = (reference: any): unknown => Transactions._isReference(store, reference)
+    ? reference : schemaReference(store, reference);
   for (const [name, [target, reference]] of bound) {
     if (reference instanceof Transactions.Refused) continue;
     // a schema object, no data; or a reference kept unresolved, what it designates the layer not holding

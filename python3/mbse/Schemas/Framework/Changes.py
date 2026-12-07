@@ -592,15 +592,10 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
     named: dict[Any, str] = {}  # the symbol that binds an object, by the object
 
     def given(reference: Any) -> Any:
-        """What `interpreter.given` gives for an object, as a `References.OfObject`: a schema object by its reference
-        from the root module, a `References.OfSchema`. A reference is named by its path alone, a `References.OfObject`,
-        as a frame's journal has always named one, a refinement's (a `References.OfSchema` kept unresolved) among
-        them."""
-        if not Transactions._is_reference(store, reference):
-            return _schema_reference(store, reference)
-        if reference.as_schema() is store.registered("References.OfObject"):
-            return reference
-        return store.References.OfObject(lambda r: r.path(_object(reference.path)))
+        """What `interpreter.given` gives for an object, as a `References.OfObject`: a reference as itself, a
+        refinement's (a `References.OfSchema` kept unresolved) keeping its schema, which serialization marks; a schema
+        object by its reference from the root module, a `References.OfSchema`."""
+        return reference if Transactions._is_reference(store, reference) else _schema_reference(store, reference)
 
     for name, (target, reference) in bound.items():
         if isinstance(reference, Transactions.Refused):

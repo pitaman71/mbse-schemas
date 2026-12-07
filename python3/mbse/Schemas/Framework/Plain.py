@@ -1963,6 +1963,6 @@ class FromPlain:
         schema = Proxies._deref(schema)  # a path names its schema
         decoded = _decode(schema, plain, (), self._store)
         if isinstance(decoded, (_Record, _Elements)):
-            decoded = _Assigned(decoded.schema, decoded, self._store)  # built by its schema, which may have no name
+            decoded = _Assigned(decoded.schema, decoded, self._store)  # built through its schema's builder; the schema may have no name
         return decoded.make() if isinstance(decoded, _Assigned) else decoded
 

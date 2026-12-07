@@ -80,9 +80,9 @@ referenced or changed, those of the term that made it and of the terms before it
 `Changes`' verbs: each property a clause names set to the value it holds, or cleared where it holds none, each relation
 entry it names that is held inserted with its properties, and each one it removes, or a map finds absent, removed,
 read or written alike; then what an include on its path adds, less what an exclude takes out (above). The schema
-is not consulted for more. The state a journal holds is read as the frame is given back, but the journal is built
-only where it is read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), so that a caller that reads only a stream's outcome
-pays nothing for journals, and one read later is the same, whatever was written since. A frame's journal is not what
+is not consulted for more. The interpreter reads the state that a journal holds when it gives the frame back, and
+builds the journal only when code reads it ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). A caller that reads only a stream's outcome
+therefore builds no journal, and a journal read later holds the state as it was when the frame was given back. A frame's journal is not what
 commits: a transaction's writes accumulate in its layer's own transaction, which commits them. A symbol that binds a
 counted object is refused (`LookupError`) and left out of the journal, though the frame still lists it. To read more
 of an object, name it in an include, or read the store within a transaction: from a singleton, or by giving its

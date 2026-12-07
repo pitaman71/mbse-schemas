@@ -157,7 +157,7 @@ function frameOf(store: any, frame: Map<string, unknown>): Callback {
     }
   }
   const given = frame instanceof Transactions._Frame ? frame.journal : null;
-  const unbuilt = Proxies._unbuilt(given) !== null; // placed by `of`, built where it is first read (CAP-334)
+  const unbuilt = Proxies._unbuilt(given) !== null; // the journal is not built yet: `of` places it unbuilt (CAP-334)
   const journal = given ?? Plain.FromPlain(store)(store.registered("Changes.Transaction"),
     new Map([["symbols", symbols]]));
   const [scope, remainder] = frame instanceof Transactions._Frame ? [frame.scope, frame.remainder] : [null, null];
@@ -270,7 +270,7 @@ export function of(store: any, x: unknown): any {
   if (x instanceof Map) {
     const make = x instanceof Transactions._Frame ? Proxies._unbuilt(x.journal) : null;
     const value = store.References.OfFrame(frameOf(store, x));
-    if (make !== null) { // its journal, built where it is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))
+    if (make !== null) { // the frame's journal is built when it is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))
       Proxies._defer(value, "journal", store.registered("Changes.Transaction"), make);
     }
     return value;

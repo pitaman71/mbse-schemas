@@ -209,7 +209,7 @@ def _frame(store: Any, frame: Mapping[str, Any]) -> Any:
     from . import Changes, Transactions
 
     journal = frame.journal if isinstance(frame, Transactions._Frame) else None
-    unbuilt = Proxies._unbuilt(journal) is not None  # placed by `of`, built where it is first read (CAP-334)
+    unbuilt = Proxies._unbuilt(journal) is not None  # the journal is not built yet: `of` places it unbuilt (CAP-334)
     errors = [(error.subterm, error.kind, error.message) for error in getattr(frame, "errors", ())]
     symbols: dict[str, Any] = {}
     for name, target in dict.items(frame) if isinstance(frame, dict) else frame.items():
@@ -271,7 +271,7 @@ def of(store: Any, x: Any) -> Any:
 
         make = Proxies._unbuilt(x.journal) if isinstance(x, Transactions._Frame) else None
         value = store.References.OfFrame(_frame(store, x))
-        if make is not None:  # its journal, built where it is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))
+        if make is not None:  # the frame's journal is built when it is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))
             Proxies._defer(value, "journal", store.registered("Changes.Transaction"), make)
         return value
     if isinstance(x, Proxies._Entry):

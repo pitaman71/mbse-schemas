@@ -884,8 +884,8 @@ def _is_reference(store: Any, value: Any) -> bool:
 
 
 def _identified(store: Any, journal: Any, uid: str) -> Any:
-    """A frame's journal, a `Changes.Transaction`, with its id `uid`: one not built yet, as it is built
-    ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))."""
+    """A frame's journal, a `Changes.Transaction`, with its id `uid`. A journal that is not built yet is given its id
+    when it is built ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334))."""
     make = Proxies._unbuilt(journal)
     if make is not None:
         return Proxies._deferred(journal.as_schema(), lambda: _identified(store, make(), uid))
@@ -1759,8 +1759,9 @@ class Interpreter(abc.ABC):
         """The frames a transaction gives back, made within it, each its journal (CAP-318, `_Frame`): its symbols, each
         bound object by its reference (CAP-315, `given`), a counted one left out and refused; and the state its path's
         clauses reference (`_referenced`), read through the layer's hooks and written in the journal language
-        (`Changes.state`), now, its journal built of it only where it is read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). Its bindings are read
-        from its journal's symbols alone; each carries `scope`, and its remainder where it halted."""
+        (`Changes._state_plain`) when the frame is given back. The journal is built from that plain form when it is
+        first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). The frame's bindings are read from a journal of its symbols
+        alone. Each frame carries `scope`, and its remainder where it halted."""
         from . import Changes
 
         store = self.store
@@ -1769,8 +1770,8 @@ class Interpreter(abc.ABC):
         for frame in frames:
             references = {symbol: self.given(target) for symbol, target in dict.items(frame)}
             properties, entries, removed = self._referenced(frame, references)
-            plain = Changes.state(self, {symbol: (dict.__getitem__(frame, symbol), reference)
-                                         for symbol, reference in references.items()}, properties, entries, removed)
+            plain = Changes._state_plain(self, {symbol: (dict.__getitem__(frame, symbol), reference)
+                                               for symbol, reference in references.items()}, properties, entries, removed)
             bound = Changes._bindings(Plain.FromPlain(store)(schema, {"symbols": plain["symbols"]}))
             journal = Proxies._deferred(schema, lambda plain=plain: Plain.FromPlain(store)(schema, plain))
             given.append(_Frame({symbol: bound.get(symbol, reference) for symbol, reference in references.items()},

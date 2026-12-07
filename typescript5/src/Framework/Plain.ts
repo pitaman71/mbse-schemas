@@ -2087,7 +2087,7 @@ export function FromPlain(store: Visitors.OfStore): FromPlainCall {
   const Value = (schema: unknown, plain: unknown): unknown => {
     let decoded = decode(schema as Schemas.OfAny.Data, plain, [], store);
     if (decoded instanceof DecodedRecord || decoded instanceof DecodedElements) {
-      decoded = new Assigned(decoded.schema, decoded, store); // built by its schema, which may have no name (CAP-333)
+      decoded = new Assigned(decoded.schema, decoded, store); // built through its schema's builder; the schema may have no name (CAP-333)
     }
     return decoded instanceof Assigned ? decoded.make() : decoded;
   };

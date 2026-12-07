@@ -613,11 +613,19 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
   return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain as Plain.PlainData);
 }
 
-/** A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)), as the plain form of a `Changes.Transaction` of the store whose
- * schemas `interpreter` reads by, with no id: read now, and built into a value only where it is read
- * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), by the frame that holds it, so that what is built then is what would have been built now.
- * It holds the state a frame's path's clauses reference, read through the interpreter's hooks (`schema_of`, `value`,
- * `link`, `given`), as `gather` reads what changed:
+/** A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)): a `Changes.Transaction` with no id, a value of the store whose schemas
+ * `interpreter` reads by, built from the plain form that `_statePlain` reads. */
+export function state(interpreter: any, bound: Map<string, [any, any]>, properties: Iterable<[string, string]>,
+  entries: Iterable<[string, string, any, Iterable<string>]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): any {
+  const store = interpreter.store;
+  return Plain.FromPlain(store)(store.registered("Changes.Transaction"),
+    _statePlain(interpreter, bound, properties, entries, removed));
+}
+
+/** A frame's journal, as the plain form of a `Changes.Transaction` with no id. The interpreter reads this plain form when
+ * it gives the frame back, and builds the journal from it when the journal is first read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), so that the
+ * journal is the value that `state` would have built when the frame was given back. It holds the state a frame's path's clauses reference, read through the interpreter's hooks
+ * (`schema_of`, `value`, `link`, `given`), as `gather` reads what changed:
  *
  * - `bound`: each of the frame's symbols, `[target, reference]`, the object it binds and what `interpreter.given` gives
  *   for it: a `References.OfObject`; a schema object as itself; or a `Transactions.Refused`, a counted object or one
@@ -637,7 +645,7 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
  * counted object by its value, a parameter reference as itself (CAP-312), with each property it holds of those it
  * carries; each the same entry once, carrying what each time it is given carries. Then each property, set to the value
  * it holds, or cleared where it holds none. */
-export function state(interpreter: any, bound: Map<string, [any, any]>, properties: Iterable<[string, string]>,
+export function _statePlain(interpreter: any, bound: Map<string, [any, any]>, properties: Iterable<[string, string]>,
   entries: Iterable<[string, string, any, Iterable<string>]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): PlainMap {
   const store = interpreter.store;
   const keyOf = (x: unknown): string => JSON.stringify(Proxies._link_key(x));

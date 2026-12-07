@@ -1145,8 +1145,8 @@ export function _mapping(value: unknown): [unknown, unknown][] | null {
   return prototype === Object.prototype || prototype === null ? Object.entries(value as object) : null;
 }
 
-/** Whether `value` is a host map (by index) or iterable (by position), a shorthand for a container holding its
- * elements. */
+/** Whether `value` is a host map or a host iterable, which a builder takes as a container that holds its elements: a
+ * map's elements by index, and an iterable's elements by position. */
 function hostContainer(value: unknown): boolean {
   return _mapping(value) !== null || (isIterable(value) && typeof value !== "string" && !isBytes(value));
 }
@@ -1389,7 +1389,7 @@ function makeScalar(values: Values, name: string, schema: unknown, writable: boo
 
 /** Refuses a scalar written as a value of a restricted `OfAny` whose host type is not exactly that of one of its scalar
  * schemas ("`OfAny` returns", [CAP-157: values of any schema, restricted or not](mbse:mbse-basis/docs/capabilities/CAP-157.md#decided)): a bool is not an int. Unrestricted, it refuses
- * what is not a scalar, which carries no schema, rather than hold what every reader sees as nothing
+ * a host value that is not a scalar, since such a value carries no schema and every reader would read it as absent
  * ([CAP-332: a list given to a value of any schema is kept](mbse:mbse-basis/docs/capabilities/README.md#CAP-332)). */
 function restrictedScalar(restriction: Schemas.OfAny.Value | null, value: unknown, label: string): void {
   if (restriction === null || value === null || value === undefined) return;
@@ -1728,8 +1728,8 @@ class _Any {
     }
     if (this._any !== null && (isRecordData(value) || isRecordBuilder(value) || isContaining(value))) {
       this._ofAny(innerOf(value)._schema.constructor, value);
-    } else if (this._any !== null && hostContainer(value)) { // of the one container schema its restriction allows (CAP-332)
-      this._type = this._only(Schemas.OfContainer.Data) ?? this._any; // else refused as a scalar
+    } else if (this._any !== null && hostContainer(value)) { // a container of the one container schema the restriction allows (CAP-332)
+      this._type = this._only(Schemas.OfContainer.Data) ?? this._any; // otherwise the scalar visitor refuses the value
     }
     const held = this._type;
     if (held instanceof Schemas.OfUnion.Data && held.flat
@@ -2431,9 +2431,9 @@ function isRecordData(value: unknown): boolean {
 }
 
 /** A value object built only where it is first read, privately ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): a frame's journal
- * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), which `_deferred` makes and `_defer` places. Its values are those of the value `make`
- * builds, held by nothing, the first time anything reads them; until then, nothing is built, and it shows only its
- * schema. */
+ * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), which `_deferred` makes and `_defer` places. Its values are the values of the value
+ * that `make` builds the first time that anything reads them, and nothing holds that value. Until then, nothing is
+ * built, and the value object shows only its schema. */
 class _Deferred extends _RecordData {
   _make: (() => unknown) | null;
 
@@ -2461,7 +2461,7 @@ export function _deferred(schema: RecordSchema, make: () => unknown): any {
   return shell(deferred, (spec) => deferred._call(spec));
 }
 
-/** What builds `value`, a value object `_deferred` made, where it is not built yet; else null. */
+/** The function that builds `value`, a value object that `_deferred` made, where `value` is not built yet; else null. */
 export function _unbuilt(value: unknown): (() => unknown) | null {
   const inner = innerOf(_durable(value));
   return inner instanceof _Deferred ? inner._make : null;
@@ -2480,8 +2480,8 @@ export function _defer(holder: unknown, name: string, schema: RecordSchema, make
   for (const [key, value] of rest) values.set(key, value);
 }
 
-/** Whether the value of `holder`'s property `name` is not built yet (`_defer`, CAP-334): it is built where it is first
- * read. */
+/** Whether the value of `holder`'s property `name` is not built yet (`_defer`, CAP-334). The value is built when it is
+ * first read. */
 export function _pending(holder: unknown, name: string): boolean {
   return _unbuilt((innerOf(_durable(holder)) as _RecordData)._ownValues.get(name)) !== null;
 }

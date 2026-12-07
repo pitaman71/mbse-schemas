@@ -1097,8 +1097,8 @@ class _Scalar(_Dunders):
 def _restricted_scalar(restriction: Any, value: Any, label: str) -> None:
     """Refuses a scalar written as a value of a restricted `OfAny` whose host type is not exactly that of one of its
     scalar schemas ("`OfAny` returns", [CAP-157: values of any schema, restricted or not](mbse:mbse-basis/docs/capabilities/CAP-157.md#decided)): a bool is not an int. Unrestricted, it
-    refuses what is not a scalar, which carries no schema, rather than hold what every reader sees as nothing
-    ([CAP-332: a list given to a value of any schema is kept](mbse:mbse-basis/docs/capabilities/README.md#CAP-332))."""
+    refuses a host value that is not a scalar, since such a value carries no schema and every reader would read it as
+    absent ([CAP-332: a list given to a value of any schema is kept](mbse:mbse-basis/docs/capabilities/README.md#CAP-332))."""
     if restriction is None or value is None:
         return
     if not restriction.schemas:
@@ -1391,8 +1391,8 @@ class _Any(_Unassignable):
             return
         if self._any is not None and isinstance(value, (_RecordData, _RecordBuilder, _Containing)):
             self._of_any(type(value._schema), value)
-        elif self._any is not None and _host_container(value):  # of the one container schema its restriction allows (CAP-332)
-            self._type = self._only(Schemas.OfContainer.Data) or self._any  # else refused as a scalar
+        elif self._any is not None and _host_container(value):  # a container of the one container schema the restriction allows (CAP-332)
+            self._type = self._only(Schemas.OfContainer.Data) or self._any  # otherwise the scalar visitor refuses the value
         held = self._type
         if isinstance(held, Schemas.OfUnion.Data) and held.flat and not (
                 isinstance(value, (_RecordData, _RecordBuilder)) and value._schema is held):
@@ -1410,8 +1410,8 @@ class _Any(_Unassignable):
         self._values.pop(self._name, None)
 
 def _host_container(value: Any) -> bool:
-    """Whether `value` is a host map (by index) or iterable (by position), a shorthand for a container holding its
-    elements."""
+    """Whether `value` is a host map or a host iterable, which a builder takes as a container that holds its elements: a
+    map's elements by index, and an iterable's elements by position."""
     return isinstance(value, Mapping) or (isinstance(value, Iterable) and not isinstance(value, (str, bytes, _Containing)))
 
 
@@ -1963,9 +1963,9 @@ _OWN_VALUES = _RecordData.__dict__["_own_values"]  # the slot that holds a value
 
 class _Deferred(_RecordData):
     """A value object built only where it is first read, privately ([PRI-044: schema-governed data, else private bespoke structures](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-044)): a frame's journal
-    ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), which `_deferred` makes and `_defer` places. Its values are those of the value `make`
-    builds, held by nothing, the first time anything reads them; until then, nothing is built, and it shows only its
-    schema."""
+    ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)), which `_deferred` makes and `_defer` places. Its values are the values of the value
+    that `make` builds the first time that anything reads them, and nothing holds that value. Until then, nothing is
+    built, and the value object shows only its schema."""
 
     __slots__ = ("_make",)
 
@@ -1992,7 +1992,7 @@ def _deferred(schema: Any, make: Callable[[], Any]) -> _RecordData:
 
 
 def _unbuilt(value: Any) -> Callable[[], Any] | None:
-    """What builds `value`, a value object `_deferred` made, where it is not built yet; else None."""
+    """The function that builds `value`, a value object that `_deferred` made, where `value` is not built yet; else None."""
     value = _durable(value)
     return object.__getattribute__(value, "_make") if isinstance(value, _Deferred) else None
 
@@ -2011,8 +2011,8 @@ def _defer(holder: Any, name: str, schema: Any, make: Callable[[], Any]) -> None
 
 
 def _pending(holder: Any, name: str) -> bool:
-    """Whether the value of `holder`'s property `name` is not built yet (`_defer`, CAP-334): it is built where it is
-    first read."""
+    """Whether the value of `holder`'s property `name` is not built yet (`_defer`, CAP-334). The value is built when it
+    is first read."""
     return _unbuilt(_OWN_VALUES.__get__(_durable(holder)).get(name)) is not None
 
 

@@ -1007,8 +1007,8 @@ export function _isReference(store: any, value: unknown): boolean {
   return inner instanceof Proxies._internals._RecordData && S.is_a(inner._schema, store.registered("References.OfObject"));
 }
 
-/** A frame's journal, a `Changes.Transaction`, with its id `uid`: one not built yet, as it is built
- * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). */
+/** A frame's journal, a `Changes.Transaction`, with its id `uid`. A journal that is not built yet is given its id when
+ * it is built ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). */
 function identified(store: any, journal: any, uid: string): any {
   const make = Proxies._unbuilt(journal);
   if (make !== null) return Proxies._deferred(journal.as_schema(), () => identified(store, make(), uid));
@@ -1945,9 +1945,10 @@ export abstract class Interpreter {
 
   /** The frames a transaction gives back, made within it, each its journal (CAP-318, `_Frame`): its symbols, each bound
    * object by its reference (CAP-315, `given`), a counted one left out and refused; and the state its path's clauses
-   * reference (`_referenced`), read through the layer's hooks and written in the journal language (`Changes.state`),
-   * now, its journal built of it only where it is read ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). Its bindings are read from its journal's
-   * symbols alone; each carries `scope`, and its remainder where it halted. */
+   * reference (`_referenced`), read through the layer's hooks and written in the journal language
+   * (`Changes._statePlain`) when the frame is given back. The journal is built from that plain form when it is first read
+   * ([CAP-334: a frame's journal built only when it is read](mbse:mbse-basis/docs/capabilities/README.md#CAP-334)). The frame's bindings are read from a journal of its symbols alone. Each frame
+   * carries `scope`, and its remainder where it halted. */
   _givenBack(frames: _Frame[], scope: string | null = null): _Frame[] {
     const store = this.store;
     const schema = store.registered("Changes.Transaction");
@@ -1955,7 +1956,7 @@ export abstract class Interpreter {
       const entries = [...Map.prototype.entries.call(frame) as IterableIterator<[string, any]>];
       const references = new Map(entries.map(([symbol, target]) => [symbol, this.given(target)]));
       const [properties, held, removed] = this._referenced(frame, references);
-      const plain = Changes.state(this, new Map(entries.map(([symbol, target]) => [symbol, [target,
+      const plain = Changes._statePlain(this, new Map(entries.map(([symbol, target]) => [symbol, [target,
         references.get(symbol)]] as [string, [any, any]])), properties, held, removed);
       const bound = Changes._bindings(Plain.FromPlain(store)(schema, new Map([["symbols", plain.get("symbols")]])));
       const journal = Proxies._deferred(schema, () => Plain.FromPlain(store)(schema, plain));

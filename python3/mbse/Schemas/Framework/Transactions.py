@@ -1122,6 +1122,33 @@ def _plain(store: Any, prop: Any) -> Any:
     return Plain._value(prop, prop.as_schema().schema, Plain._Values(store))[1]
 
 
+def _read_clauses(clauses: list[Any]) -> tuple[list[tuple[Any, str, list[tuple[str, list[Any]]] | None]],
+                                                dict[str, list[Any]]]:
+    """An object's clauses, each read once through its visitors: its body, its name, and an adjacency's verbs
+    (`_verbs`), a property's None; and, by adjacency, the entries its verbs insert after the last of them that clears
+    it, across every clause on it in the order given, where only inserts follow that one (`_after_clear`)."""
+    read: list[tuple[Any, str, list[tuple[str, list[Any]]] | None]] = []
+    verbs: dict[str, list[tuple[str, list[Any]]]] = {}
+    for clause in clauses:
+        kind, body = _branch(clause)
+        name = body.name.get()
+        given = None if kind == "as_property" else _verbs(body)
+        if given is not None:
+            verbs.setdefault(name, []).extend(given)
+        read.append((body, name, given))
+    return read, {name: after for name, held in verbs.items() for after in [_after_clear(held)] if after is not None}
+
+
+def _after_clear(verbs: list[tuple[str, list[Any]]]) -> list[Any] | None:
+    """The entries an adjacency's verbs insert after the last of them that clears it, where every verb after that one
+    inserts; else None. Applied in turn, such verbs leave the adjacency holding just those entries, whatever came before
+    ([CAP-174: a spec that clears then inserts holds when re-run](mbse:mbse-basis/docs/capabilities/CAP-174.md))."""
+    cleared = [index for index, (verb, _) in enumerate(verbs) if verb == "clear"]
+    if not cleared or any(verb != "insert" for verb, _ in verbs[cleared[-1] + 1:]):
+        return None
+    return [entry for _, entries in verbs[cleared[-1] + 1:] for entry in entries]
+
+
 def _verbs(clause: Any) -> list[tuple[str, list[Any]]]:
     """An adjacency's clause's verbs, in order, each the branch it holds by name with the entries it gives, read through
     their visitors: `insert` and `remove` theirs, `clear` none (`Mutations.OfAdjacency`)."""
@@ -2166,17 +2193,23 @@ class Interpreter(abc.ABC):
         """Whether what a spec gives of an object holds of `target`: its properties' values, the entries it inserts
         held, and those it removes absent, none where it clears the adjacency. Finding the object of a symbol
         (`partial`, the frame as bound so far), an entry linking a symbol not yet bound is left out."""
-        for clause in clauses:
-            kind, body = _branch(clause)
-            name = body.name.get()
-            if kind == "as_property":
+        read, cleared = _read_clauses(clauses)
+        checked: set[str] = set()
+        for body, name, verbs in read:
+            if verbs is None:
                 if self.value(target, schema, name) != _given(self.store, body, schema.properties):
                     return False
                 continue
             relation = schema.adjacencies[name].relation
+            if name in cleared:  # it clears, then inserts: it holds where the adjacency holds just those (CAP-174)
+                if name not in checked:
+                    checked.add(name)
+                    if not self._holds_just(relation, self.entries(target, schema, name), cleared[name], frame, partial):
+                        return False
+                continue
             held = self.entries(target, schema, name)
             unmatched = list(held)
-            for verb, entries in _verbs(body):
+            for verb, entries in verbs:
                 if verb == "clear" and held:
                     return False
                 for entry in entries:
@@ -2187,6 +2220,27 @@ class Interpreter(abc.ABC):
                     if verb == "remove" and self._removed(relation, held, [entry], frame):
                         return False
         return True
+
+    def _holds_just(self, relation: Any, held: list[Any], entries: list[Any], frame: dict[str, Any],
+                    partial: dict[str, Any] | None) -> bool:
+        """Whether the entries `held` are just those a spec inserts after it clears the adjacency, `entries`, each held
+        once and none other, each agreeing with the entry given and holding no property it does not give, as inserting
+        it would leave it ([CAP-174: a spec that clears then inserts holds when re-run](mbse:mbse-basis/docs/capabilities/CAP-174.md)). Finding the object of a symbol (`partial`), an
+        entry linking a symbol not yet bound is left out, and what it would match with it, unknown, is not refused."""
+        unmatched = list(held)
+        unknown = False
+        for entry in entries:
+            if partial is not None and any(symbol not in partial for symbol in _symbol_refs(entry)):
+                unknown = True
+                continue
+            given = {body.name.get() for kind, body in map(_branch, _elements(entry.mutations)) if kind == "as_property"}
+            found = next((index for index, candidate in enumerate(unmatched) if self._matches(relation, candidate, entry, frame)
+                          and not any(self.value(candidate, relation.entry, name)[0]
+                                      for name in relation.entry.properties if name not in given)), None)
+            if found is None:
+                return False
+            unmatched.pop(found)
+        return unknown or not unmatched
 
     def _matches(self, relation: Any, held: Any, entry: Any, frame: dict[str, Any]) -> bool:
         """Whether an entry held is one a spec gives: the objects it links, and its properties' values."""
@@ -2238,17 +2292,23 @@ class Interpreter(abc.ABC):
     def _write(self, target: Any, schema: Any, clauses: list[Any], frame: dict[str, Any]) -> None:
         """Writes what a spec gives of an object where it does not hold: a property's value, a pattern's spec among them,
         and an entry, its links resolved and the objects it defines made."""
-        for clause in clauses:
-            kind, body = _branch(clause)
-            name = body.name.get()
-            if kind == "as_property":
+        read, cleared = _read_clauses(clauses)
+        holding: dict[str, bool] = {}
+        for body, name, verbs in read:
+            if verbs is None:
                 if self.value(target, schema, name) == _given(self.store, body, schema.properties):
                     continue
                 self._written()
                 self.assign(target, schema, name, _payload(self.store, body, schema.properties))
                 continue
             adjacency = schema.adjacencies[name]
-            for verb, entries in _verbs(body):
+            if name in cleared:  # it clears, then inserts: where the adjacency holds just those, it writes nothing (CAP-174)
+                if name not in holding:
+                    holding[name] = self._holds_just(adjacency.relation, self.entries(target, schema, name), cleared[name],
+                                                     frame, None)
+                if holding[name]:
+                    continue
+            for verb, entries in verbs:
                 held = self.entries(target, schema, name)
                 if verb != "insert":
                     self._remove(target, schema, name, None if verb == "clear" else entries, held, frame)

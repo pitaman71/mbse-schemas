@@ -1254,6 +1254,36 @@ function plainOf(store: any, property: any): unknown {
 
 /** An adjacency's clause's verbs, in order, each the branch it holds by name with the entries it gives, read through
  * their visitors: `insert` and `remove` theirs, `clear` none (`Mutations.OfAdjacency`). */
+/** The entries an adjacency's verbs insert after the last of them that clears it, where every verb after that one
+ * inserts; else null. Applied in turn, such verbs leave the adjacency holding just those entries, whatever came before
+ * ([CAP-174: a spec that clears then inserts holds when re-run](mbse:mbse-basis/docs/capabilities/CAP-174.md)). */
+/** An object's clauses, each read once through its visitors: its body, its name, and an adjacency's verbs
+ * (`verbsOf`), a property's null; and, by adjacency, the entries its verbs insert after the last of them that clears it,
+ * across every clause on it in the order given, where only inserts follow that one (`afterClear`). */
+function readClauses(clauses: any[]): [[any, string, [string, any[]][] | null][], Map<string, any[]>] {
+  const read: [any, string, [string, any[]][] | null][] = [];
+  const verbs = new Map<string, [string, any[]][]>();
+  for (const clause of clauses) {
+    const [kind, body] = branchOf(clause);
+    const name = body.name.get();
+    const givenVerbs = kind === "as_property" ? null : verbsOf(body);
+    if (givenVerbs !== null) verbs.set(name, [...(verbs.get(name) ?? []), ...givenVerbs]);
+    read.push([body, name, givenVerbs]);
+  }
+  const cleared = new Map<string, any[]>();
+  for (const [name, held] of verbs) {
+    const after = afterClear(held);
+    if (after !== null) cleared.set(name, after);
+  }
+  return [read, cleared];
+}
+
+function afterClear(verbs: [string, any[]][]): any[] | null {
+  const last = verbs.map(([verb]) => verb).lastIndexOf("clear");
+  if (last < 0 || verbs.slice(last + 1).some(([verb]) => verb !== "insert")) return null;
+  return verbs.slice(last + 1).flatMap(([, entries]) => entries);
+}
+
 function verbsOf(clause: any): [string, any[]][] {
   return elementsHeld(clause.mutations).map((given) => {
     const [kind, verb] = branchOf(given);
@@ -2406,17 +2436,24 @@ export abstract class Interpreter {
    * those it removes absent, none where it clears the adjacency. Finding the object of a symbol (`partial`, the frame as
    * bound so far), an entry linking a symbol not yet bound is left out. */
   _holds(target: any, schema: any, clauses: any[], frame: Bound, partial: Bound | null): boolean {
-    for (const clause of clauses) {
-      const [kind, body] = branchOf(clause);
-      const name = body.name.get();
-      if (kind === "as_property") {
+    const [read, cleared] = readClauses(clauses);
+    const checked = new Set<string>();
+    for (const [body, name, verbs] of read) {
+      if (verbs === null) {
         if (!agree(this.value(target, schema, name), given(this.store, body, schema.properties))) return false;
         continue;
       }
       const relation = schema.adjacencies.get(name).relation;
+      if (cleared.has(name)) { // it clears, then inserts: it holds where the adjacency holds just those (CAP-174)
+        if (!checked.has(name)) {
+          checked.add(name);
+          if (!this._holdsJust(relation, this.entries(target, schema, name), cleared.get(name) as any[], frame, partial)) return false;
+        }
+        continue;
+      }
       const held = this.entries(target, schema, name);
       const unmatched = [...held];
-      for (const [verb, entries] of verbsOf(body)) {
+      for (const [verb, entries] of verbs) {
         if (verb === "clear" && held.length > 0) return false;
         for (const entry of entries) {
           if (partial !== null && symbolRefs(entry).some((symbol) => !partial.has(symbol))) continue;
@@ -2426,6 +2463,29 @@ export abstract class Interpreter {
       }
     }
     return true;
+  }
+
+  /** Whether the entries `held` are just those a spec inserts after it clears the adjacency, `entries`, each held once
+   * and none other, each agreeing with the entry given and holding no property it does not give, as inserting it would
+   * leave it ([CAP-174: a spec that clears then inserts holds when re-run](mbse:mbse-basis/docs/capabilities/CAP-174.md)). Finding the object of a symbol (`partial`), an entry linking a
+   * symbol not yet bound is left out, and what it would match with it, unknown, is not refused. */
+  _holdsJust(relation: any, held: any[], entries: any[], frame: Bound, partial: Bound | null): boolean {
+    const unmatched = [...held];
+    let unknown = false;
+    for (const entry of entries) {
+      if (partial !== null && symbolRefs(entry).some((symbol) => !partial.has(symbol))) {
+        unknown = true;
+        continue;
+      }
+      const givenNames = new Set(elementsHeld(entry.mutations).map(branchOf)
+        .filter(([kind]) => kind === "as_property").map(([, body]) => body.name.get()));
+      const found = unmatched.findIndex((candidate) => this._matches(relation, candidate, entry, frame)
+        && ![...relation.entry.properties.keys()].some((name: string) => !givenNames.has(name)
+          && this.value(candidate, relation.entry, name)[0]));
+      if (found < 0) return false;
+      unmatched.splice(found, 1);
+    }
+    return unknown || unmatched.length === 0;
   }
 
   /** Whether an entry held is one a spec gives: the objects it links, and its properties' values. */
@@ -2482,17 +2542,24 @@ export abstract class Interpreter {
   /** Writes what a spec gives of an object where it does not hold: a property's value, a pattern's spec among them, and
    * an entry, its links resolved and the objects it defines made. */
   _write(target: any, schema: any, clauses: any[], frame: Bound): void {
-    for (const clause of clauses) {
-      const [kind, body] = branchOf(clause);
-      const name = body.name.get();
-      if (kind === "as_property") {
+    const [read, cleared] = readClauses(clauses);
+    const holding = new Map<string, boolean>();
+    for (const [body, name, verbs] of read) {
+      if (verbs === null) {
         if (agree(this.value(target, schema, name), given(this.store, body, schema.properties))) continue;
         this._written();
         this.assign(target, schema, name, payloadOf(this.store, body, schema.properties));
         continue;
       }
       const adjacency = schema.adjacencies.get(name);
-      for (const [verb, entries] of verbsOf(body)) {
+      if (cleared.has(name)) { // it clears, then inserts: where the adjacency holds just those, it writes nothing (CAP-174)
+        if (!holding.has(name)) {
+          holding.set(name, this._holdsJust(adjacency.relation, this.entries(target, schema, name), cleared.get(name) as any[],
+            frame, null));
+        }
+        if (holding.get(name)) continue;
+      }
+      for (const [verb, entries] of verbs) {
         const held = this.entries(target, schema, name);
         if (verb !== "insert") {
           this._remove(target, schema, name, verb === "clear" ? null : entries, held, frame);

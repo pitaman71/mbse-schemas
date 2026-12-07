@@ -338,6 +338,12 @@ export function _held(store: any, read: any, schema: any): unknown {
   return builder.create();
 }
 
+/** A value as plain data, as a property of `schema` holding it writes it: a scalar, a value carrying its schema, or a
+ * parameter reference standing in its place, marked where `schema` does not admit one. */
+export function _plain_of(store: any, schema: unknown, value: unknown): PlainData {
+  return anyValue(new Held(value), schema, _names(store))[1];
+}
+
 /** The value a property holds, read through its visitor, as a payload is given (`_held`). */
 export function _held_by(store: any, read: any, schema: any): unknown {
   const found: unknown[] = [];

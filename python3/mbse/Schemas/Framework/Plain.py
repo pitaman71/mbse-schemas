@@ -331,6 +331,12 @@ def _held(store: Any, read: Any, schema: Any) -> Any:
     return builder.create()
 
 
+def _plain_of(store: Any, schema: Any, value: Any) -> PlainData:
+    """A value as plain data, as a property of `schema` holding it writes it: a scalar, a value carrying its schema, or a
+    parameter reference standing in its place, marked where `schema` does not admit one (`_parameter`)."""
+    return _any(_Held(value), schema, _Values(store))[1]
+
+
 def _held_by(store: Any, read: Readers.OfProperty, schema: Any) -> Any:
     """The value a property holds, read through its visitor, as a payload is given (`_held`)."""
     found: list[Any] = []

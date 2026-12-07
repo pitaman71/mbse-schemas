@@ -1096,8 +1096,15 @@ class _Scalar(_Dunders):
 
 def _restricted_scalar(restriction: Any, value: Any, label: str) -> None:
     """Refuses a scalar written as a value of a restricted `OfAny` whose host type is not exactly that of one of its
-    scalar schemas ("`OfAny` returns", [CAP-157: values of any schema, restricted or not](mbse:mbse-basis/docs/capabilities/CAP-157.md#decided)): a bool is not an int."""
-    if restriction is None or not restriction.schemas or value is None:
+    scalar schemas ("`OfAny` returns", [CAP-157: values of any schema, restricted or not](mbse:mbse-basis/docs/capabilities/CAP-157.md#decided)): a bool is not an int. Unrestricted, it
+    refuses what is not a scalar, which carries no schema, rather than hold what every reader sees as nothing
+    ([CAP-332: a list given to a value of any schema is kept](mbse:mbse-basis/docs/capabilities/README.md#CAP-332))."""
+    if restriction is None or value is None:
+        return
+    if not restriction.schemas:
+        if type(value) not in (int, float, str, bool, bytes):
+            raise TypeError(f"{label} holds a value of any schema: give a value, which carries its schema, not a "
+                            f"{type(value).__name__}")
         return
     if not any(isinstance(t, Schemas.OfScalar.Data) and t.type is type(value) for t in restriction.schemas):
         raise TypeError(f"{label} does not hold a value of {type(value).__name__}: it holds one of "
@@ -1281,7 +1288,7 @@ class _Any(_Unassignable):
         """Writes a container given as a value: its elements are copied when it is placed. A map (by index) or an
         iterable (by position) is a shorthand for one holding its elements, which replaces the one held: nothing
         merges."""
-        if isinstance(value, Mapping) or (isinstance(value, Iterable) and not isinstance(value, (str, bytes, _Containing))):
+        if _host_container(value):
             elements = value.items() if isinstance(value, Mapping) else enumerate(value)
 
             def attach(builder: _ContainerBuilder) -> None:
@@ -1384,6 +1391,8 @@ class _Any(_Unassignable):
             return
         if self._any is not None and isinstance(value, (_RecordData, _RecordBuilder, _Containing)):
             self._of_any(type(value._schema), value)
+        elif self._any is not None and _host_container(value):  # of the one container schema its restriction allows (CAP-332)
+            self._type = self._only(Schemas.OfContainer.Data) or self._any  # else refused as a scalar
         held = self._type
         if isinstance(held, Schemas.OfUnion.Data) and held.flat and not (
                 isinstance(value, (_RecordData, _RecordBuilder)) and value._schema is held):
@@ -1399,6 +1408,12 @@ class _Any(_Unassignable):
     def clear(self) -> None:
         _write(self._writable, f"{self._label} is read-only; write through a builder")
         self._values.pop(self._name, None)
+
+def _host_container(value: Any) -> bool:
+    """Whether `value` is a host map (by index) or iterable (by position), a shorthand for a container holding its
+    elements."""
+    return isinstance(value, Mapping) or (isinstance(value, Iterable) and not isinstance(value, (str, bytes, _Containing)))
+
 
 def _given_value(value: Any) -> Any:
     """A value object or a container's value given to be held: one held by nothing, which is data the program keeps,

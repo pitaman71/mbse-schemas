@@ -63,15 +63,17 @@ object that it names inline, one symbol for each value, whose spec writes its ch
 The changes are gathered from the transaction's proposals just before it commits, after `Provenance` records it and
 its ownership is settled, so that what it deleted in cascade, and every entry linking it, is among them; what an object
 was before is read from what the store holds as committed. `gather` builds them as a `Changes.Transaction`, from what
-a layer changed, net, read through its interpreter's hooks, a value that outlives the transaction: a store in
+a layer changed, net, read through its interpreter's hooks, which give each value as schema data, and built through the
+transaction's builders, with no plain form between
+([CAP-328: journals built through the builders](mbse:mbse-basis/docs/capabilities/README.md#CAP-328)), a value that outlives the transaction: a store in
 memory's (`_gather`) and any other layer's alike. An expression's terms, and the entries linking schema objects, are no data, and are left
 out. What a transaction commits is what its layer's transaction holds, gathered at its commit: a frame's journal is
 not what commits.
 
 `state` writes a frame given back as its journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)), read
-through the same hooks: its symbols the frame's bindings, by its own names, and its changes the state its path's
-clauses referenced or changed, each property set, or cleared where it holds none, each relation entry held inserted
-with its properties, each one removed, or found absent, removed, read or written alike.
+through the same hooks, and built through the same builders: its symbols the frame's bindings, by its own names, and
+its changes the state its path's clauses referenced or changed, each property set, or cleared where it holds none, each
+relation entry held inserted with its properties, each one removed, or found absent, removed, read or written alike.
 
 A cache layer, a store given a layer below, applies to what it holds the journals that the frames the layer below gives
 back are, and those that the layer below's follow gives, as a transaction of its own (`Builders.Store._apply`): to the
@@ -444,9 +446,9 @@ def _gather(store: Any, proposals: Any, uid: str) -> Any:
             before = {name: None if id(holder) in made else _value(store, holder, name)[0] for name in names}
         changed += [(holder, name) for name in names if before[name] != after[name]]
 
-    def held(x: Any) -> PlainData:
+    def held(x: Any) -> Any:
         with _as_committed(store):
-            return _path(store, References.of(store, x))
+            return References.of(store, x)
 
     return gather(Transactions.InMemory(store), uid, made.values(), deleted.values(),
                   [(entry._relation, entry) for entry in removed.values()],
@@ -454,8 +456,7 @@ def _gather(store: Any, proposals: Any, uid: str) -> Any:
 
 
 def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[Any], removed: Iterable[tuple[Any, Any]],
-           inserted: Iterable[tuple[Any, Any]], changed: Iterable[tuple[Any, str]],
-           held: Callable[[Any], PlainData]) -> Any:
+           inserted: Iterable[tuple[Any, Any]], changed: Iterable[tuple[Any, str]], held: Callable[[Any], Any]) -> Any:
     """What a transaction changed, as a `Changes.Transaction` of id `uid`, a value of the store
     whose schemas `interpreter` reads by (`interpreter.store`), that outlives the transaction; None where it changed
     nothing. Every layer's journal is gathered by it, a store in memory's (`Transactions.InMemory`) and any other's, the
@@ -469,26 +470,24 @@ def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[An
       data, and is left out by the layer;
     - `changed`: the properties whose values it changed, each `(holder, name)`, of an object held after it; the value
       after is read through the interpreter;
-    - `held(x)`: the path of an object held before it, as it was then, as plain data.
+    - `held(x)`: the reference of an object held before it, as it was then, a `References.OfObject`.
 
     Its symbols: each object it names that was held before, by its reference as it was, its schema too where its path
     does not imply it (`References.implied`), and each object it made, by its schema, after its owner's. Its changes:
     for each object deleted, the entry that owned it, removed by its owner's key for it; the entries it removed, then
     those it inserted, each written on the adjacency of an object it links, one held before and not counted where one
     can; then the properties it changed, each set to its value or cleared. A counted object is named by its value, a
-    parameter reference in an object's place as itself (CAP-312)."""
+    parameter reference in an object's place as itself (CAP-312). Built through the builders, from the values the hooks
+    give, as schema data from the start
+    ([CAP-328: journals built through the builders](mbse:mbse-basis/docs/capabilities/README.md#CAP-328))."""
     store = interpreter.store
     made_ids = {id(x) for x in made}
     deleted_ids = {id(x) for x in deleted}
     removed, inserted, changed = list(removed), list(inserted), list(changed)
     if not (removed or inserted or changed):
         return None
-    symbols: dict[str, PlainData] = {}  # each a `Changes.Symbol`, as plain data, in the order first named
+    symbols: dict[str, Writer] = {}  # each a `Changes.Symbol`'s, in the order first named
     named: dict[Any, str] = {}  # by the object
-
-    def schema_reference(schema: Any) -> PlainData:
-        path = Paths.of(schema)
-        return {"path": Plain.ToPlain(store)(path.as_schema(), path)}
 
     def owners(x: Any, schema: Any) -> list[Any]:
         """The objects that own `x`, through each entry that owns it."""
@@ -510,46 +509,25 @@ def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[An
         if id(x) in made_ids:
             for owner in owners(x, schema):
                 symbol(owner)
-            spec: PlainData = {"schema": schema_reference(schema)}
+            spec = _symbol(None, _schema_reference(store, schema))
         else:
-            path = held(x)
-            spec = {"reference": {"path": path}}
-            try:
-                implied = References.implied(store, path)
-            except LookupError:
-                implied = None
-            if schema is not implied:
-                spec["schema"] = schema_reference(schema)
+            reference = held(x)
+            spec = _symbol(reference, _unimplied(store, reference, schema))
         name = named[Proxies._link_key(x)] = f"o{len(named)}"
         symbols[name] = spec
         return name
 
-    def values(holder: Any, schema: Any) -> dict[str, PlainData]:
-        """The values a holder, an object or an entry, holds of the properties `schema` declares, as plain data."""
-        return {name: plain for name in schema.properties
-                for present, plain in [interpreter.value(holder, schema, name)] if present}
-
-    def link(x: Any) -> PlainData:
+    def link(x: Any) -> Writer:
         """What an entry change names an object by, a `Changes.OfLink`: a parameter reference, as itself (CAP-312); a
         counted object, by its value, which it never changes; else its symbol."""
         if Proxies._is_parameter(x):
-            x = Proxies._durable(x)
-            return {"parameter": Plain.ToPlain(store)(x.as_schema(), x)}
+            return _link("parameter", Proxies._durable(x))
         schema = interpreter.schema_of(x)
         if Proxies._counted_schema(schema):
-            return {"counted": {"schema": schema_reference(schema), "properties": values(x, schema)}}
-        return {"symbol": symbol(x)}
+            return _counted(store, schema, _values(interpreter, x, schema))
+        return _link("symbol", symbol(x))
 
-    changes: list[PlainData] = []
-
-    def entry_change(verb: str, holder: PlainData, adjacency: str, links: dict[str, PlainData],
-                     properties: dict[str, PlainData]) -> None:
-        body: dict[str, Any] = {"holder": holder, "adjacency": adjacency}
-        if links:
-            body["links"] = links
-        if properties:
-            body["properties"] = properties
-        changes.append({"entry": {verb: body}})
+    changes: list[Writer] = []
 
     def linked(relation: Any, entry: Any) -> dict[str, Any]:
         return {name: interpreter.link(entry, name) for name in relation.entry.links}
@@ -560,35 +538,33 @@ def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[An
         owned = _owning(interpreter, relation, links, lost)
         if owned is not None:
             adjacency, me = owned
-            keys = values(entry, relation.entry)
-            entry_change("remove", link(links[me]), adjacency, {},
-                         {k: keys[k] for k in Proxies._key_names(relation, me, lost[0]) if k in keys})
+            keys = _values(interpreter, entry, relation.entry)
+            changes.append(_entry("remove", link(links[me]), adjacency, None,
+                                  {k: keys[k] for k in Proxies._key_names(relation, me, lost[0]) if k in keys}))
     for verb, entries in (("remove", [(r, e) for r, e in removed
                                       if not any(id(x) in deleted_ids for x in linked(r, e).values())]),
                           ("insert", inserted)):
         for relation, entry in entries:
             links = linked(relation, entry)
             writer, adjacency = _writer(interpreter, relation, links, made_ids)
-            others = {other: link(x) for other, x in links.items() if other != writer}
-            entry_change(verb, link(links[writer]), adjacency, others, values(entry, relation.entry))
+            others = {other: link(x) for other, x in links.items() if other != writer}  # named before its holder
+            holder = link(links[writer])
+            changes.append(_entry(verb, holder, adjacency, others, _values(interpreter, entry, relation.entry)))
     for holder, name in changed:
         schema = interpreter.schema_of(holder)
         if Proxies._counted_schema(schema):  # found by its value, which it never changes
             continue
-        s = symbol(holder)
-        present, value = interpreter.value(holder, schema, name)
-        changes.append({"property": {"set": {"holder": s, "name": name, "value": value}} if present
-                        else {"clear": {"holder": s, "name": name}}})
-    plain = {"id": uid, "symbols": symbols, "changes": changes}
-    return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain)
+        changes.append(_property(symbol(holder), name, interpreter.value(holder, schema, name)))
+    return _transaction(store, uid, symbols, changes)
 
 
 def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Iterable[tuple[str, str]],
           entries: Iterable[tuple[str, str, Any, Iterable[str]]],
-          removed: Iterable[tuple[str, str, dict[str, Any], dict[str, Any]]]) -> Any:
+          removed: Iterable[tuple[str, str, dict[str, tuple[str, Any]], dict[str, Any]]]) -> Any:
     """A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)): a `Changes.Transaction`, a value of
     the store whose schemas `interpreter` reads by, with no id, of the state a frame's path's clauses reference, read
-    through the interpreter's hooks (`schema_of`, `value`, `link`, `given`), as `gather` reads what changed:
+    through the interpreter's hooks (`schema_of`, `value`, `link`, `given`), as `gather` reads what changed, and built
+    through the builders, as `gather` builds one:
 
     - `bound`: each of the frame's symbols, `(target, reference)`, the object it binds and what `interpreter.given`
       gives for it: a `References.OfObject`; a schema object as itself; or a `Transactions.Refused`, a counted object
@@ -598,7 +574,8 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
     - `entries`: `(symbol, adjacency, entry, names)`, each entry held that a clause names on an adjacency of one, or
       that an include ships ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)), and `names`, the properties of its relation it carries;
     - `removed`: `(symbol, adjacency, links, properties)`, each entry a clause removes, or finds absent, that is not
-      held, its links each a `Changes.OfLink` as plain data and its properties' values, all of an adjacency none.
+      held, its links each `(kind, given)`, a `Changes.OfLink`'s branch, `"symbol"` or `"reference"`, and its symbol or
+      its path's value, and its properties' values, all of an adjacency none.
 
     Its symbols are the frame's own, by its names, each a `Changes.Symbol`: an object by its reference, its schema too
     where its path does not imply it, as `gather` writes one; a schema object by its reference from the root module, a
@@ -611,84 +588,179 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
     from . import Transactions
 
     store = interpreter.store
-    symbols: dict[str, PlainData] = {}
+    symbols: dict[str, Writer] = {}
     named: dict[Any, str] = {}  # the symbol that binds an object, by the object
 
-    def schema_reference(schema: Any) -> PlainData:
-        path = Paths.of(schema)
-        return {"path": Plain.ToPlain(store)(path.as_schema(), path)}
-
-    def written(reference: Any) -> PlainData:
-        """What `interpreter.given` gives for an object, as a `References.OfObject`'s plain form: a schema object by its
-        reference from the root module, a `References.OfSchema`."""
-        if Transactions._is_reference(store, reference):
-            return Plain.ToPlain(store)(reference.as_schema(), reference)
-        return {"$schema": "References.OfSchema", **schema_reference(reference)}
+    def given(reference: Any) -> Any:
+        """What `interpreter.given` gives for an object, as a `References.OfObject`: a schema object by its reference
+        from the root module, a `References.OfSchema`. A reference is named by its path alone, a `References.OfObject`,
+        as a frame's journal has always named one, a refinement's (a `References.OfSchema` kept unresolved) among
+        them."""
+        if not Transactions._is_reference(store, reference):
+            return _schema_reference(store, reference)
+        if reference.as_schema() is store.registered("References.OfObject"):
+            return reference
+        return store.References.OfObject(lambda r: r.path(_object(reference.path)))
 
     for name, (target, reference) in bound.items():
         if isinstance(reference, Transactions.Refused):
             continue
-        symbols[name] = {"reference": written(reference)}
         if not Transactions._is_reference(store, reference) or reference is target:
-            continue  # a schema object, no data; or a reference kept unresolved, what it designates the layer not holding
-        path = _path(store, reference)
+            # a schema object, no data; or a reference kept unresolved, what it designates the layer not holding
+            symbols[name] = _symbol(given(reference), None)
+            continue
         named.setdefault(Proxies._link_key(target), name)
-        schema = interpreter.schema_of(target)
-        try:
-            implied = References.implied(store, path)
-        except LookupError:
-            implied = None
-        if schema is not implied:
-            symbols[name]["schema"] = schema_reference(schema)
+        symbols[name] = _symbol(given(reference), _unimplied(store, reference, interpreter.schema_of(target)))
 
-    def values(holder: Any, schema: Any) -> dict[str, PlainData]:
-        return {name: plain for name in schema.properties
-                for present, plain in [interpreter.value(holder, schema, name)] if present}
-
-    def link(x: Any) -> PlainData:
+    def link(x: Any) -> Writer:
         """What an entry names an object by, a `Changes.OfLink`."""
         if Proxies._is_parameter(x):
-            x = Proxies._durable(x)
-            return {"parameter": Plain.ToPlain(store)(x.as_schema(), x)}
+            return _link("parameter", Proxies._durable(x))
         symbol = named.get(Proxies._link_key(x))
         if symbol is not None:
-            return {"symbol": symbol}
+            return _link("symbol", symbol)
         schema = interpreter.schema_of(x)
         if Proxies._counted_schema(schema):
-            return {"counted": {"schema": schema_reference(schema), "properties": values(x, schema)}}
-        return {"reference": written(interpreter.given(x))}
+            return _counted(store, schema, _values(interpreter, x, schema))
+        return _link("reference", given(interpreter.given(x)))
 
-    changes: list[PlainData] = []
-    for symbol, adjacency, named_links, given in removed:
-        body: dict[str, Any] = {"holder": {"symbol": symbol}, "adjacency": adjacency, "links": named_links}
-        if given:
-            body["properties"] = given
-        changes.append({"entry": {"remove": body}})
-    inserted: dict[Any, tuple[str, str, dict[str, Any], dict[str, PlainData], set[str]]] = {}
+    def removing(kind: str, held: Any) -> Writer:
+        """A link a removal names, by the symbol or the path its clause gives."""
+        return _link(kind, held if kind == "symbol" else store.References.OfObject(lambda r: r.path(held)))
+
+    changes: list[Writer] = []
+    for symbol, adjacency, named_links, values in removed:
+        changes.append(_entry("remove", _link("symbol", symbol), adjacency,
+                              {name: removing(*held) for name, held in named_links.items()}, values))
+    inserted: dict[Any, tuple[str, str, dict[str, Writer], dict[str, Any], set[str]]] = {}
     for symbol, adjacency, entry, names in entries:
         schema = interpreter.schema_of(bound[symbol][0])
         relation = schema.adjacencies[adjacency].relation
         me = schema.adjacencies[adjacency].me
         links = {name: interpreter.link(entry, name) for name in relation.entry.links if name != me}
-        held = values(entry, relation.entry)
+        held = _values(interpreter, entry, relation.entry)
+        written = {name: Plain._plain_of(store, relation.entry.properties[name].schema, value)
+                   for name, value in held.items()}  # a matching key: the same entry, its values written alike
         key = (id(relation), frozenset((name, Proxies._link_key(x)) for name, x in
-                                       [*links.items(), (me, bound[symbol][0])]), json.dumps(held, sort_keys=True))
+                                       [*links.items(), (me, bound[symbol][0])]), json.dumps(written, sort_keys=True))
         if key not in inserted:
             inserted[key] = (symbol, adjacency, {name: link(x) for name, x in links.items()}, held, set())
         inserted[key][4].update(names)
     for symbol, adjacency, others, held, carried in inserted.values():
-        body = {"holder": {"symbol": symbol}, "adjacency": adjacency, "links": others}
-        shown = {name: value for name, value in held.items() if name in carried}
-        if shown:
-            body["properties"] = shown
-        changes.append({"entry": {"insert": body}})
+        changes.append(_entry("insert", _link("symbol", symbol), adjacency, others,
+                              {name: value for name, value in held.items() if name in carried}))
     for symbol, name in properties:
         target = bound[symbol][0]
-        present, value = interpreter.value(target, interpreter.schema_of(target), name)
-        changes.append({"property": {"set": {"holder": symbol, "name": name, "value": value}} if present
-                        else {"clear": {"holder": symbol, "name": name}}})
-    plain = {"symbols": symbols, "changes": changes}
-    return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain)
+        changes.append(_property(symbol, name, interpreter.value(target, interpreter.schema_of(target), name)))
+    return _transaction(store, None, symbols, changes)
+
+
+# --- Building a `Changes.Transaction` through its builders, from values ---
+
+
+Writer = Callable[[Any], Any]
+"""What writes a value through its visitor: a `Changes` value's spec, as a builder's member takes one."""
+
+
+def _schema_reference(store: Any, schema: Any) -> Any:
+    """A schema object's reference from the root module, a `References.OfSchema`, built through its builder."""
+    return store.References.OfSchema(lambda r: r.path(Paths.of(schema)))
+
+
+def _unimplied(store: Any, reference: Any, schema: Any) -> Any:
+    """The reference of the schema of an object held, `schema`, where the path of its reference does not imply it
+    (`References.implied`), so that a reader never guesses it; else None."""
+    try:
+        implied = References.implied(store, _path(store, reference))
+    except LookupError:
+        implied = None
+    return None if schema is implied else _schema_reference(store, schema)
+
+
+def _symbol(reference: Any, schema: Any) -> Writer:
+    """A `Changes.Symbol`: an object held, by its reference, and its schema where given; a new one, by its schema."""
+    def write(s: Any) -> Any:
+        s = s if reference is None else s.reference(reference)
+        return s if schema is None else s.schema(schema)
+
+    return write
+
+
+def _put(a: Any, value: Any) -> Any:
+    """Writes a value, a scalar or a value carrying its schema, a parameter reference standing in its place among them,
+    through the `Visitors.OfAny` that holds a payload, by its kind."""
+    if Proxies._is_parameter(value):
+        return a.as_parameter(value)
+    if type(value) in S.SCALAR_TYPES:
+        return a.as_scalar(value)
+    return getattr(a, Plain._SELECT.get(type(value.as_schema()), "as_container"))(value)
+
+
+def _payloads(values: dict[str, Any]) -> Writer:
+    """A container of payloads by name, each a property's value."""
+    def fill(c: Any) -> Any:
+        for name, value in values.items():
+            _put(c.at(name), value)
+        return c
+
+    return lambda p: p.as_value(lambda a: a.as_container(fill))
+
+
+def _link(kind: str, given: Any) -> Writer:
+    """A `Changes.OfLink`: its branch `kind` holding `given`, a symbol's name, or a reference's value."""
+    return lambda l: getattr(l, kind)(given)
+
+
+def _counted(store: Any, schema: Any, values: dict[str, Any]) -> Writer:
+    """A `Changes.OfLink` naming a counted object by its value: its schema and its properties' values."""
+    reference = _schema_reference(store, schema)
+    return lambda l: l.counted(lambda c: c.schema(reference).properties(_payloads(values)))
+
+
+def _values(interpreter: Any, holder: Any, schema: Any) -> dict[str, Any]:
+    """The values a holder, an object or an entry, holds of the properties `schema` declares, as the interpreter's
+    `value` gives them, by name; those it holds none of left out."""
+    return {name: value for name in schema.properties
+            if (value := interpreter.value(holder, schema, name)) is not None}
+
+
+def _entry(verb: str, holder: Writer, adjacency: str, links: dict[str, Writer] | None,
+           properties: dict[str, Any]) -> Writer:
+    """A `Changes.Change` of an entry, inserted or removed (`verb`), written on its holder's adjacency: its other links,
+    where given, and its properties' values, where it has any."""
+    def body(b: Any) -> Any:
+        b = b.holder(holder).adjacency(adjacency)
+        if links is not None:
+            b = b.links(lambda p: p.as_value(lambda a: a.as_container(lambda c: _filled(c, links, "as_union"))))
+        return b.properties(_payloads(properties)) if properties else b
+
+    return lambda u: u.entry(lambda e: getattr(e, verb)(body))
+
+
+def _property(holder: str, name: str, value: Any) -> Writer:
+    """A `Changes.Change` of a property of the object a symbol names: set to its value, or cleared where it is None."""
+    if value is None:
+        return lambda u: u.property(lambda p: p.clear(lambda c: c.holder(holder).name(name)))
+    return lambda u: u.property(lambda p: p.set(lambda s: s.holder(holder).name(name).value(
+        lambda v: v.as_value(lambda a: _put(a, value)))))
+
+
+def _filled(c: Any, elements: Iterable[tuple[Any, Writer]] | dict[Any, Writer], select: str) -> Any:
+    """A container written through its visitor, each element at its index, by its writer through `select`."""
+    for index, write in (elements.items() if isinstance(elements, dict) else elements):
+        getattr(c.at(index), select)(write)
+    return c
+
+
+def _transaction(store: Any, uid: str | None, symbols: dict[str, Writer], changes: list[Writer]) -> Any:
+    """A `Changes.Transaction` of `store`'s, built through its builders: its id, where given, its symbols and its
+    changes."""
+    def container(elements: Iterable[tuple[Any, Writer]] | dict[Any, Writer], select: str) -> Writer:
+        return lambda p: p.as_value(lambda a: a.as_container(lambda c: _filled(c, elements, select)))
+
+    return store.Changes.Transaction(lambda t: (t if uid is None else t.id(uid))
+                                     .symbols(container(symbols, "as_object"))
+                                     .changes(container(enumerate(changes), "as_union")))
 
 
 def _bindings(transaction: Any) -> dict[str, Any]:

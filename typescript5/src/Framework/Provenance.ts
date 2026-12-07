@@ -231,8 +231,7 @@ function directed(interpreter: any, singleton: string, adjacency: string, key: s
   const [found, schema, link] = directory(interpreter, singleton, adjacency);
   const entry = schema.adjacencies.get(adjacency).relation.entry;
   const held = interpreter.entries(found, schema, adjacency).find((candidate: unknown) => {
-    const [present, plain] = interpreter.value(candidate, entry, key);
-    return present && plain === value;
+    return interpreter.value(candidate, entry, key) === value;
   });
   return held === undefined ? null : interpreter.link(held, link);
 }

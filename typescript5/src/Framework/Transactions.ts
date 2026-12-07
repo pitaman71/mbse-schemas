@@ -1247,7 +1247,7 @@ function parameterOf(property: any): any {
 }
 
 /** The value a property holds as plain data, as `Plain` writes it, read through its visitor by the schema it declares: a
- * reference's path, as the layer's `designated` and a `Changes.OfLink` take it. */
+ * reference's path, as the layer's `designated` takes it. */
 function plainOf(store: any, property: any): unknown {
   return Plain._value(property, property.as_schema().schema, Plain._names(store))[1];
 }
@@ -1570,26 +1570,27 @@ function identifies(store: any, schema: any, clause: any): boolean {
   return schema.adjacencies.get(body.name.get()).owner && verbsOf(body).some(([verb]) => verb === "insert");
 }
 
-/** An entry a spec removes, as a `Changes.OfEntry.Remove` names it: its links, each a `Changes.OfLink` as plain data, by
- * the symbol or the path the spec gives, and the properties it gives values, as plain data; null where it defines an
- * object where it links it, or stands a parameter in one's place, which a removal cannot name. Read through the entry's
- * visitors. */
-function removal(store: any, relation: any, entry: any): [Plain.PlainMap, Plain.PlainMap] | null {
-  const links: Plain.PlainMap = new Map();
-  const values: Plain.PlainMap = new Map();
+/** An entry a spec removes, as a `Changes.OfEntry.Remove` names it: its links, each `[kind, given]`, a
+ * `Changes.OfLink`'s branch and what it holds, by the symbol (`"symbol"`, its name) or the path (`"reference"`, the
+ * path's value) the spec gives, and the properties it gives values, each a scalar or a value carrying its schema; null
+ * where it defines an object where it links it, or stands a parameter in one's place, which a removal cannot name. Read
+ * through the entry's visitors. */
+function removal(store: any, relation: any, entry: any): [Map<string, [string, unknown]>, Map<string, unknown>] | null {
+  const links = new Map<string, [string, unknown]>();
+  const values = new Map<string, unknown>();
   for (const part of elementsHeld(entry.mutations)) {
     const [kind, body] = branchOf(part);
     const name = body.name.get();
     if (kind === "as_property") {
-      const [present, plain] = given(store, body, relation.entry.properties);
-      if (present) values.set(name, plain as Plain.PlainData);
+      const value = payloadOf(store, body, relation.entry.properties);
+      if (value !== null) values.set(name, value);
       continue;
     }
     const reference = heldObject(verbOf(body).set.reference);
     if (reference === null) return null;
     const symbol = reference.symbol.get();
-    links.set(name, symbol !== null ? new Map([["symbol", symbol]])
-      : new Map([["reference", new Map([["path", plainOf(store, reference.path) as Plain.PlainData]])]]));
+    links.set(name, symbol !== null ? ["symbol", symbol]
+      : ["reference", Plain._held_by(store, reference.path, reference.path.as_schema().schema)]);
   }
   return [links, values];
 }
@@ -1634,6 +1635,18 @@ function given(store: any, member: any, properties: Map<string, any>): [boolean,
   const held = verbOf(member).set;
   if (held.as_schema() === null) return [false, null];
   return [true, Plain._value(held.value, properties.get(member.name.get()).schema, Plain._names(store))[1]];
+}
+
+/** An entry a clause removes, or finds absent, that is not held, as a frame's journal names it (`Changes.state`): its
+ * holder's symbol, its adjacency, its links, each `[kind, given]` (`removal`), and its properties' values. */
+type Removed = [string, string, Map<string, [string, unknown]>, Map<string, unknown>];
+
+/** A property's value, as a layer's `value` gives it, `[present, plain]`, written as `given` writes what a spec gives,
+ * by the property's schema, `properties` its holder's, so that the two compare: absent where it is null. The interpreter
+ * decides whether a spec holds by comparing the two written, privately. */
+function heldAs(store: any, value: unknown, properties: Map<string, any>, name: string): [boolean, unknown] {
+  if (value === null || value === undefined) return [false, null];
+  return [true, Plain._plain_of(store, properties.get(name).schema, value)];
 }
 
 /** Whether two `[present, plain]` agree: both absent, or both present with the same plain value. */
@@ -1695,10 +1708,11 @@ export abstract class Interpreter {
    * reduce drops symbols, and a counted object an upsert made is found again by it (63). */
   abstract key(target: any): unknown;
 
-  /** A property's value, `[present, plain]`, as a spec gives it: the property `name` of `holder`, an object of `schema`
-   * or an entry of the relation whose entry schema is `schema`, its value as `Plain` writes it. Of a pattern
+  /** A property's value, as schema data, as `assign` takes one: the property `name` of `holder`, an object of `schema`
+   * or an entry of the relation whose entry schema is `schema`, a scalar or a value carrying its schema (a parameter
+   * reference standing in its place among them); null where it holds none. Of a pattern
    * (`Schemas.OfPattern`), `name` "spec" gives its spec, read through its visitors ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331)). */
-  abstract value(holder: any, schema: any, name: string): [boolean, unknown];
+  abstract value(holder: any, schema: any, name: string): unknown;
 
   /** The entries of an object's adjacency `name`, `schema` the object's, in the order they were added: those of its
    * relation that link it through the adjacency's link. */
@@ -1931,8 +1945,9 @@ export abstract class Interpreter {
    * that term (`_trail`), each a map, an upsert or an update, the properties each clause names of an object a symbol
    * binds that has a reference, `[symbol, name]`; the relation entries it names on an adjacency of one that are held,
    * `[symbol, adjacency, entry, names]`, `names` the entry's properties it carries, all of them; and those it removes,
-   * or a map finds absent, that are not, `[symbol, adjacency, links, properties]`, its links each a `Changes.OfLink` as
-   * plain data, by the symbol or the path the clause gives, all of an adjacency it clears none and no properties. An
+   * or a map finds absent, that are not, `[symbol, adjacency, links, properties]` (`Removed`), its links by the symbol
+   * or the path the clause gives (`removal`), and its properties' values, all of an adjacency it clears none and no
+   * properties. An
    * entry's that links a symbol the frame does not bind, or one refused, is left out, and a removal's that defines an
    * object where it links it or stands a parameter in one's place. The schema is not consulted for more.
    *
@@ -1942,10 +1957,10 @@ export abstract class Interpreter {
    * entry, held or removed, of each adjacency it lists. The terms apply in the path's order, so that the later decides
    * ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)). */
   _referenced(frame: _Frame, references: Map<string, any>):
-    [[string, string][], [string, string, any, string[]][], [string, string, Plain.PlainMap, Plain.PlainMap][]] {
+    [[string, string][], [string, string, any, string[]][], Removed[]] {
     const properties = new Map<string, [string, string]>();
     const entries: [string, string, any, string[]][] = [];
-    const removed: [string, string, Plain.PlainMap, Plain.PlainMap][] = [];
+    const removed: Removed[] = [];
     const bound = (symbol: string): any => Map.prototype.get.call(frame, symbol);
     const data = new Set([...references].filter(([symbol, reference]) => _isReference(this.store, reference)
       && reference !== bound(symbol)).map(([symbol]) => symbol));
@@ -1995,7 +2010,7 @@ export abstract class Interpreter {
    * objects an entry links, which are not bound. */
   _listing(kind: string, listed: [any[], any[]], frame: _Frame, data: Set<string>,
     properties: Map<string, [string, string]>, entries: [string, string, any, string[]][],
-    removed: [string, string, Plain.PlainMap, Plain.PlainMap][]): void {
+    removed: Removed[]): void {
     const [listedProperties, listedAdjacencies] = listed;
     const bound = (symbol: string): any => Map.prototype.get.call(frame, symbol);
     const schemas = new Map([...Map.prototype.keys.call(frame) as IterableIterator<string>].filter((symbol) =>
@@ -2393,7 +2408,8 @@ export abstract class Interpreter {
           if (link === undefined || !owning.some((a: any) => a.relation === relation && a.me === link)) continue;
           const properties = parts.filter(([partKind]) => partKind === "as_property").map(([, part]) => part);
           return this.entries(frame.get(other), otherSchema, adjacency)
-            .filter((held: any) => properties.every((p) => agree(this.value(held, relation.entry, p.name.get()),
+            .filter((held: any) => properties.every((p) => agree(heldAs(this.store,
+              this.value(held, relation.entry, p.name.get()), relation.entry.properties, p.name.get()),
               given(this.store, p, relation.entry.properties))))
             .map((held: any) => this.link(held, link));
         }
@@ -2410,7 +2426,8 @@ export abstract class Interpreter {
       const [kind, body] = branchOf(clause);
       const name = body.name.get();
       if (kind === "as_property") {
-        if (!agree(this.value(target, schema, name), given(this.store, body, schema.properties))) return false;
+        if (!agree(heldAs(this.store, this.value(target, schema, name), schema.properties, name),
+          given(this.store, body, schema.properties))) return false;
         continue;
       }
       const relation = schema.adjacencies.get(name).relation;
@@ -2434,7 +2451,8 @@ export abstract class Interpreter {
       const [kind, body] = branchOf(part);
       const name = body.name.get();
       if (kind === "as_property") {
-        if (!agree(this.value(held, relation.entry, name), given(this.store, body, relation.entry.properties))) return false;
+        if (!agree(heldAs(this.store, this.value(held, relation.entry, name), relation.entry.properties, name),
+          given(this.store, body, relation.entry.properties))) return false;
         continue;
       }
       const wanted = verbOf(body).set;
@@ -2486,7 +2504,8 @@ export abstract class Interpreter {
       const [kind, body] = branchOf(clause);
       const name = body.name.get();
       if (kind === "as_property") {
-        if (agree(this.value(target, schema, name), given(this.store, body, schema.properties))) continue;
+        if (agree(heldAs(this.store, this.value(target, schema, name), schema.properties, name),
+          given(this.store, body, schema.properties))) continue;
         this._written();
         this.assign(target, schema, name, payloadOf(this.store, body, schema.properties));
         continue;
@@ -2719,9 +2738,9 @@ export class InMemory extends Interpreter {
     return Proxies._key_of(reader(this.store, target));
   }
 
-  value(holder: any, schema: any, name: string): [boolean, unknown] {
+  value(holder: any, schema: any, name: string): unknown {
     const visitor = reader(this.store, holder);
-    return Plain._value(visitor[name], schema.properties.get(name).schema, Plain._names(this.store));
+    return Plain._held_by(this.store, visitor[name], schema.properties.get(name).schema) ?? null;
   }
 
   entries(target: any, schema: any, name: string): any[] {

@@ -1118,7 +1118,7 @@ def _parameter_of(prop: Any) -> Any:
 
 def _plain(store: Any, prop: Any) -> Any:
     """The value a property holds as plain data, as `Plain` writes it, read through its visitor by the schema it
-    declares: a reference's path, as the layer's `designated` and a `Changes.OfLink` take it."""
+    declares: a reference's path, as the layer's `designated` takes it."""
     return Plain._value(prop, prop.as_schema().schema, Plain._Values(store))[1]
 
 
@@ -1407,25 +1407,27 @@ def _identifies(store: Any, schema: Any, clause: Any) -> bool:
     return schema.adjacencies[body.name.get()].owner and any(verb == "insert" for verb, _ in _verbs(body))
 
 
-def _removal(store: Any, relation: Any, entry: Any) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """An entry a spec removes, as a `Changes.OfEntry.Remove` names it: its links, each a `Changes.OfLink` as plain data,
-    by the symbol or the path the spec gives, and the properties it gives values, as plain data; None where it defines
-    an object where it links it, or stands a parameter in one's place, which a removal cannot name. Read through the
-    entry's visitors."""
-    links: dict[str, Any] = {}
+def _removal(store: Any, relation: Any, entry: Any) -> tuple[dict[str, tuple[str, Any]], dict[str, Any]] | None:
+    """An entry a spec removes, as a `Changes.OfEntry.Remove` names it: its links, each `(kind, given)`, a
+    `Changes.OfLink`'s branch and what it holds, by the symbol (`"symbol"`, its name) or the path (`"reference"`, the
+    path's value) the spec gives, and the properties it gives values, each a scalar or a value carrying its schema;
+    None where it defines an object where it links it, or stands a parameter in one's place, which a removal cannot
+    name. Read through the entry's visitors."""
+    links: dict[str, tuple[str, Any]] = {}
     values: dict[str, Any] = {}
     for part in _elements(entry.mutations):
         kind, body = _branch(part)
         name = body.name.get()
         if kind == "as_property":
-            present, plain = _given(store, body, relation.entry.properties)
-            values.update({name: plain} if present else {})
+            value = _payload(store, body, relation.entry.properties)
+            values.update({} if value is None else {name: value})
             continue
         given = _held_object(_verb(body).set.reference)
         if given is None:
             return None
         symbol = given.symbol.get()
-        links[name] = {"symbol": symbol} if symbol is not None else {"reference": {"path": _plain(store, given.path)}}
+        links[name] = ("symbol", symbol) if symbol is not None else (
+            "reference", Plain._held_by(store, given.path, given.path.as_schema().schema))
     return links, values
 
 
@@ -1469,6 +1471,15 @@ def _given(store: Any, member: Any, properties: Mapping[str, Any]) -> tuple[bool
     if held.as_schema() is None:
         return False, None
     return True, Plain._value(held.value, properties[member.name.get()].schema, Plain._Values(store))[1]
+
+
+def _held_as(store: Any, value: Any, properties: Mapping[str, Any], name: str) -> tuple[bool, Any]:
+    """A property's value, as a layer's `value` gives it, `(present, plain)`, written as `_given` writes what a spec
+    gives, by the property's schema, `properties` its holder's, so that the two compare: absent where it is None. The
+    interpreter decides whether a spec holds by comparing the two written, privately."""
+    if value is None:
+        return False, None
+    return True, Plain._plain_of(store, properties[name].schema, value)
 
 
 # --- The interpreter: what every layer interprets alike ---
@@ -1533,10 +1544,11 @@ class Interpreter(abc.ABC):
         are one, where a reduce drops symbols, and a counted object an upsert made is found again by it (63)."""
 
     @abc.abstractmethod
-    def value(self, holder: Any, schema: Any, name: str) -> tuple[bool, Any]:
-        """A property's value, `(present, plain)`, as a spec gives it: the property `name` of `holder`, an object of
-        `schema` or an entry of the relation whose entry schema is `schema`, its value as `Plain` writes it. Of a
-        pattern (`Schemas.OfPattern`), `name` "spec" gives its spec, read through its visitors ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
+    def value(self, holder: Any, schema: Any, name: str) -> Any:
+        """A property's value, as schema data, as `assign` takes one: the property `name` of `holder`, an object of
+        `schema` or an entry of the relation whose entry schema is `schema`, a scalar or a value carrying its schema (a
+        parameter reference standing in its place among them); None where it holds none. Of a pattern
+        (`Schemas.OfPattern`), `name` "spec" gives its spec, read through its visitors ([CAP-331: a pattern's spec held as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-331))."""
 
     @abc.abstractmethod
     def entries(self, target: Any, schema: Any, name: str) -> list[Any]:
@@ -1751,10 +1763,10 @@ class Interpreter(abc.ABC):
         object a symbol binds that has a reference, `(symbol, name)`; the relation entries it names on an adjacency of
         one that are held, `(symbol, adjacency, entry, names)`, `names` the entry's properties it carries, all of them;
         and those it removes, or a map finds absent, that are not, `(symbol, adjacency, links, properties)`, its links
-        each a `Changes.OfLink` as plain data, by the symbol or the path the clause gives, all of an adjacency it clears
-        none and no properties. An entry's that links a symbol the frame does not bind, or one refused, is left out, and
-        a removal's that defines an object where it links it or stands a parameter in one's place. The schema is not
-        consulted for more.
+        each `(kind, given)`, a `Changes.OfLink`'s branch and what it holds, by the symbol or the path the clause gives
+        (`_removal`), and its properties' values, all of an adjacency it clears none and no properties. An entry's that
+        links a symbol the frame does not bind, or one refused, is left out, and a removal's that defines an object
+        where it links it or stands a parameter in one's place. The schema is not consulted for more.
 
         An include on the path adds, of each such object, each property it lists that the object's schema declares, and
         each entry held of each adjacency it lists that the schema declares, carrying those of its relation's
@@ -2157,7 +2169,8 @@ class Interpreter(abc.ABC):
                         continue
                     properties = [part for part_kind, part in parts if part_kind == "as_property"]
                     return [self.link(held, link) for held in self.entries(frame[other], other_schema, adjacency)
-                            if all(self.value(held, relation.entry, p.name.get()) ==
+                            if all(_held_as(self.store, self.value(held, relation.entry, p.name.get()),
+                                            relation.entry.properties, p.name.get()) ==
                                    _given(self.store, p, relation.entry.properties) for p in properties)]
         return None
 
@@ -2170,7 +2183,8 @@ class Interpreter(abc.ABC):
             kind, body = _branch(clause)
             name = body.name.get()
             if kind == "as_property":
-                if self.value(target, schema, name) != _given(self.store, body, schema.properties):
+                if (_held_as(self.store, self.value(target, schema, name), schema.properties, name)
+                        != _given(self.store, body, schema.properties)):
                     return False
                 continue
             relation = schema.adjacencies[name].relation
@@ -2194,7 +2208,8 @@ class Interpreter(abc.ABC):
             kind, body = _branch(part)
             name = body.name.get()
             if kind == "as_property":
-                if self.value(held, relation.entry, name) != _given(self.store, body, relation.entry.properties):
+                if (_held_as(self.store, self.value(held, relation.entry, name), relation.entry.properties, name)
+                        != _given(self.store, body, relation.entry.properties)):
                     return False
                 continue
             given = _verb(body).set
@@ -2242,7 +2257,8 @@ class Interpreter(abc.ABC):
             kind, body = _branch(clause)
             name = body.name.get()
             if kind == "as_property":
-                if self.value(target, schema, name) == _given(self.store, body, schema.properties):
+                if (_held_as(self.store, self.value(target, schema, name), schema.properties, name)
+                        == _given(self.store, body, schema.properties)):
                     continue
                 self._written()
                 self.assign(target, schema, name, _payload(self.store, body, schema.properties))
@@ -2456,9 +2472,9 @@ class InMemory(Interpreter):
     def key(self, target: Any) -> Any:
         return Proxies._key_of(_reader(self.store, target))
 
-    def value(self, holder: Any, schema: Any, name: str) -> tuple[bool, Any]:
+    def value(self, holder: Any, schema: Any, name: str) -> Any:
         visitor = _reader(self.store, holder)
-        return Plain._value(getattr(visitor, name), schema.properties[name].schema, Plain._Values(self.store))
+        return Plain._held_by(self.store, getattr(visitor, name), schema.properties[name].schema)
 
     def entries(self, target: Any, schema: Any, name: str) -> list[Any]:
         return list(getattr(_reader(self.store, target), name))

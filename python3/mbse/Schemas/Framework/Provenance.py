@@ -221,7 +221,7 @@ def _directed(interpreter: Any, singleton: str, adjacency: str, key: str, value:
     directory, schema, link = _directory(interpreter, singleton, adjacency)
     entry = schema.adjacencies[adjacency].relation.entry
     return next((interpreter.link(held, link) for held in interpreter.entries(directory, schema, adjacency)
-                 if interpreter.value(held, entry, key) == (True, value)), None)
+                 if interpreter.value(held, entry, key) == value), None)
 
 
 def _filed(interpreter: Any, singleton: str, adjacency: str, key: str, value: str, made: Any) -> Any:

@@ -64,15 +64,17 @@
  * The changes are gathered from the transaction's proposals just before it commits, after `Provenance` records it and
  * its ownership is settled, so that what it deleted in cascade, and every entry linking it, is among them; what an object
  * was before is read from what the store holds as committed. `gather` builds them as a `Changes.Transaction`, from what
- * a layer changed, net, read through its interpreter's hooks, a value that outlives the transaction: a store in
+ * a layer changed, net, read through its interpreter's hooks, which give each value as schema data, and built through
+ * the transaction's builders, with no plain form between
+ * ([CAP-328: journals built through the builders](mbse:mbse-basis/docs/capabilities/README.md#CAP-328)), a value that outlives the transaction: a store in
  * memory's (`_gather`) and any other layer's alike. An expression's terms, and the entries linking schema objects, are no data, and are left
  * out. What a transaction commits is what its layer's transaction holds, gathered at its commit: a frame's journal is
  * not what commits.
  *
  * `state` writes a frame given back as its journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)), read through
- * the same hooks: its symbols the frame's bindings, by its own names, and its changes the state its path's clauses
- * referenced or changed, each property set, or cleared where it holds none, each relation entry held inserted with its
- * properties, each one removed, or found absent, removed, read or written alike.
+ * the same hooks, and built through the same builders: its symbols the frame's bindings, by its own names, and its
+ * changes the state its path's clauses referenced or changed, each property set, or cleared where it holds none, each
+ * relation entry held inserted with its properties, each one removed, or found absent, removed, read or written alike.
  *
  * A cache layer, a store given a layer below, applies to what it holds the journals that the frames the layer below gives
  * back are, and those that the layer below's follow gives, as a transaction of its own (`Builders.Store._apply`): to the
@@ -467,7 +469,7 @@ export function _gather(store: any, proposals: Proposals.OfStore, uid: string): 
   const relationOf = (entry: unknown): [any, unknown] => [(Proxies._innerOf(entry) as any)._relation, entry];
   return gather(new Transactions.InMemory(store), uid, made, [...deleted.values()], [...removed.values()].map(relationOf),
     [...inserted.values()].map(relationOf), changed,
-    (x) => _as_committed(store, () => pathOf(store, References.of(store, x))));
+    (x) => _as_committed(store, () => References.of(store, x)));
 }
 
 /** What a transaction changed, as a `Changes.Transaction` of id `uid`, a value of the store whose
@@ -483,29 +485,26 @@ export function _gather(store: any, proposals: Proposals.OfStore, uid: string): 
  *   and is left out by the layer;
  * - `changed`: the properties whose values it changed, each `[holder, name]`, of an object held after it; the value
  *   after is read through the interpreter;
- * - `held(x)`: the path of an object held before it, as it was then, as plain data.
+ * - `held(x)`: the reference of an object held before it, as it was then, a `References.OfObject`.
  *
  * Its symbols: each object it names that was held before, by its reference as it was, its schema too where its path does
  * not imply it (`References.implied`), and each object it made, by its schema, after its owner's. Its changes: for each
  * object deleted, the entry that owned it, removed by its owner's key for it; the entries it removed, then those it
  * inserted, each written on the adjacency of an object it links, one held before and not counted where one can; then
  * the properties it changed, each set to its value or cleared. A counted object is named by its value, a parameter
- * reference in an object's place as itself (CAP-312). */
+ * reference in an object's place as itself (CAP-312). Built through the builders, from the values the hooks give, as
+ * schema data from the start ([CAP-328: journals built through the builders](mbse:mbse-basis/docs/capabilities/README.md#CAP-328)). */
 export function gather(interpreter: any, uid: string, made: Iterable<unknown>, deleted: Iterable<unknown>,
   removed: Iterable<[any, unknown]>, inserted: Iterable<[any, unknown]>, changed: Iterable<[unknown, string]>,
-  held: (x: unknown) => Plain.PlainData): any {
+  held: (x: unknown) => unknown): any {
   const store = interpreter.store;
   const keyOf = (x: unknown): string => JSON.stringify(Proxies._link_key(x));
   const madeKeys = new Set([...made].map(keyOf));
   const deletedKeys = new Set([...deleted].map(keyOf));
   const [removing, inserting, changing] = [[...removed], [...inserted], [...changed]];
   if (removing.length === 0 && inserting.length === 0 && changing.length === 0) return null;
-  const symbols = new Map<string, unknown>(); // each a `Changes.Symbol`, as plain data, in the order first named
+  const symbols = new Map<string, Writer>(); // each a `Changes.Symbol`'s, in the order first named
   const named = new Map<string, string>(); // by the object
-  const schemaReference = (schema: any): PlainMap => {
-    const path: any = Paths.of(schema);
-    return new Map([["path", Plain.ToPlain(store)(path.as_schema(), path)]]);
-  };
   /** The objects that own `x`, through each entry that owns it. */
   const owners = (x: unknown, schema: any): unknown[] => {
     const found: unknown[] = [];
@@ -526,56 +525,28 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
     const found = named.get(keyOf(x));
     if (found !== undefined) return found;
     const schema = interpreter.schema_of(x);
-    let spec: PlainMap;
+    let spec: Writer;
     if (madeKeys.has(keyOf(x))) {
       for (const owner of owners(x, schema)) symbol(owner);
-      spec = new Map([["schema", schemaReference(schema)]]);
+      spec = symbolOf(null, schemaReference(store, schema));
     } else {
-      const path = held(x);
-      spec = new Map([["reference", new Map([["path", path]])]]);
-      let implied: unknown = null;
-      try {
-        implied = References.implied(store, path);
-      } catch { // a path no one schema is implied by: a LookupError
-        implied = null;
-      }
-      if (schema !== implied) spec.set("schema", schemaReference(schema));
+      const reference = held(x);
+      spec = symbolOf(reference, unimplied(store, reference, schema));
     }
     const name = `o${named.size}`;
     named.set(keyOf(x), name);
     symbols.set(name, spec);
     return name;
   };
-  /** The values a holder, an object or an entry, holds of the properties `schema` declares, as plain data. */
-  const values = (holder: unknown, schema: any): PlainMap => {
-    const found: PlainMap = new Map();
-    for (const name of schema.properties.keys()) {
-      const [present, plain] = interpreter.value(holder, schema, name);
-      if (present) found.set(name, plain);
-    }
-    return found;
-  };
   /** What an entry change names an object by, a `Changes.OfLink`: a parameter reference, as itself (CAP-312); a counted
    * object, by its value, which it never changes; else its symbol. */
-  const link = (x: unknown): PlainMap => {
-    if (Proxies._is_parameter(x)) {
-      const durable = Proxies._durable(x);
-      return new Map([["parameter", Plain.ToPlain(store)(durable.as_schema(), durable)]]);
-    }
+  const link = (x: unknown): Writer => {
+    if (Proxies._is_parameter(x)) return linkOf("parameter", Proxies._durable(x));
     const schema = interpreter.schema_of(x);
-    if (Proxies._counted_schema(schema)) {
-      return new Map([["counted", new Map<string, unknown>([["schema", schemaReference(schema)],
-        ["properties", values(x, schema)]])]]);
-    }
-    return new Map([["symbol", symbol(x)]]);
+    if (Proxies._counted_schema(schema)) return counted(store, schema, valuesOf(interpreter, x, schema));
+    return linkOf("symbol", symbol(x));
   };
-  const changes: PlainMap[] = [];
-  const entryChange = (verb: string, holder: PlainMap, adjacency: string, links: PlainMap, properties: PlainMap): void => {
-    const body: PlainMap = new Map<string, unknown>([["holder", holder], ["adjacency", adjacency]]);
-    if (links.size > 0) body.set("links", links);
-    if (properties.size > 0) body.set("properties", properties);
-    changes.push(new Map([["entry", new Map([[verb, body]])]]));
-  };
+  const changes: Writer[] = [];
   const linked = (relation: any, entry: unknown): Map<string, unknown> =>
     new Map([...relation.entry.links.keys()].map((name: string) => [name, interpreter.link(entry, name)]));
   for (const [relation, entry] of removing) { // a deleted object's: its owning entry, by its key; the rest follows from that
@@ -584,9 +555,10 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
     const owned = owning(interpreter, relation, links, lost);
     if (owned !== null) {
       const [adjacency, me] = owned;
-      const keys = values(entry, relation.entry);
-      entryChange("remove", link(links.get(me)), adjacency, new Map(), new Map(Proxies._key_names(relation, me, lost[0]!)
-        .filter((k: string) => keys.has(k)).map((k: string) => [k, keys.get(k)] as [string, unknown])));
+      const keys = valuesOf(interpreter, entry, relation.entry);
+      const owner = link(links.get(me));
+      changes.push(entryOf("remove", owner, adjacency, null, new Map(Proxies._key_names(relation, me, lost[0]!)
+        .filter((k: string) => keys.has(k)).map((k: string) => [k, keys.get(k)] as [string, unknown]))));
     }
   }
   const kept = removing.filter(([relation, entry]) => ![...linked(relation, entry).values()]
@@ -595,27 +567,24 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
     for (const [relation, entry] of entries) {
       const links = linked(relation, entry);
       const [writes, adjacency] = writer(interpreter, relation, links, madeKeys);
-      const others: PlainMap = new Map();
+      const others = new Map<string, Writer>(); // named before its holder
       for (const [other, x] of links) if (other !== writes) others.set(other, link(x));
-      entryChange(verb, link(links.get(writes)), adjacency, others, values(entry, relation.entry));
+      const holder = link(links.get(writes));
+      changes.push(entryOf(verb, holder, adjacency, others, valuesOf(interpreter, entry, relation.entry)));
     }
   }
   for (const [holder, name] of changing) {
     const schema = interpreter.schema_of(holder);
     if (Proxies._counted_schema(schema)) continue; // found by its value, which it never changes
-    const s = symbol(holder);
-    const [present, plain] = interpreter.value(holder, schema, name);
-    changes.push(new Map([["property", present
-      ? new Map([["set", new Map<string, unknown>([["holder", s], ["name", name], ["value", plain]])]])
-      : new Map([["clear", new Map([["holder", s], ["name", name]])]])]]));
+    changes.push(propertyOf(symbol(holder), name, interpreter.value(holder, schema, name)));
   }
-  const plain = new Map<string, unknown>([["id", uid], ["symbols", symbols], ["changes", changes]]);
-  return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain as Plain.PlainData);
+  return transactionOf(store, uid, symbols, changes);
 }
 
 /** A frame's journal ([CAP-318: support for decoupled code](mbse:mbse-basis/docs/capabilities/README.md#CAP-318)): a `Changes.Transaction`, a value of the store
  * whose schemas `interpreter` reads by, with no id, of the state a frame's path's clauses reference, read through the
- * interpreter's hooks (`schema_of`, `value`, `link`, `given`), as `gather` reads what changed:
+ * interpreter's hooks (`schema_of`, `value`, `link`, `given`), as `gather` reads what changed, and built through the
+ * builders, as `gather` builds one:
  *
  * - `bound`: each of the frame's symbols, `[target, reference]`, the object it binds and what `interpreter.given` gives
  *   for it: a `References.OfObject`; a schema object as itself; or a `Transactions.Refused`, a counted object or one
@@ -625,7 +594,8 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
  * - `entries`: `[symbol, adjacency, entry, names]`, each entry held that a clause names on an adjacency of one, or that
  *   an include ships ([CAP-324: include and exclude terms](mbse:mbse-basis/docs/capabilities/CAP-324.md#design)), and `names`, the properties of its relation it carries;
  * - `removed`: `[symbol, adjacency, links, properties]`, each entry a clause removes, or finds absent, that is not held,
- *   its links each a `Changes.OfLink` as plain data and its properties' values, all of an adjacency none.
+ *   its links each `[kind, given]`, a `Changes.OfLink`'s branch, `"symbol"` or `"reference"`, and its symbol or its
+ *   path's value, and its properties' values, all of an adjacency none.
  *
  * Its symbols are the frame's own, by its names, each a `Changes.Symbol`: an object by its reference, its schema too
  * where its path does not imply it, as `gather` writes one; a schema object by its reference from the root module, a
@@ -636,100 +606,189 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
  * carries; each the same entry once, carrying what each time it is given carries. Then each property, set to the value
  * it holds, or cleared where it holds none. */
 export function state(interpreter: any, bound: Map<string, [any, any]>, properties: Iterable<[string, string]>,
-  entries: Iterable<[string, string, any, Iterable<string>]>, removed: Iterable<[string, string, PlainMap, PlainMap]>): any {
+  entries: Iterable<[string, string, any, Iterable<string>]>,
+  removed: Iterable<[string, string, Map<string, [string, unknown]>, Map<string, unknown>]>): any {
   const store = interpreter.store;
   const keyOf = (x: unknown): string => JSON.stringify(Proxies._link_key(x));
-  const symbols: PlainMap = new Map();
+  const symbols = new Map<string, Writer>();
   const named = new Map<string, string>(); // the symbol that binds an object, by the object
-  const schemaReference = (schema: any): PlainMap => {
-    const path: any = Paths.of(schema);
-    return new Map([["path", Plain.ToPlain(store)(path.as_schema(), path)]]);
+  /** What `interpreter.given` gives for an object, as a `References.OfObject`: a schema object by its reference from
+   * the root module, a `References.OfSchema`. A reference is named by its path alone, a `References.OfObject`, as a
+   * frame's journal has always named one, a refinement's (a `References.OfSchema` kept unresolved) among them. */
+  const given = (reference: any): unknown => {
+    if (!Transactions._isReference(store, reference)) return schemaReference(store, reference);
+    if (reference.as_schema() === store.registered("References.OfObject")) return reference;
+    return store.References.OfObject((r: any) => r.path(object(reference.path)));
   };
-  /** What `interpreter.given` gives for an object, as a `References.OfObject`'s plain form: a schema object by its
-   * reference from the root module, a `References.OfSchema`. */
-  const written = (reference: any): Plain.PlainData => Transactions._isReference(store, reference)
-    ? Plain.ToPlain(store)(reference.as_schema(), reference)
-    : new Map<string, Plain.PlainData>([["$schema", "References.OfSchema"], ...schemaReference(reference)]);
   for (const [name, [target, reference]] of bound) {
     if (reference instanceof Transactions.Refused) continue;
-    const symbol: PlainMap = new Map([["reference", written(reference)]]);
-    symbols.set(name, symbol);
     // a schema object, no data; or a reference kept unresolved, what it designates the layer not holding
-    if (!Transactions._isReference(store, reference) || reference === target) continue;
-    const path = pathOf(store, reference);
+    if (!Transactions._isReference(store, reference) || reference === target) {
+      symbols.set(name, symbolOf(given(reference), null));
+      continue;
+    }
     if (!named.has(keyOf(target))) named.set(keyOf(target), name);
-    const schema = interpreter.schema_of(target);
-    let implied: unknown = null;
-    try {
-      implied = References.implied(store, path);
-    } catch { // a path no one schema is implied by: a LookupError
-      implied = null;
-    }
-    if (schema !== implied) symbol.set("schema", schemaReference(schema));
+    symbols.set(name, symbolOf(given(reference), unimplied(store, reference, interpreter.schema_of(target))));
   }
-  const values = (holder: unknown, schema: any): PlainMap => {
-    const found: PlainMap = new Map();
-    for (const name of schema.properties.keys()) {
-      const [present, plain] = interpreter.value(holder, schema, name);
-      if (present) found.set(name, plain);
-    }
-    return found;
-  };
   /** What an entry names an object by, a `Changes.OfLink`. */
-  const link = (x: unknown): PlainMap => {
-    if (Proxies._is_parameter(x)) {
-      const durable = Proxies._durable(x);
-      return new Map([["parameter", Plain.ToPlain(store)(durable.as_schema(), durable)]]);
-    }
+  const link = (x: unknown): Writer => {
+    if (Proxies._is_parameter(x)) return linkOf("parameter", Proxies._durable(x));
     const symbol = named.get(keyOf(x));
-    if (symbol !== undefined) return new Map([["symbol", symbol]]);
+    if (symbol !== undefined) return linkOf("symbol", symbol);
     const schema = interpreter.schema_of(x);
-    if (Proxies._counted_schema(schema)) {
-      return new Map([["counted", new Map<string, unknown>([["schema", schemaReference(schema)],
-        ["properties", values(x, schema)]])]]);
-    }
-    return new Map([["reference", written(interpreter.given(x))]]);
+    if (Proxies._counted_schema(schema)) return counted(store, schema, valuesOf(interpreter, x, schema));
+    return linkOf("reference", given(interpreter.given(x)));
   };
-  const changes: PlainMap[] = [];
-  for (const [symbol, adjacency, links, given] of removed) {
-    const body: PlainMap = new Map<string, unknown>([["holder", new Map([["symbol", symbol]])], ["adjacency", adjacency],
-      ["links", links]]);
-    if (given.size > 0) body.set("properties", given);
-    changes.push(new Map([["entry", new Map([["remove", body]])]]));
+  /** A link a removal names, by the symbol or the path its clause gives. */
+  const removing = ([kind, held]: [string, unknown]): Writer => linkOf(kind, kind === "symbol" ? held
+    : store.References.OfObject((r: any) => r.path(held)));
+  const changes: Writer[] = [];
+  for (const [symbol, adjacency, links, values] of removed) {
+    changes.push(entryOf("remove", linkOf("symbol", symbol), adjacency,
+      new Map([...links].map(([name, held]) => [name, removing(held)] as [string, Writer])), values));
   }
-  const inserted = new Map<string, [string, string, PlainMap, PlainMap, Set<string>]>();
+  const inserted = new Map<string, [string, string, Map<string, Writer>, Map<string, unknown>, Set<string>]>();
   for (const [symbol, adjacency, entry, names] of entries) {
     const holder = bound.get(symbol)![0];
     const schema = interpreter.schema_of(holder);
     const { relation, me } = schema.adjacencies.get(adjacency);
     const links = new Map([...relation.entry.links.keys()].filter((name: string) => name !== me)
       .map((name: string) => [name, interpreter.link(entry, name)] as [string, unknown]));
-    const held = values(entry, relation.entry);
+    const held = valuesOf(interpreter, entry, relation.entry);
+    const written = new Map([...held].map(([name, value]) => // a matching key: the same entry, its values written alike
+      [name, Plain._plain_of(store, relation.entry.properties.get(name).schema, value)] as [string, unknown]));
     const key = JSON.stringify([relation.name, [...links, [me, holder]].map(([name, x]) => [name, keyOf(x)])
-      .sort((a, b) => compareStrings(a[0] as string, b[0] as string)), Json.dumps(canonical(held) as Plain.PlainData)]);
+      .sort((a, b) => compareStrings(a[0] as string, b[0] as string)),
+    Json.dumps(canonical(written) as Plain.PlainData)]);
     if (!inserted.has(key)) {
-      inserted.set(key, [symbol, adjacency, new Map([...links].map(([name, x]) => [name, link(x)] as [string, PlainMap])),
+      inserted.set(key, [symbol, adjacency, new Map([...links].map(([name, x]) => [name, link(x)] as [string, Writer])),
         held, new Set()]);
     }
     for (const name of names) inserted.get(key)![4].add(name);
   }
   for (const [symbol, adjacency, others, held, carried] of inserted.values()) {
-    const body: PlainMap = new Map<string, unknown>([["holder", new Map([["symbol", symbol]])], ["adjacency", adjacency],
-      ["links", others]]);
-    const shown: PlainMap = new Map([...held].filter(([name]) => carried.has(name)));
-    if (shown.size > 0) body.set("properties", shown);
-    changes.push(new Map([["entry", new Map([["insert", body]])]]));
+    changes.push(entryOf("insert", linkOf("symbol", symbol), adjacency, others,
+      new Map([...held].filter(([name]) => carried.has(name)))));
   }
   for (const [symbol, name] of properties) {
     const target = bound.get(symbol)![0];
-    const [present, plain] = interpreter.value(target, interpreter.schema_of(target), name);
-    changes.push(new Map([["property", present
-      ? new Map([["set", new Map<string, unknown>([["holder", symbol], ["name", name], ["value", plain]])]])
-      : new Map([["clear", new Map([["holder", symbol], ["name", name]])]])]]));
+    changes.push(propertyOf(symbol, name, interpreter.value(target, interpreter.schema_of(target), name)));
   }
-  const plain = new Map<string, unknown>([["symbols", symbols], ["changes", changes]]);
-  return Plain.FromPlain(store)(store.registered("Changes.Transaction"), plain as Plain.PlainData);
+  return transactionOf(store, null, symbols, changes);
 }
+
+// --- Building a `Changes.Transaction` through its builders, from values ---
+
+/** What writes a value through its visitor: a `Changes` value's spec, as a builder's member takes one. */
+type Writer = (visitor: any) => any;
+
+/** A schema object's reference from the root module, a `References.OfSchema`, built through its builder. */
+function schemaReference(store: any, schema: any): unknown {
+  return store.References.OfSchema((r: any) => r.path(Paths.of(schema)));
+}
+
+/** The reference of the schema of an object held, `schema`, where the path of its reference does not imply it
+ * (`References.implied`), so that a reader never guesses it; else null. */
+function unimplied(store: any, reference: unknown, schema: any): unknown {
+  let implied: unknown = null;
+  try {
+    implied = References.implied(store, pathOf(store, reference));
+  } catch { // a path no one schema is implied by: a LookupError
+    implied = null;
+  }
+  return schema === implied ? null : schemaReference(store, schema);
+}
+
+/** A `Changes.Symbol`: an object held, by its reference, and its schema where given; a new one, by its schema. */
+function symbolOf(reference: unknown, schema: unknown): Writer {
+  return (s: any) => {
+    const held = reference === null ? s : s.reference(reference);
+    return schema === null ? held : held.schema(schema);
+  };
+}
+
+/** Writes a value, a scalar or a value carrying its schema, a parameter reference standing in its place among them,
+ * through the `Visitors.OfAny` that holds a payload, by its kind. */
+function put(a: any, value: any): any {
+  if (Proxies._is_parameter(value)) return a.as_parameter(value);
+  if (Schemas.hostOf(value) !== null) return a.as_scalar(value);
+  return a[SELECTS.get(value.as_schema().constructor) ?? "as_container"](value);
+}
+
+/** The visitor's member that writes a value of each kind of record schema; a container's otherwise. */
+const SELECTS = new Map<unknown, string>([[Schemas.OfObject.Data, "as_object"], [Schemas.OfUnion.Data, "as_union"],
+  [Schemas.OfIntersection.Data, "as_intersection"]]);
+
+/** A container of payloads by name, each a property's value. */
+function payloads(values: Map<string, unknown>): Writer {
+  return (p: any) => p.as_value((a: any) => a.as_container((c: any) => {
+    for (const [name, value] of values) put(c.at(name), value);
+    return c;
+  }));
+}
+
+/** A `Changes.OfLink`: its branch `kind` holding `given`, a symbol's name, or a reference's value. */
+function linkOf(kind: string, given: unknown): Writer {
+  return (l: any) => l[kind](given);
+}
+
+/** A `Changes.OfLink` naming a counted object by its value: its schema and its properties' values. */
+function counted(store: any, schema: any, values: Map<string, unknown>): Writer {
+  const reference = schemaReference(store, schema);
+  return (l: any) => l.counted((c: any) => c.schema(reference).properties(payloads(values)));
+}
+
+/** The values a holder, an object or an entry, holds of the properties `schema` declares, as the interpreter's `value`
+ * gives them, by name; those it holds none of left out. */
+function valuesOf(interpreter: any, holder: unknown, schema: any): Map<string, unknown> {
+  const found = new Map<string, unknown>();
+  for (const name of schema.properties.keys()) {
+    const value = interpreter.value(holder, schema, name);
+    if (value !== null && value !== undefined) found.set(name, value);
+  }
+  return found;
+}
+
+/** A `Changes.Change` of an entry, inserted or removed (`verb`), written on its holder's adjacency: its other links,
+ * where given, and its properties' values, where it has any. */
+function entryOf(verb: string, holder: Writer, adjacency: string, links: Map<string, Writer> | null,
+  properties: Map<string, unknown>): Writer {
+  const body = (b: any): any => {
+    let written = b.holder(holder).adjacency(adjacency);
+    if (links !== null) written = written.links(container(links, "as_union"));
+    return properties.size > 0 ? written.properties(payloads(properties)) : written;
+  };
+  return (u: any) => u.entry((e: any) => e[verb](body));
+}
+
+/** A `Changes.Change` of a property of the object a symbol names: set to its value, or cleared where it is null. */
+function propertyOf(holder: string, name: string, value: unknown): Writer {
+  if (value === null || value === undefined) {
+    return (u: any) => u.property((p: any) => p.clear((c: any) => c.holder(holder).name(name)));
+  }
+  return (u: any) => u.property((p: any) => p.set((s: any) => s.holder(holder).name(name).value(
+    (v: any) => v.as_value((a: any) => put(a, value)))));
+}
+
+/** A container written through its visitor, each element at its index, by its writer through `select`. */
+function filled(c: any, elements: Iterable<[unknown, Writer]>, select: string): any {
+  for (const [index, write] of elements) c.at(index)[select](write);
+  return c;
+}
+
+/** A container property's value, written through its visitor (`filled`). */
+function container(elements: Iterable<[unknown, Writer]>, select: string): Writer {
+  return (p: any) => p.as_value((a: any) => a.as_container((c: any) => filled(c, elements, select)));
+}
+
+/** A `Changes.Transaction` of `store`'s, built through its builders: its id, where given, its symbols and its
+ * changes. */
+function transactionOf(store: any, uid: string | null, symbols: Map<string, Writer>, changes: Writer[]): any {
+  return store.Changes.Transaction((t: any) => (uid === null ? t : t.id(uid))
+    .symbols(container(symbols, "as_object"))
+    .changes(container(changes.map((write, i) => [BigInt(i), write] as [unknown, Writer]), "as_union")));
+}
+
 
 /** A frame's bindings, read from its journal (CAP-318): each symbol's reference, by its name. */
 export function _bindings(transaction: any): Map<string, any> {

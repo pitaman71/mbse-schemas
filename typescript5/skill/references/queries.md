@@ -249,7 +249,9 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   layer's commit (`check_uniques`), and the stream `txn.exec` gives. The class gives what only its layer knows, which
   the interpreter drives, reading and writing the layer directly, not through the Store interface: its reads
   (`candidates`, `named`, `designated`, `schema_of`, `key`, `value`, `entries`, `link`, `linking`, `part`, `shown`,
-  `given`, an object's reference or a `Transactions.Refused`), its writes (`assign`, `insert`, `remove`, `create`, `upserted`), its transaction's `uid`,
+  `given`, an object's reference or a `Transactions.Refused`), its writes (`assign`, `insert`, `remove`, `create`, `upserted`),
+  each property's value, as `value` gives it and the writes take it, schema data (a scalar, or a value carrying its
+  schema), never plain form; its transaction's `uid`,
   its transaction itself, `transaction()` (a context manager in Python, a function given the scope's body in
   TypeScript), which gives the `Transactions.Transaction` and commits at its end, or commits nothing where
   `txn.refusal` is set or a write failed having written,
@@ -271,7 +273,8 @@ and its items apply in order ([CAP-143: specs declarative, no read-modify-write]
   `insert` replaces the one entry held where `Transactions.single(relation, me)`; its commit checks each relation it
   inserted into with `check_uniques(relation, inserted)`, records the transaction with
   `Provenance.record(interpreter, expression, created, written)`, and gathers what it commits, net, from its own
-  transaction, as `Changes.gather(interpreter, uid, made, deleted, removed, inserted, changed, held)`; the schema a
+  transaction, as `Changes.gather(interpreter, uid, made, deleted, removed, inserted, changed, held)`, `held(x)` the
+  reference an object held before had then, which builds the journal through the builders; the schema a
   path implies is `References.implied(store, path)`; and a callback is built into an expression by `store.expressed(spec)`,
   as `txn.exec` builds one, so that `Changes.apply` works within it in any layer.
   - Python: [LAY-05: What every layer shares, public](mbse:mbse-schemas/python3/tests/40_Layers.ipynb#LAY-05) · TypeScript: [LAY-05: What every layer shares, public](mbse:mbse-schemas/typescript5/tests/40_Layers.ipynb#LAY-05)

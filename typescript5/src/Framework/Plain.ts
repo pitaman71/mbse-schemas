@@ -2087,14 +2087,7 @@ export function FromPlain(store: Visitors.OfStore): FromPlainCall {
   const Value = (schema: unknown, plain: unknown): unknown => {
     let decoded = decode(schema as Schemas.OfAny.Data, plain, [], store);
     if (decoded instanceof DecodedRecord || decoded instanceof DecodedElements) {
-      let name: string;
-      try {
-        name = store.name_of(decoded.schema);
-      } catch { // name_of throws only LookupError
-        throw new TypeError("a standalone value is built through the store's builder of its schema, which the store "
-          + "registers; this one is not registered");
-      }
-      decoded = new Assigned(name, decoded, store);
+      decoded = new Assigned(decoded.schema, decoded, store); // built by its schema, which may have no name (CAP-333)
     }
     return decoded instanceof Assigned ? decoded.make() : decoded;
   };

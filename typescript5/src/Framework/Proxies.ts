@@ -1145,6 +1145,12 @@ export function _mapping(value: unknown): [unknown, unknown][] | null {
   return prototype === Object.prototype || prototype === null ? Object.entries(value as object) : null;
 }
 
+/** Whether `value` is a host map (by index) or iterable (by position), a shorthand for a container holding its
+ * elements. */
+function hostContainer(value: unknown): boolean {
+  return _mapping(value) !== null || (isIterable(value) && typeof value !== "string" && !isBytes(value));
+}
+
 function isScalar(value: unknown): value is Visitors.Scalar {
   const kind = typeof value;
   return kind === "bigint" || kind === "number" || kind === "string" || kind === "boolean" || isBytes(value);
@@ -1382,9 +1388,18 @@ function makeScalar(values: Values, name: string, schema: unknown, writable: boo
 }
 
 /** Refuses a scalar written as a value of a restricted `OfAny` whose host type is not exactly that of one of its scalar
- * schemas ("`OfAny` returns", [CAP-157: values of any schema, restricted or not](mbse:mbse-basis/docs/capabilities/CAP-157.md#decided)): a bool is not an int. */
+ * schemas ("`OfAny` returns", [CAP-157: values of any schema, restricted or not](mbse:mbse-basis/docs/capabilities/CAP-157.md#decided)): a bool is not an int. Unrestricted, it refuses
+ * what is not a scalar, which carries no schema, rather than hold what every reader sees as nothing
+ * ([CAP-332: a list given to a value of any schema is kept](mbse:mbse-basis/docs/capabilities/README.md#CAP-332)). */
 function restrictedScalar(restriction: Schemas.OfAny.Value | null, value: unknown, label: string): void {
-  if (restriction === null || restriction.schemas.length === 0 || value === null || value === undefined) return;
+  if (restriction === null || value === null || value === undefined) return;
+  if (restriction.schemas.length === 0) {
+    if (!isScalar(value)) {
+      throw new TypeError(`${label} holds a value of any schema: give a value, which carries its schema, not a ${
+        typeName(value)}`);
+    }
+    return;
+  }
   if (!restriction.schemas.some((t) => t instanceof Schemas.OfScalar.Data && Schemas.isScalarOf(t.type, value))) {
     throw new TypeError(`${label} does not hold a value of ${typeName(value)}: it holds one of ${
       restriction.schemas.map(shownType).join(", ")}`);
@@ -1616,8 +1631,8 @@ class _Any {
   /** Writes a container given as a value: its elements are copied when it is placed. A map (by index) or an iterable
    * (by position) is a shorthand for one holding its elements, which replaces the one held: nothing merges. */
   _replaceContainer(value: unknown): void {
-    const elements = _mapping(value) ?? (isIterable(value) && typeof value !== "string" && !isBytes(value)
-      ? [...value].map((element, i) => [BigInt(i), element] as [unknown, unknown]) : null);
+    const elements = _mapping(value) ?? (hostContainer(value)
+      ? [...(value as Iterable<unknown>)].map((element, i) => [BigInt(i), element] as [unknown, unknown]) : null);
     if (elements !== null) {
       const attach = (builder: unknown): void => {
         this._touch();
@@ -1713,6 +1728,8 @@ class _Any {
     }
     if (this._any !== null && (isRecordData(value) || isRecordBuilder(value) || isContaining(value))) {
       this._ofAny(innerOf(value)._schema.constructor, value);
+    } else if (this._any !== null && hostContainer(value)) { // of the one container schema its restriction allows (CAP-332)
+      this._type = this._only(Schemas.OfContainer.Data) ?? this._any; // else refused as a scalar
     }
     const held = this._type;
     if (held instanceof Schemas.OfUnion.Data && held.flat

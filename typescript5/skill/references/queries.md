@@ -35,12 +35,14 @@ binds keeps its object.
 - **An upsert writes each owned object's owning entry in the same clause.** A symbol whose schema is owned, which the
   upsert may create, is written with its one owning entry: an entry of its owner's owning adjacency that links it and
   gives every key, written in the owner's spec or in its own, its owner a singleton, a symbol given a reference, an
-  object reference, a symbol a term before the upsert binds, or a symbol written with its own owning entry. A symbol a
+  object reference, a symbol a term before the upsert binds, or a symbol written with its own owning entry. List each
+  owner before what it owns: the upsert binds a clause's symbols in the order the clause lists them. A symbol a
   term before the upsert binds, such as a map's, is found and never created, so it needs none; nor does a symbol given a
   reference, a singleton, a counted object or a schema object. A symbol that only an input frame binds is checked: give
-  it a reference instead. The store refuses a clause that leaves an owning entry out, gives a symbol two, leaves a key
-  open, or whose owners own each other, before anything runs. The upsert binds each
-  owner before what it owns, so that the order of the symbols decides nothing
+  it a reference instead, or name it in the context you validate with. `Transactions.validate(store, transaction,
+  context)` reports, on request and from the expression alone, a clause that leaves an owning entry out, gives a symbol
+  two, leaves a key open, lists an owned symbol before its owner, or whose owners own each other; interpreting an
+  expression checks none of it, and runs such a clause as written
   ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md)).
   - Python: [TXN-25: Ownership checked in upsert clauses](mbse:mbse-schemas/python3/tests/31_Transactions.ipynb#TXN-25) · TypeScript: [TXN-25: Ownership checked in upsert clauses](mbse:mbse-schemas/typescript5/tests/31_Transactions.ipynb#TXN-25)
   - Python: [T10.6: Writing from frames](mbse:mbse-schemas/python3/tutorials/10_Asking_The_Store.ipynb#T10.6) · TypeScript: [T10.6: Writing from frames](mbse:mbse-schemas/typescript5/tutorials/10_Asking_The_Store.ipynb#T10.6)

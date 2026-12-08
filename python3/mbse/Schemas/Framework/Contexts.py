@@ -14,19 +14,22 @@ Value schemas, which every store holds, its own, as it holds `References`:
 A context is a value, complete in itself: nothing links it to another. A sub-context is copied, as the user decided
 ([the Context + References + Changes cleanup proposal](mbse:mbse-basis/proposals/CONTEXT-REFERENCES-CHANGES.md#decided)):
 `within(store, outer, own)` gives a new context that holds the outer context's entries, with the entries of `own`
-added, each replacing the outer entry of its name. `validate(store, context)` reports a context's problems, among them
+added, each replacing the outer entry of its name; `keeping(store, context, names)` gives a new context that holds only
+the entries of `context` whose names `names` gives, as a scope that no longer binds a name drops it
+([CAP-335: a sub-context that keeps only named entries](mbse:mbse-basis/docs/capabilities/README.md#CAP-335)). `validate(store, context)` reports a context's problems, among them
 a symbol whose schema is not an object schema: the schema argument of `References.OfSchema[Schemas.OfObject]`
 constrains it ([CAP-320: schema and value references](mbse:mbse-basis/docs/capabilities/README.md#CAP-320)).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from . import Plain, Proxies, References
 from . import Schemas as S
 
-__all__ = ["install", "within", "validate"]
+__all__ = ["install", "within", "keeping", "validate"]
 
 CONTEXT = "Contexts.OfContext"
 _CONTAINERS = ("variables", "symbols", "parameters")
@@ -80,6 +83,23 @@ def within(store: Any, outer: Any, own: Any) -> Any:
     written = [Plain.ToPlain(store)(schema, _context(store, given, "Contexts.within")) for given in (outer, own)]
     merged = {name: {**written[0].get(name, {}), **written[1].get(name, {})} for name in _CONTAINERS}
     return Plain.FromPlain(store)(schema, {name: entries for name, entries in merged.items() if entries})
+
+
+def keeping(store: Any, context: Any, names: Iterable[str]) -> Any:
+    """A sub-context: a new `Contexts.OfContext` that holds only the entries of `context`, variables, symbols and
+    parameters alike, whose names `names` gives ([CAP-335: a sub-context that keeps only named entries](mbse:mbse-basis/docs/capabilities/README.md#CAP-335)). It is built through the context's builder
+    from the entries read through its visitor, each copied as it is placed, so that nothing links it to `context`."""
+    _context(store, context, "Contexts.keeping")
+    named = set(names)
+    kept = {container: {name: entry for name, entry in entries(store, context, container).items() if name in named}
+            for container in _CONTAINERS}
+
+    def build(c: Any) -> Any:
+        for container, held in kept.items():
+            if held:
+                getattr(c, container)(held)
+        return c
+    return store.Contexts.OfContext(build)
 
 
 def entries(store: Any, context: Any, container: str) -> dict[str, Any]:

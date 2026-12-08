@@ -161,13 +161,16 @@ schemas from anything a program holds; the builders make a new version beside a 
    "invalid", "partial" or "bound". Data that holds no parameter reference validates as it does without a context.
    Where a procedure meets a statement that assigns or binds names, it makes a sub-context by copying:
    `Contexts.within(store, outer, own)` gives a new context holding the outer context's entries, each of its own
-   replacing the outer entry of its name, linked to neither. `Contexts.validate(store, context)` reports a context's
+   replacing the outer entry of its name, linked to neither; where a scope stops binding names, as a reduce drops
+   symbols, `Contexts.keeping(store, context, names)` gives a new context holding only the entries named
+   ([CAP-335: a sub-context that keeps only named entries](mbse:mbse-basis/docs/capabilities/README.md#CAP-335)). `Contexts.validate(store, context)` reports a context's
    own problems: an entry named otherwise than its key, a symbol whose schema is not an object schema, a schema
    reference that designates no schema object the store holds, and a parameter both bound and assigned.
    [CAP-313: parameter references valid where their parameters are assigned or bound](mbse:mbse-basis/docs/capabilities/README.md#CAP-313),
    [CAP-319: contexts as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-319).
    - Python: [PAR-09: Validation takes a context at every entry point; a reference it gives the right schema is bound](mbse:mbse-schemas/python3/tests/22_Parametrics.ipynb#PAR-09) · TypeScript: [PAR-09: Validation takes a context at every entry point; a reference it gives the right schema is bound](mbse:mbse-schemas/typescript5/tests/22_Parametrics.ipynb#PAR-09)
    - Python: [PAR-10: A reference whose parameter its context neither assigns nor binds is partial, and valid](mbse:mbse-schemas/python3/tests/22_Parametrics.ipynb#PAR-10) · TypeScript: [PAR-10: A reference whose parameter its context neither assigns nor binds is partial, and valid](mbse:mbse-schemas/typescript5/tests/22_Parametrics.ipynb#PAR-10)
+   - Python: [CTX-05: A sub-context keeps only named entries](mbse:mbse-schemas/python3/tests/39_Contexts.ipynb#CTX-05) · TypeScript: [CTX-05: A sub-context keeps only named entries](mbse:mbse-schemas/typescript5/tests/39_Contexts.ipynb#CTX-05)
    - Python: [PAR-11: A reference is invalid where its context gives its parameter the wrong kind of thing or another schema](mbse:mbse-schemas/python3/tests/22_Parametrics.ipynb#PAR-11) · TypeScript: [PAR-11: A reference is invalid where its context gives its parameter the wrong kind of thing or another schema](mbse:mbse-schemas/typescript5/tests/22_Parametrics.ipynb#PAR-11)
    - Python: [PAR-12: Data that holds no parameter reference validates as without a context](mbse:mbse-schemas/python3/tests/22_Parametrics.ipynb#PAR-12) · TypeScript: [PAR-12: Data that holds no parameter reference validates as without a context](mbse:mbse-schemas/typescript5/tests/22_Parametrics.ipynb#PAR-12)
    - Python: [CTX-02: A context built through the builders, written and read back the same](mbse:mbse-schemas/python3/tests/39_Contexts.ipynb#CTX-02) · TypeScript: [CTX-02: A context built through the builders, written and read back the same](mbse:mbse-schemas/typescript5/tests/39_Contexts.ipynb#CTX-02)

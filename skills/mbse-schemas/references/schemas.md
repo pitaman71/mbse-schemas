@@ -163,7 +163,7 @@ schemas from anything a program holds; the builders make a new version beside a 
    `Contexts.within(store, outer, own)` gives a new context holding the outer context's entries, each of its own
    replacing the outer entry of its name, linked to neither; where a scope stops binding names, as a reduce drops
    symbols, `Contexts.keeping(store, context, names)` gives a new context holding only the entries named
-   (CAP-335, a sub-context that keeps only named entries). `Contexts.validate(store, context)` reports a context's
+   ([CAP-335: a sub-context that keeps only named entries](mbse:mbse-basis/docs/capabilities/README.md#CAP-335)). `Contexts.validate(store, context)` reports a context's
    own problems: an entry named otherwise than its key, a symbol whose schema is not an object schema, a schema
    reference that designates no schema object the store holds, and a parameter both bound and assigned.
    [CAP-313: parameter references valid where their parameters are assigned or bound](mbse:mbse-basis/docs/capabilities/README.md#CAP-313),

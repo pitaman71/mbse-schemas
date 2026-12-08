@@ -1394,41 +1394,60 @@ function owning(store: any, pattern: any): Map<string, [string | null, string[]]
   const schemas = new Map<string, any>([...pattern.symbols].map(([name, symbol]: [string, any]) =>
     [name, _recordedSchema(store, name, symbol)]));
   const found = new Map<string, [string | null, string[]][]>();
+  let read: [string, any, Map<string, string | null>, Set<string>][] | null = null; // the entries, once read
   for (const [name, symbol] of pattern.symbols as Map<string, any>) {
     const schema = symbol.schema;
     if (schema === null || Proxies._counted_schema(schema) || schema.singleton !== null || meta(store, schema)) continue;
     const owners = Proxies._owner_adjacencies(schema) as any[];
     const owned: [string | null, string[]][] = [];
     found.set(name, owned);
-    for (const [other, given] of clauses) {
-      for (const clause of given) {
-        const written = clause.as_adjacency; // the branch its union holds; empty where it holds another
-        if (written.as_schema() === null) continue;
-        const adjacency = schemas.get(other).adjacencies.get(written.name.get());
-        for (const [, verb] of heldBy(written.mutations)) {
-          const inserted = verb.insert;
-          if (inserted.as_schema() === null) continue;
-          for (const [, entry] of heldBy(inserted.entries)) {
-            const [links, values] = entryGiven(entry);
-            const relation = adjacency.relation;
-            if (other === name && adjacency.owner) { // its own: the entry links its owner
-              const link = [...relation.entry.links.keys()].find((held: string) => held !== adjacency.me) as string;
-              const keys = Proxies._key_names(relation, link, adjacency.me) as string[];
-              owned.push([links.get(link) ?? null, keys.filter((key) => !values.has(key))]);
-              continue;
-            }
-            for (const [link, linked] of links) { // its owner's: the entry links it
-              if (linked === name && owners.some((a: any) => a.relation === relation && a.me === link)) {
-                const keys = Proxies._key_names(relation, adjacency.me, link) as string[];
-                owned.push([other, keys.filter((key) => !values.has(key))]);
-              }
-            }
-          }
+    let walk: Iterable<[string, any, Map<string, string | null>, Set<string>]>;
+    if (read === null) { // the first symbol's walk reads them, in order; the others walk what it read
+      read = [];
+      walk = insertedEntries(clauses, schemas, read);
+    } else {
+      walk = read;
+    }
+    for (const [other, adjacency, links, values] of walk) {
+      const relation = adjacency.relation;
+      if (other === name && adjacency.owner) { // its own: the entry links its owner
+        const link = [...relation.entry.links.keys()].find((held: string) => held !== adjacency.me) as string;
+        const keys = Proxies._key_names(relation, link, adjacency.me) as string[];
+        owned.push([links.get(link) ?? null, keys.filter((key) => !values.has(key))]);
+        continue;
+      }
+      for (const [link, linked] of links) { // its owner's: the entry links it
+        if (linked === name && owners.some((a: any) => a.relation === relation && a.me === link)) {
+          const keys = Proxies._key_names(relation, adjacency.me, link) as string[];
+          owned.push([other, keys.filter((key) => !values.has(key))]);
         }
       }
     }
   }
   return found;
+}
+
+/** Each entry a pattern's `as_adjacency` clauses insert, in spec order, as the symbol whose clause inserts it, the
+ * adjacency of that symbol's schema it is inserted through, and what it gives (`entryGiven`), each appended to `read`
+ * as it is yielded, so that `owning` reads the entries once, however many symbols it walks them for. */
+function* insertedEntries(clauses: Map<string, any[]>, schemas: Map<string, any>,
+  read: [string, any, Map<string, string | null>, Set<string>][]): Generator<[string, any, Map<string, string | null>, Set<string>]> {
+  for (const [other, given] of clauses) {
+    for (const clause of given) {
+      const written = clause.as_adjacency; // the branch its union holds; empty where it holds another
+      if (written.as_schema() === null) continue;
+      const adjacency = schemas.get(other).adjacencies.get(written.name.get());
+      for (const [, verb] of heldBy(written.mutations)) {
+        const inserted = verb.insert;
+        if (inserted.as_schema() === null) continue;
+        for (const [, entry] of heldBy(inserted.entries)) {
+          const [links, values] = entryGiven(entry);
+          read.push([other, adjacency, links, values]);
+          yield [other, adjacency, links, values];
+        }
+      }
+    }
+  }
 }
 
 /** What an entry's clause gives, read through its visitors, each part the branch its union holds: the links it sets,
@@ -1544,6 +1563,36 @@ function heldBy(property: any): [unknown, any][] {
   property.as_value((a: any) => {
     found = elementsOf(a);
   });
+  return found;
+}
+
+/** An entry a spec's clause inserts, as `insertions` reads it: the links it sets, each with the symbol whose object it
+ * links, null where it links one otherwise, in order; and its properties' clauses, each its visitor, in order. */
+type Inserted = [[string, unknown][], any[]];
+
+/** A spec's adjacency clauses, by symbol (`clauses`, as `clausesOf` gives them): each as the adjacency's name and the
+ * entries it inserts, read through their visitors once, so that `Interpreter._located` reads none again for each symbol
+ * it places (object identity 60 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)). */
+function insertions(clauses: Map<string, any[]>): Map<string, [string, Inserted[]][]> {
+  const found = new Map<string, [string, Inserted[]][]>();
+  for (const [other, given] of clauses) {
+    const written: [string, Inserted[]][] = [];
+    found.set(other, written);
+    for (const clause of given) {
+      const [kind, body] = branchOf(clause);
+      if (kind !== "as_adjacency") continue;
+      const entries: Inserted[] = [];
+      for (const entry of verbsOf(body).filter(([verb]) => verb === "insert").flatMap(([, held]) => held)) {
+        const parts = elementsHeld(entry.mutations).map(branchOf);
+        entries.push([
+          parts.filter(([partKind]) => partKind === "as_link")
+            .map(([, part]) => [part.name.get(), verbOf(part).set.reference.symbol.get()] as [string, unknown]),
+          parts.filter(([partKind]) => partKind === "as_property").map(([, part]) => part),
+        ]);
+      }
+      written.push([body.name.get(), entries]);
+    }
+  }
   return found;
 }
 
@@ -2273,6 +2322,7 @@ export abstract class Interpreter {
   _bind(pattern: any, frame: Bound, upsert: boolean, key: unknown = null, halted: Bound[] | null = null): Bound[] {
     const store = this.store;
     const clauses = clausesOf(this.store, pattern);
+    let inserted: Map<string, [string, Inserted[]][]> | null = null; // the entries it inserts, once read
     let frames: Bound[] = [new Map(frame)];
     const cache = halted !== null && this.cache; // a cache layer's, read-only: what it can know alone
     for (const name of upsert ? inOrder(store, pattern, frame) : [...pattern.symbols.keys()].filter((symbol: string) => !frame.has(symbol))) {
@@ -2309,7 +2359,11 @@ export abstract class Interpreter {
         }
         const own = clauses.get(name) ?? [];
         const identifying = own.filter((clause) => identifies(store, schema, clause));
-        const located = identifying.length > 0 ? null : this._located(pattern, clauses, name, schema, partial);
+        let located: unknown[] | null = null;
+        if (identifying.length === 0) { // the entries read once, where a symbol is first placed by its owner's
+          inserted ??= insertions(clauses);
+          located = this._located(pattern, inserted, name, schema, partial);
+        }
         let found: any[];
         if (located !== null) { // placed by its owner's entries, which a symbol bound before it gives (60)
           found = located;
@@ -2375,23 +2429,18 @@ export abstract class Interpreter {
   /** Where a symbol's object is owned through an adjacency it has no name for, the entry that places it in a symbol's
    * spec bound before it (object identity 60 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)): the objects linked by each of the owner's entries agreeing with the
    * properties it gives, one where they give its keys, every one where they leave them open, none where none agrees;
-   * null where no spec gives such an entry. */
-  _located(pattern: any, clauses: Map<string, any[]>, name: string, schema: any, frame: Bound): unknown[] | null {
+   * null where no spec gives such an entry. `inserted` is the spec's entries, as `insertions` reads them, once for every
+   * symbol a pattern binds. */
+  _located(pattern: any, inserted: Map<string, [string, Inserted[]][]>, name: string, schema: any, frame: Bound): unknown[] | null {
     const owning = [...schema.adjacencies.values(), ...schema.anonymous].filter((a: any) => a.owner);
-    for (const [other, written] of clauses) {
+    for (const [other, written] of inserted) {
       if (!frame.has(other) || owning.length === 0) continue;
-      for (const clause of written) {
-        const [kind, body] = branchOf(clause);
-        if (kind !== "as_adjacency") continue;
+      for (const [adjacency, entries] of written) {
         const otherSchema = this._schema(pattern, other, frame);
-        const adjacency = body.name.get();
         const relation = otherSchema.adjacencies.get(adjacency).relation;
-        for (const entry of verbsOf(body).filter(([verb]) => verb === "insert").flatMap(([, entries]) => entries)) {
-          const parts = elementsHeld(entry.mutations).map(branchOf);
-          const link = parts.find(([partKind, part]) => partKind === "as_link"
-            && verbOf(part).set.reference.symbol.get() === name)?.[1].name.get();
+        for (const [links, properties] of entries) {
+          const link = links.find(([, symbol]) => symbol === name)?.[0];
           if (link === undefined || !owning.some((a: any) => a.relation === relation && a.me === link)) continue;
-          const properties = parts.filter(([partKind]) => partKind === "as_property").map(([, part]) => part);
           return this.entries(frame.get(other), otherSchema, adjacency)
             .filter((held: any) => properties.every((p) => agree(this.value(held, relation.entry, p.name.get()),
               given(this.store, p, relation.entry.properties))))

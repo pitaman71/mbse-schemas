@@ -1251,35 +1251,53 @@ def _owning(store: Any, pattern: Any) -> dict[str, list[tuple[str | None, list[s
     clauses = _clauses(store, pattern)
     schemas = {name: _recorded_schema(store, name, symbol) for name, symbol in pattern.symbols.items()}
     owning: dict[str, list[tuple[str | None, list[str]]]] = {}
+    read: list[tuple[str, Any, dict[str, str | None], set[str]]] | None = None  # the entries, once read
     for name, symbol in pattern.symbols.items():
         schema = symbol.schema
         if schema is None or Proxies._counted_schema(schema) or schema.singleton is not None or _meta(store, schema):
             continue
         owners = Proxies._owner_adjacencies(schema)
         found = owning[name] = []
-        for other, given in clauses.items():
-            for clause in given:
-                written = clause.as_adjacency  # the branch its union holds; empty where it holds another
-                if written.as_schema() is None:
-                    continue
-                adjacency = schemas[other].adjacencies[written.name.get()]
-                for _, verb in _held_by(written.mutations):
-                    inserted = verb.insert
-                    if inserted.as_schema() is None:
-                        continue
-                    for _, entry in _held_by(inserted.entries):
-                        links, values = _entry_given(entry)
-                        relation = adjacency.relation
-                        if other == name and adjacency.owner:  # its own: the entry links its owner
-                            link = next(link for link in relation.entry.links if link != adjacency.me)
-                            keys = Proxies._key_names(relation, link, adjacency.me)
-                            found.append((links.get(link), [key for key in keys if key not in values]))
-                            continue
-                        for link, linked in links.items():  # its owner's: the entry links it
-                            if linked == name and any(a.relation is relation and a.me == link for a in owners):
-                                keys = Proxies._key_names(relation, adjacency.me, link)
-                                found.append((other, [key for key in keys if key not in values]))
+        if read is None:  # the first symbol's walk reads them, in order; the others walk what it read
+            read = []
+            walk: Iterable[tuple[str, Any, dict[str, str | None], set[str]]] = \
+                _inserted_entries(clauses, schemas, read)
+        else:
+            walk = read
+        for other, adjacency, links, values in walk:
+            relation = adjacency.relation
+            if other == name and adjacency.owner:  # its own: the entry links its owner
+                link = next(link for link in relation.entry.links if link != adjacency.me)
+                keys = Proxies._key_names(relation, link, adjacency.me)
+                found.append((links.get(link), [key for key in keys if key not in values]))
+                continue
+            for link, linked in links.items():  # its owner's: the entry links it
+                if linked == name and any(a.relation is relation and a.me == link for a in owners):
+                    keys = Proxies._key_names(relation, adjacency.me, link)
+                    found.append((other, [key for key in keys if key not in values]))
     return owning
+
+
+def _inserted_entries(clauses: dict[str, list[Any]], schemas: dict[str, Any],
+                      read: list[tuple[str, Any, dict[str, str | None], set[str]]]
+                      ) -> Iterator[tuple[str, Any, dict[str, str | None], set[str]]]:
+    """Each entry a pattern's `as_adjacency` clauses insert, in spec order, as the symbol whose clause inserts it, the
+    adjacency of that symbol's schema it is inserted through, and what it gives (`_entry_given`), each appended to
+    `read` as it is yielded, so that `_owning` reads the entries once, however many symbols it walks them for."""
+    for other, given in clauses.items():
+        for clause in given:
+            written = clause.as_adjacency  # the branch its union holds; empty where it holds another
+            if written.as_schema() is None:
+                continue
+            adjacency = schemas[other].adjacencies[written.name.get()]
+            for _, verb in _held_by(written.mutations):
+                inserted = verb.insert
+                if inserted.as_schema() is None:
+                    continue
+                for _, entry in _held_by(inserted.entries):
+                    links, values = _entry_given(entry)
+                    read.append((other, adjacency, links, values))
+                    yield other, adjacency, links, values
 
 
 def _entry_given(entry: Any) -> tuple[dict[str, str | None], set[str]]:
@@ -1382,6 +1400,32 @@ def _held_by(prop: Any) -> list[Any]:
     """The elements of the container a property holds, read through its visitor, in order."""
     found: list[Any] = []
     prop.as_value(lambda a: found.extend(_entries(a)))
+    return found
+
+
+_Inserted = tuple[list[tuple[str, str | None]], list[Any]]
+"""An entry a spec's clause inserts, as `_insertions` reads it: the links it sets, each with the symbol whose object it
+links, None where it links one otherwise, in order; and its properties' clauses, each its visitor, in order."""
+
+
+def _insertions(clauses: dict[str, list[Any]]) -> dict[str, list[tuple[str, list[_Inserted]]]]:
+    """A spec's adjacency clauses, by symbol (`clauses`, as `_clauses` gives them): each as the adjacency's name and the
+    entries it inserts, read through their visitors once, so that `Interpreter._located` reads none again for each
+    symbol it places (object identity 60 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided))."""
+    found: dict[str, list[tuple[str, list[_Inserted]]]] = {}
+    for other, given in clauses.items():
+        found[other] = []
+        for clause in given:
+            kind, body = _branch(clause)
+            if kind != "as_adjacency":
+                continue
+            entries: list[_Inserted] = []
+            for entry in (entry for verb, held in _verbs(body) if verb == "insert" for entry in held):
+                parts = [_branch(part) for part in _elements(entry.mutations)]
+                entries.append(([(part.name.get(), _verb(part).set.reference.symbol.get())
+                                 for part_kind, part in parts if part_kind == "as_link"],
+                                [part for part_kind, part in parts if part_kind == "as_property"]))
+            found[other].append((body.name.get(), entries))
     return found
 
 
@@ -2046,6 +2090,7 @@ class Interpreter(abc.ABC):
         so that the layer below decides."""
         store = self.store
         clauses = _clauses(store, pattern)
+        inserted: dict[str, list[tuple[str, list[_Inserted]]]] | None = None  # the entries it inserts, once read
         frames = [dict(frame)]
         cache = halted is not None and self.cache  # a cache layer's, read-only: what it can know alone
         for name in _in_order(store, pattern, frame) if upsert else [name for name in pattern.symbols if name not in frame]:
@@ -2078,7 +2123,10 @@ class Interpreter(abc.ABC):
                     continue
                 own = clauses.get(name, [])
                 identifying = [clause for clause in own if _identifies(store, schema, clause)]
-                located = None if identifying else self._located(pattern, clauses, name, schema, partial)
+                located = None
+                if not identifying:  # the entries read once, where a symbol is first placed by its owner's
+                    inserted = _insertions(clauses) if inserted is None else inserted
+                    located = self._located(pattern, inserted, name, schema, partial)
                 if located is not None:  # placed by its owner's entries, which a symbol bound before it gives (60)
                     found = located
                 elif identifying and _meta(store, schema):  # a schema object by its name, the store's own included (86)
@@ -2132,30 +2180,24 @@ class Interpreter(abc.ABC):
         self._written()
         return self.create(schema, values)
 
-    def _located(self, pattern: Any, clauses: dict[str, list[Any]], name: str, schema: Any,
+    def _located(self, pattern: Any, inserted: dict[str, list[tuple[str, list[_Inserted]]]], name: str, schema: Any,
                  frame: dict[str, Any]) -> Any:
         """Where a symbol's object is owned through an adjacency it has no name for, the entry that places it in a
         symbol's spec bound before it (object identity 60 in [CAP-139: upserts find before they create](mbse:mbse-basis/docs/capabilities/CAP-139.md#decided)): the objects linked by each of the owner's entries
         agreeing with the properties it gives, one where they give its keys, every one where they leave them open,
-        none where none agrees; None where no spec gives such an entry."""
+        none where none agrees; None where no spec gives such an entry. `inserted` is the spec's entries, as
+        `_insertions` reads them, once for every symbol a pattern binds."""
         owning = [a for a in (*schema.adjacencies.values(), *schema.anonymous) if a.owner]
-        for other, given in clauses.items():
+        for other, given in inserted.items():
             if other not in frame or not owning:
                 continue
-            for clause in given:
-                kind, body = _branch(clause)
-                if kind != "as_adjacency":
-                    continue
+            for adjacency, entries in given:
                 other_schema = self._schema(pattern, other, frame)
-                adjacency = body.name.get()
                 relation = other_schema.adjacencies[adjacency].relation
-                for entry in (entry for verb, entries in _verbs(body) if verb == "insert" for entry in entries):
-                    parts = [_branch(part) for part in _elements(entry.mutations)]
-                    link = next((part.name.get() for part_kind, part in parts if part_kind == "as_link"
-                                 and _verb(part).set.reference.symbol.get() == name), None)
+                for links, properties in entries:
+                    link = next((link for link, symbol in links if symbol == name), None)
                     if link is None or not any(a.relation is relation and a.me == link for a in owning):
                         continue
-                    properties = [part for part_kind, part in parts if part_kind == "as_property"]
                     return [self.link(held, link) for held in self.entries(frame[other], other_schema, adjacency)
                             if all(self.value(held, relation.entry, p.name.get()) ==
                                    _given(self.store, p, relation.entry.properties) for p in properties)]

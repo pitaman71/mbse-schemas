@@ -60,11 +60,13 @@
  *
  * An upsert's symbol of an owned schema, unless a term before it binds it, is written with its one owning entry in the
  * same clause, giving every key, its owner a singleton, a symbol given a reference, an object reference, a symbol a term
- * before it binds, or a symbol so written; the expression's check refuses it otherwise,
- * before anything runs, and the upsert binds each owner before what it owns, so that it finds or creates the object
- * through that entry whatever order the clause declares its symbols in ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md)):
+ * before it binds, or a symbol so written and listed before it, so that the upsert, binding a clause's symbols in the
+ * order the clause lists them, finds or creates the object through that entry ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md)):
  *
  *     (_: any) => _.book.contacts({ ada: (e: any) => e.contact(_.ada) })
+ *
+ * `validate(store, transaction, context)` reports, on request and from the expression alone, each clause that breaks
+ * that rule; interpreting an expression does not check it, and a clause that breaks it runs as written.
  *
  * Each layer of a stack interprets with an interpreter of its own, coupled with it ([the stacked stores proposal](mbse:mbse-basis/proposals/STACKED-STORES.md#stacking-by-mutation-transactions)):
  * `Interpreter`, the base class, holds what every layer interprets alike, the walk of the terms, binding symbols, frames
@@ -77,6 +79,7 @@
 
 import * as Builders from "./Builders.js";
 import * as Changes from "./Changes.js";
+import * as Contexts from "./Contexts.js";
 import { LookupError, path as plainPath, ValueError } from "./Errors.js";
 import * as Paths from "./Paths.js";
 import * as Plain from "./Plain.js";
@@ -1287,11 +1290,11 @@ function linksSet(spec: Map<string, any[]>): void {
   }
 }
 
-/** Checks a term and those after it, given the symbols bound before it, and those of them that a term of the same
- * expression binds, which the expression shows bound, rather than an input frame alone: that each refers only to symbols
- * a term before it binds (85), binds no variable and evaluates no expression (87), and that an upsert places each owned
- * object it may create ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#decided-by-an-agent-for-review)). Gives both after the chain. */
-function check(store: any, term: any, bound: Set<string>, shown: Set<string>): [Set<string>, Set<string>] {
+/** Checks a term and those after it, given the symbols bound before it: that each refers only to symbols a term before
+ * it binds (85), and binds no variable and evaluates no expression (87). Gives the symbols bound after the chain.
+ * Whether an upsert places each owned object it may create is validation's, on request (`validate`,
+ * [CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). */
+function check(store: any, term: any, bound: Set<string>): Set<string> {
   const kind = kindOf(store, term);
   if (kind === "branch") {
     if ([...term.requires].length > 0) {
@@ -1304,9 +1307,7 @@ function check(store: any, term: any, bound: Set<string>, shown: Set<string>): [
     const pattern = patternOf(term, kind === "map" ? "symbols" : "exists", kind);
     symbols(store, pattern);
     linksSet(clausesOf(store, pattern));
-    if (kind === "upsert") placed(store, pattern, shown);
     bound = new Set([...bound, ...pattern.symbols.keys()]);
-    shown = new Set([...shown, ...pattern.symbols.keys()]);
   } else if (kind === "update") {
     const pattern = patternOf(term, "apply", kind);
     linksSet(clausesOf(store, pattern));
@@ -1321,7 +1322,6 @@ function check(store: any, term: any, bound: Set<string>, shown: Set<string>): [
     }
     unbound(collector.symbols, bound, kind);
     bound = new Set([...bound].filter((name) => !collector.symbols.includes(name)));
-    shown = new Set([...shown].filter((name) => !collector.symbols.includes(name)));
   } else if (kind === "include" || kind === "exclude") {
     const [properties, adjacencies] = listedOf(term);
     if (!properties.every((listed) => listed instanceof S.OfProperty.Data)
@@ -1335,30 +1335,13 @@ function check(store: any, term: any, bound: Set<string>, shown: Set<string>): [
     }
     const arms = [...term.branches].map((entry: any) => entry.branch);
     const otherwise = next(term, "none");
-    const joined = (otherwise === null ? arms : [...arms, otherwise]).map((arm) => check(store, arm, bound, shown));
+    const joined = (otherwise === null ? arms : [...arms, otherwise]).map((arm) => check(store, arm, bound));
     if (joined.length > 0) {
-      bound = new Set([...(joined[0] as [Set<string>, Set<string>])[0]].filter((name) => joined.every(([held]) => held.has(name))));
-      shown = new Set([...(joined[0] as [Set<string>, Set<string>])[1]].filter((name) => joined.every(([, held]) => held.has(name))));
+      bound = new Set([...(joined[0] as Set<string>)].filter((name) => joined.every((held) => held.has(name))));
     }
   }
   const after = next(term, "then");
-  return after === null ? [bound, shown] : check(store, after, bound, shown);
-}
-
-/** The symbols that maps and upserts among `terms`, and within the branches of a partition among them, list: those a
- * term before a remainder binds, which its expression shows (CAP-326). */
-function listedBefore(store: any, terms: Iterable<any>): Set<string> {
-  const listed = new Set<string>();
-  for (const term of terms) {
-    const kind = kindOf(store, term);
-    if (kind === "map" || kind === "upsert") {
-      for (const name of patternOf(term, kind === "map" ? "symbols" : "exists", kind).symbols.keys()) listed.add(name);
-    } else if (kind === "partition") {
-      const arms = [...[...term.branches].map((entry: any) => entry.branch), next(term, "none")];
-      for (const name of listedBefore(store, arms.filter((arm) => arm !== null).flatMap((arm) => chain(arm)))) listed.add(name);
-    }
-  }
-  return listed;
+  return after === null ? bound : check(store, after, bound);
 }
 
 function unbound(names: Iterable<string>, bound: Set<string>, kind: string): void {
@@ -1467,57 +1450,115 @@ function entryGiven(entry: any): [Map<string, string | null>, Set<string>] {
   return [links, values];
 }
 
-/** Refuses an upsert's symbol given an owned schema that its clause writes without its owning entry, with more than
- * one, or with one that leaves a key open, and symbols whose owners own each other, none placed by a singleton or a
- * reference: an upsert finds or creates an owned object through its owning entry, written in the same clause, its owner
- * itself placed by the rule ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). A symbol `shown` bound by a term before it, which the upsert
- * finds and never creates, is not checked, and places what it owns. */
-function placed(store: any, pattern: any, shown: Set<string>): void {
+/** The problems of an upsert's pattern by the rule of [CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design), read from the expression alone: each symbol
+ * given an owned schema that its clause writes without its owning entry, with more than one, or with one that leaves a
+ * key open; each listed before its owner, which the upsert binds in the order the clause lists them; and symbols whose
+ * owners own each other, none placed by a singleton or a reference. A symbol `shown` bound by a term before it, which
+ * the upsert finds and never creates, is not checked, and places what it owns. */
+function ownership(store: any, pattern: any, shown: Set<string>): string[] {
   const found = new Map([...owning(store, pattern)].filter(([name]) => !shown.has(name)));
+  const listed = [...pattern.symbols.keys()] as string[];
+  const problems: string[] = [];
   for (const [name, owners] of found) {
+    const schema = store.name_of(pattern.symbols.get(name).schema);
     if (owners.length !== 1) {
-      const schema = store.name_of(pattern.symbols.get(name).schema);
       const written = owners.length === 0 ? "without its owning entry" : `with ${owners.length} owning entries`;
-      throw new ValueError(`symbol ${repr(name)} of an upsert, a ${repr(schema)}, is written ${written}: an upsert finds or `
+      problems.push(`symbol ${repr(name)} of an upsert, a ${repr(schema)}, is written ${written}: an upsert finds or `
         + "creates an owned object through its one owning entry, written in the same clause");
+      continue;
     }
-    const [[, open]] = owners as [[string | null, string[]]];
+    const [[owner, open]] = owners as [[string | null, string[]]];
     if (open.length > 0) {
-      const schema = store.name_of(pattern.symbols.get(name).schema);
       const keys = open.map((key) => repr(key)).join(", ");
-      throw new ValueError(`symbol ${repr(name)} of an upsert, a ${repr(schema)}, is written with its owning entry leaving `
+      problems.push(`symbol ${repr(name)} of an upsert, a ${repr(schema)}, is written with its owning entry leaving `
         + `${keys} open: an owning entry gives every key, so that the upsert finds what it created`);
     }
-  }
-  for (const [name, owners] of found) {
-    const chain = [name];
-    let owner = (owners[0] as [string | null, string[]])[0];
-    while (owner !== null && found.has(owner)) { // an owner placed by a singleton, a reference or an object reference ends it
-      if (chain.includes(owner)) {
-        const cycle = chain.slice(chain.indexOf(owner)).map((symbol) => repr(symbol)).join(", ");
-        throw new ValueError(`symbols ${cycle} of an upsert own each other: an owned object's chain of owners starts `
-          + "from a singleton, a symbol given a reference or an object reference");
-      }
-      chain.push(owner);
-      owner = ((found.get(owner) as [string | null, string[]][])[0] as [string | null, string[]])[0];
+    if (owner !== null && pattern.symbols.has(owner) && !shown.has(owner) && listed.indexOf(owner) > listed.indexOf(name)) {
+      problems.push(`symbol ${repr(name)} of an upsert, a ${repr(schema)}, is listed before its owner ${repr(owner)}: an `
+        + "upsert binds a clause's symbols in the order it lists them, an owner before what it owns");
     }
   }
+  const placed = new Map([...found].filter(([, owners]) => owners.length === 1)
+    .map(([name, owners]) => [name, (owners[0] as [string | null, string[]])[0]]));
+  const cycles: Set<string>[] = [];
+  for (const name of placed.keys()) {
+    const chain = [name];
+    let owner = placed.get(name) as string | null;
+    while (owner !== null && placed.has(owner)) { // an owner placed by a singleton, a reference or an object reference ends it
+      if (chain.includes(owner)) {
+        const cycle = chain.slice(chain.indexOf(owner));
+        if (!cycles.some((seen) => seen.size === cycle.length && cycle.every((symbol) => seen.has(symbol)))) {
+          cycles.push(new Set(cycle));
+          problems.push(`symbols ${cycle.map((symbol) => repr(symbol)).join(", ")} of an upsert own each other: an owned `
+            + "object's chain of owners starts from a singleton, a symbol given a reference or an object reference");
+        }
+        break;
+      }
+      chain.push(owner);
+      owner = placed.get(owner) as string | null;
+    }
+  }
+  return problems;
 }
 
-/** The symbols an upsert binds that `frame` does not, each owned symbol after its owner, so that it is found or created
- * through its owning entry wherever that entry stands in the spec, and the order in which the pattern declares its
- * symbols decides nothing ([CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design)). `placed` refused a chain of owners that comes back to
- * itself. */
-function inOrder(store: any, pattern: any, frame: Map<string, unknown>): string[] {
-  const found = owning(store, pattern);
-  const waiting = [...pattern.symbols.keys()].filter((name: string) => !frame.has(name));
-  const ordered: string[] = [];
-  while (waiting.length > 0) {
-    const name = waiting.find((symbol) => !(found.get(symbol) ?? []).some(([owner]) => waiting.includes(owner as string))) as string;
-    waiting.splice(waiting.indexOf(name), 1);
-    ordered.push(name);
+/** The problems of a transaction's expression (a `Mutations.OfTransaction`), on request ([PRI-007: three-valued checking on request](mbse:mbse-basis/docs/PRINCIPLES.md#PRI-007)), read from the
+ * expression alone, statically, reading no data and running nothing: each upsert clause that breaks the rule of
+ * [CAP-326: ownership checked in upsert clauses](mbse:mbse-basis/docs/capabilities/CAP-326.md#design) (`ownership`). It takes a context, a `Contexts.OfContext`, as every validator does
+ * ([CAP-319: contexts as schema data](mbse:mbse-basis/docs/capabilities/README.md#CAP-319)), null for an empty one: the symbols its `symbols` names are bound before the expression runs, such as
+ * by its input frames. Traversing the expression, it keeps a context by its scoping rules
+ * ([CAP-313: parameter references valid where their parameters are assigned or bound](mbse:mbse-basis/docs/capabilities/CAP-313.md#decided)): a map's and an upsert's symbols are bound in the sub-context their term
+ * passes on through `then`, a reduce drops its collector's, and a partition passes on those that every branch binds; a
+ * symbol the context binds when an upsert is reached is found, never created, and not checked. */
+export function validate(store: any, transaction: any, context: unknown = null): string[] {
+  const root = next(transaction, "mutations");
+  const scope = context ?? store.Contexts.OfContext((c: any) => c);
+  return root === null ? [] : validated(store, root, scope)[0];
+}
+
+/** The problems of a term and those after it (`validate`), given the context it is reached in; and the context its
+ * chain ends with. */
+function validated(store: any, term: any, context: unknown): [string[], unknown] {
+  const problems: string[] = [];
+  const kind = kindOf(store, term);
+  if (kind === "map" || kind === "upsert") {
+    for (const entry of term[kind === "map" ? "symbols" : "exists"]) {
+      const pattern = entry.pattern;
+      if (kind === "upsert") problems.push(...ownership(store, pattern, new Set(Contexts.entries(store, context, "symbols").keys())));
+      const own = store.Contexts.OfContext((c: any) => c.symbols(Object.fromEntries([...pattern.symbols.keys()].map((name: string) =>
+        [name, (s: any) => s.name(name)]))));
+      context = Contexts.within(store, context, own);
+    }
+  } else if (kind === "reduce") {
+    for (const entry of term.symbols) {
+      const dropped = new Set<string>(entry.collector.symbols);
+      context = keeping(store, context,
+        new Set([...Contexts.entries(store, context, "symbols").keys()].filter((name) => !dropped.has(name))));
+    }
+  } else if (kind === "partition") {
+    const arms = [...term.branches].map((entry: any) => entry.branch);
+    const otherwise = next(term, "none");
+    const joined = (otherwise === null ? arms : [...arms, otherwise]).map((arm) => validated(store, arm, context));
+    for (const [found] of joined) problems.push(...found);
+    if (joined.length > 0) {
+      const held = joined.map(([, scope]) => new Set(Contexts.entries(store, scope, "symbols").keys()));
+      const [first] = joined as [[string[], unknown]];
+      context = keeping(store, first[1], new Set([...(held[0] as Set<string>)].filter((name) => held.every((names) => names.has(name)))));
+    }
   }
-  return ordered;
+  const after = next(term, "then");
+  if (after === null) return [problems, context];
+  const [found, scope] = validated(store, after, context);
+  return [[...problems, ...found], scope];
+}
+
+/** A context as `context`, but binding only the symbols `names` names: as a reduce leaves it, dropping symbols, or a
+ * partition's join, keeping those every branch binds. A copy, as `Contexts.within` makes one. */
+function keeping(store: any, context: unknown, names: Set<string>): unknown {
+  const schema = store.registered(Contexts.CONTEXT);
+  const written = Plain.ToPlain(store)(schema, context) as Plain.PlainMap;
+  const symbols = new Map([...((written.get("symbols") as Plain.PlainMap | undefined) ?? [])].filter(([name]) => names.has(name)));
+  written.set("symbols", symbols);
+  return Plain.FromPlain(store)(schema, new Map([...written].filter(([, entries]) => (entries as Plain.PlainMap).size > 0)));
 }
 
 /** Whether `schema` is a meta-schema: its objects are schema objects (`Schemas.OfObject`, ...), written by their builders
@@ -1947,7 +1988,7 @@ export abstract class Interpreter {
     const root = next(transaction, "mutations");
     let made: _Frame[] = [];
     try {
-      if (root !== null) check(this.store, root, new Set(), new Set());
+      if (root !== null) check(this.store, root, new Set());
       const state = new Run(transaction, true, null);
       made = root === null ? [new _Frame()]
         : this._run(root, [new _Frame()], ["mutations", 0, kindOf(this.store, root)], state);
@@ -2087,8 +2128,7 @@ export abstract class Interpreter {
     const frame = this._taken(given, remainder, !write && this.cache);
     if (frame.errors.length > 0 || remainder.at.length === 0) return [frame];
     const term = termAt(remainder.transaction, remainder.at);
-    const listed = listedBefore(this.store, ancestors(remainder.transaction, remainder.at));
-    check(this.store, term, new Set(frame.keys()), new Set([...frame.keys()].filter((name) => listed.has(name)))); // not an input frame's alone
+    check(this.store, term, new Set(frame.keys()));
     const state = new Run(remainder.transaction, write, scope);
     const made = this._run(term, [frame], [...remainder.at], state);
     return [...made, ...state.halted, ...state.failed];
@@ -2325,7 +2365,7 @@ export abstract class Interpreter {
     let inserted: Map<string, [string, Inserted[]][]> | null = null; // the entries it inserts, once read
     let frames: Bound[] = [new Map(frame)];
     const cache = halted !== null && this.cache; // a cache layer's, read-only: what it can know alone
-    for (const name of upsert ? inOrder(store, pattern, frame) : [...pattern.symbols.keys()].filter((symbol: string) => !frame.has(symbol))) {
+    for (const name of [...pattern.symbols.keys()].filter((symbol: string) => !frame.has(symbol))) { // in the order the clause lists them
       const symbol = pattern.symbols.get(name);
       const reference = _givenReference(symbol);
       if (reference !== null) { // what it designates, or no frame where the layer holds none (references 8 in [CAP-141: queries start from a referenced object](mbse:mbse-basis/docs/capabilities/CAP-141.md#decided))

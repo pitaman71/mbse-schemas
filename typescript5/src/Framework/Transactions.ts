@@ -1531,7 +1531,7 @@ function validated(store: any, term: any, context: unknown): [string[], unknown]
   } else if (kind === "reduce") {
     for (const entry of term.symbols) {
       const dropped = new Set<string>(entry.collector.symbols);
-      context = keeping(store, context,
+      context = Contexts.keeping(store, context,
         new Set([...Contexts.entries(store, context, "symbols").keys()].filter((name) => !dropped.has(name))));
     }
   } else if (kind === "partition") {
@@ -1542,7 +1542,7 @@ function validated(store: any, term: any, context: unknown): [string[], unknown]
     if (joined.length > 0) {
       const held = joined.map(([, scope]) => new Set(Contexts.entries(store, scope, "symbols").keys()));
       const [first] = joined as [[string[], unknown]];
-      context = keeping(store, first[1], new Set([...(held[0] as Set<string>)].filter((name) => held.every((names) => names.has(name)))));
+      context = Contexts.keeping(store, first[1], new Set([...(held[0] as Set<string>)].filter((name) => held.every((names) => names.has(name)))));
     }
   }
   const after = next(term, "then");
@@ -1551,15 +1551,6 @@ function validated(store: any, term: any, context: unknown): [string[], unknown]
   return [[...problems, ...found], scope];
 }
 
-/** A context as `context`, but binding only the symbols `names` names: as a reduce leaves it, dropping symbols, or a
- * partition's join, keeping those every branch binds. A copy, as `Contexts.within` makes one. */
-function keeping(store: any, context: unknown, names: Set<string>): unknown {
-  const schema = store.registered(Contexts.CONTEXT);
-  const written = Plain.ToPlain(store)(schema, context) as Plain.PlainMap;
-  const symbols = new Map([...((written.get("symbols") as Plain.PlainMap | undefined) ?? [])].filter(([name]) => names.has(name)));
-  written.set("symbols", symbols);
-  return Plain.FromPlain(store)(schema, new Map([...written].filter(([, entries]) => (entries as Plain.PlainMap).size > 0)));
-}
 
 /** Whether `schema` is a meta-schema: its objects are schema objects (`Schemas.OfObject`, ...), written by their builders
  * (object identity 86 in [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md#decided)). */

@@ -15,7 +15,9 @@
  * A context is a value, complete in itself: nothing links it to another. A sub-context is copied, as the user decided
  * ([the Context + References + Changes cleanup proposal](mbse:mbse-basis/proposals/CONTEXT-REFERENCES-CHANGES.md#decided)):
  * `within(store, outer, own)` gives a new context that holds the outer context's entries, with the entries of `own`
- * added, each replacing the outer entry of its name. `validate(store, context)` reports a context's problems, among
+ * added, each replacing the outer entry of its name; `keeping(store, context, names)` gives a new context that holds
+ * only the entries of `context` whose names `names` gives, as a scope that no longer binds a name drops it
+ * ([CAP-335: a sub-context that keeps only named entries](mbse:mbse-basis/docs/capabilities/README.md#CAP-335)). `validate(store, context)` reports a context's problems, among
  * them a symbol whose schema is not an object schema: the schema argument of `References.OfSchema[Schemas.OfObject]`
  * constrains it ([CAP-320: schema and value references](mbse:mbse-basis/docs/capabilities/README.md#CAP-320)).
  */
@@ -83,6 +85,20 @@ export function within(store: any, outer: unknown, own: unknown): any {
     if (entries.size > 0) merged.set(name, entries);
   }
   return Plain.FromPlain(store)(schema, merged);
+}
+
+/** A sub-context: a new `Contexts.OfContext` that holds only the entries of `context`, variables, symbols and parameters
+ * alike, whose names `names` gives ([CAP-335: a sub-context that keeps only named entries](mbse:mbse-basis/docs/capabilities/README.md#CAP-335)). It is built through the context's builder from the
+ * entries read through its visitor, each copied as it is placed, so that nothing links it to `context`. */
+export function keeping(store: any, context: unknown, names: Iterable<string>): any {
+  contextOf(store, context, "Contexts.keeping");
+  const named = new Set(names);
+  const kept = CONTAINERS.map((container) => [container,
+    [...entries(store, context, container)].filter(([name]) => named.has(name))] as const);
+  return store.Contexts.OfContext((c: any) => {
+    for (const [container, held] of kept) if (held.length > 0) c[container](Object.fromEntries(held));
+    return c;
+  });
 }
 
 /** The entries of a context's `variables`, `symbols` or `parameters`, by name, each as its visitor. */

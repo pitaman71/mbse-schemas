@@ -1382,7 +1382,7 @@ def _validated(store: Any, term: Any, context: Any) -> tuple[list[str], Any]:
     elif kind == "reduce":
         for entry in term.symbols:
             dropped = set(entry.collector.symbols)
-            context = _keeping(store, context, set(Contexts.entries(store, context, "symbols")) - dropped)
+            context = Contexts.keeping(store, context, set(Contexts.entries(store, context, "symbols")) - dropped)
     elif kind == "partition":
         arms = [entry.branch for entry in term.branches]
         otherwise = _next(term, "none")
@@ -1390,23 +1390,13 @@ def _validated(store: Any, term: Any, context: Any) -> tuple[list[str], Any]:
         problems += [problem for found, _ in joined for problem in found]
         if joined:
             kept = set.intersection(*(set(Contexts.entries(store, scope, "symbols")) for _, scope in joined))
-            context = _keeping(store, joined[0][1], kept)
+            context = Contexts.keeping(store, joined[0][1], kept)
     after = _next(term, "then")
     if after is None:
         return problems, context
     found, context = _validated(store, after, context)
     return problems + found, context
 
-
-def _keeping(store: Any, context: Any, names: set[str]) -> Any:
-    """A context as `context`, but binding only the symbols `names` names: as a reduce leaves it, dropping symbols, or a
-    partition's join, keeping those every branch binds. A copy, as `Contexts.within` makes one."""
-    from . import Contexts
-
-    schema = store.registered(Contexts.CONTEXT)
-    written = Plain.ToPlain(store)(schema, context)
-    written["symbols"] = {name: entry for name, entry in written.get("symbols", {}).items() if name in names}
-    return Plain.FromPlain(store)(schema, {name: entries for name, entries in written.items() if entries})
 
 
 def _meta(store: Any, schema: Any) -> bool:

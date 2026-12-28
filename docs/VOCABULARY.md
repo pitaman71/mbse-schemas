@@ -41,9 +41,10 @@ adjacencies at both ends: `specializes` on the specific type, which KerML has ow
 general one. For example, `uint32_t` is an `OfName` that specializes the 11404 dialect's integer
 and its bit string of 32 bits: it lies within both, and its range is a constraint on `uint32_t`.
 
-A value whose type is unrefined, or refined only by a dialect this program has not loaded, is held as its plain wire
-value and written back as read, as is a property no schema declares. The meta-schemas' own names, widths and flags
-are JSON's strings, numbers and booleans, so mbse-schemas needs no dialect to describe itself.
+A scalar value is held as its plain wire value and written back as read, whatever its type, as is a property no
+schema declares; mbse-schemas holds no dialect's code. Its own `OfName`s for plain scalars (`Schemas.Text`, `Number`,
+`Integer`, `Boolean`) type the meta-schemas' names, widths and flags, so mbse-schemas needs no dialect to describe
+itself.
 
 ## Still decided, from before
 
@@ -75,8 +76,9 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
    supertypes, their stated types intersected; subsumption. In two parts (FRAMEWORK.md,
    Resolved, `Intersects` and `Unions` replace `OfIntersection` and `OfUnion`, as amended there by `Specializes`): 4a for values, in steps (done: links built with a schema given as itself, `.of`; `OfAny` removed; `OfName` and `Specializes`; every schema a reference object and every reference to one a link, modules as snapshots; `OfUnion` and `OfIntersection` removed, values classified);
    4b subsumption between reference objects (done).
-5. **`OfNative` removed**: a scalar type is an `OfName`; values held plain unless a loaded dialect declares how they
-   are held, encoded and compared, through an interface mbse-schemas defines and knows nothing behind.
+5. **`OfNative` removed**: a scalar type is an `OfName`, its values plain data; mbse-schemas' own names for plain
+   scalars, `Schemas.Text`, `Number`, `Integer` and `Boolean`, which a dialect's types specialize (FRAMEWORK.md,
+   Resolved, Datatypes' operations are modeled, not coded).
 6. **`OfParameter` and `uses`**, with `OfApply` kept.
 7. **The release**, a minor version.
 
@@ -89,8 +91,9 @@ dependents can follow. The slices, the first ones additive to today's vocabulary
 - **The 11404 dialect**: checked against the standard's text (the list as recalled: primitives boolean, state,
   enumerated, character, ordinal, date-and-time, integer, rational, scaled, real, complex and void, with their
   parameters; bit string, character string and octet string among the defined datatypes, atomic by an intentional
-  dispensation); the interface through which a dialect declares how its types' values are held, encoded and compared
-  (decided: the defining dialect declares it), without mbse-schemas knowing them.
+  dispensation); its qualities (`Equatable`, ...) as `OfName`s and its operations as relations, each modeled
+  externally, by reference code or in a formal logic (decided: FRAMEWORK.md, Resolved, Datatypes' operations are
+  modeled, not coded).
 - **Migration**: the module format, the conformance corpora, builders, proxies, validation, equality, the tutorials
   and the skill, in both implementations, and every dependent (mbse-expressions, mbse-patterns, mbse-programs, the
   code generators), together.

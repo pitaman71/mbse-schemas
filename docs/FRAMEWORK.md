@@ -1262,6 +1262,35 @@ Findings from the test plans (`python3/tests/TestPlan.md`, `typescript5/tests/Te
   - a reference object schema and a value object schema may specialize each other's types: nothing refuses it, since
     a property's value must still be a value object schema (`_classified`) and a link may already target either.
 
+- **Datatypes' operations are modeled, not coded; scalars are plain, typed by `Schemas`' own names** (slice 5,
+  [Schema vocabulary](VOCABULARY.md)), as the user decided, rejecting a protocol through which a dialect's host-language
+  code would hold, encode and compare its types' values in mbse-schemas: "inventing a Python-native format for
+  expressing algebras as Python source code is both out of scope and a break from the purpose and design of this
+  project by making one particular dialect the root of all." So:
+  - in the user's words, "In mbse-expressions can use Schemas.OfName to create labels for qualities like 'Equatable'
+    and Schemas.OfRelations/OfAdjacency to name operations that will have dialect-specific models which may be any of
+    these: a - external to the model b - supported by reference code in various languages that can be used by codegen
+    without the implementation on-hand c - specified in a formal logic which itself will be modeled as a dialect";
+  - a type has a quality "by specializes, at least for now. in the future we may devise a more useful basis for type
+    relationships (we recently discarded intersects and unions as defined by sysml v2) but it's not worth extra
+    time/effort now": `Specializes(Integer, Equatable)`. A qualitative basis for types (cardinality, order, exactness
+    as theories) was considered and set aside ("let's skip the qualitative type basis");
+  - mbse-schemas holds no dialect's code: a scalar value is held as plain data, written as read, and compared and
+    keyed by wire value, whatever its type;
+  - mbse-schemas defines `OfName`s for plain scalars, as the user proposed ("perhaps Schemas should define OfName for
+    plain scalars?") and accepted as named here "for this iteration": `Schemas.Text` (a JSON string),
+    `Schemas.Number` (a JSON number, an integer held exactly and any other number as its text), `Schemas.Integer` (a
+    JSON number with no fraction or exponent, which specializes `Number`, as in JSON Schema) and `Schemas.Boolean`
+    (`true`, `false`). They say only how a value appears on the wire, which mbse-schemas checks; the meta-schemas'
+    names, widths and flags are typed by them; a dialect's type whose values are written so specializes one
+    (`Specializes(iso11404.Integer, Schemas.Integer)`), and is checked as it; a type that specializes none is plain
+    data, reported as unknown. Bytes, non-finite floats and fixed widths have no JSON form of their own and are the
+    dialects'; there is no null (absence is absence) and no list (a list is a relation's entries).
+
+  This supersedes, in The schema vocabulary is refactored for open-world modeling (above): "a dialect that is loaded
+  (the 11404 dialect) supplies how its types' values are held, encoded and compared", and "how a type's values are
+  held, encoded and compared is declared by the dialect that defines the type".
+
 - **Scalars are placeholders; `OfNative` goes away entirely**, as the user decided: "schemas model scalars as type
   placeholders. There is no OfNative", "Only Schemas.OfAny", which "makes it open world and refineable later". And:
   "Schemas.OfAny should already be linked to its refining type by a relation. If so, then one can already just create

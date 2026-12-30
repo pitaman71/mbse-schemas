@@ -546,7 +546,7 @@ def _reference(store: Any, target: Any) -> _Ref:
     target = Proxies._deref(target)
     if isinstance(target, Proxies._ObjectData) and Proxies._counted(target):
         raise ValueError(f"a counted {target._schema_name!r} has no path: a spec refers to it through a symbol")
-    return _Ref(Plain._to_path(Paths.of(target)), target)
+    return _Ref(Plain._to_path(Paths.of(target, store)), target)
 
 
 # --- The executor ---

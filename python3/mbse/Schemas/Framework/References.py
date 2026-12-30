@@ -196,7 +196,7 @@ def _object(store: Any, obj: Any) -> Any:
                               "singleton's or an owner's)")
     elif _builder_for(target) is None:
         raise TypeError(f"References.of takes an object, a relation entry or a frame, not {target!r}")
-    path = Paths.of(target)
+    path = Paths.of(target, store)
     return lambda o: o.path(path)
 
 
@@ -250,7 +250,7 @@ def _symbol(store: Any, target: Any) -> dict[str, Any]:
 def _entry(store: Any, entry: Any) -> Any:
     """A `References.OfEntry`'s callback: its relation's path, each link's object's reference and each property's
     value."""
-    relation = Paths.of(entry._relation)
+    relation = Paths.of(entry._relation, store)
     links = {link: Proxies._parameter_in(getattr(entry, link)) or _object(store, getattr(entry, link))  # each read:
              for link in entry._links}  # a parameter reference in its place, as it is (CAP-312)
     properties = dict(entry._properties)

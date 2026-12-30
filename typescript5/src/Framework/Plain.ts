@@ -814,7 +814,7 @@ class Document {
       throw new ValueError(`a document refers to a counted ${repr(this.store.name_of(target.as_schema()))} it does not `
         + "hold: a counted object has no identity beyond the document that writes it");
     }
-    return _to_path(Paths.of(target)); // an object's, or a schema object's, which an extension's relation links
+    return _to_path(Paths.of(target, this.store)); // an object's, or a schema object's, which an extension's relation links
   }
 
   /** An entry as a spec inserts it, written through the `Mutations` builders: its links set to what they refer to, then
@@ -1555,7 +1555,7 @@ class StoreSnapshot {
     const number = this.numbers.get(this.original(target));
     if (number !== undefined) return _to_symbol(String(number));
     const original = this.original(target); // not a symbol: a schema object, as every object the snapshot reaches is one
-    if (Builders._named(original) || this.store.framework(original)) return _to_path(Paths.of(original));
+    if (Builders._named(original) || this.store.framework(original)) return _to_path(Paths.of(original, this.store));
     return _to_definition(this.store.name_of(target.as_schema()), this.members(target, null));
   }
 
@@ -2025,6 +2025,7 @@ export interface ToPlainCall {
  * dispatches on the schema's kind. `{ flat: true }` writes a dense container of several int indices flat, with its
  * shape, rather than as nested arrays; reading takes either. */
 export function ToPlain(store: Visitors.OfStore, options: { flat?: boolean } = {}): ToPlainCall {
+  Schemas.ready(); // the specs queued run first
   const flat = options.flat ?? false;
   const OfObject = (schema: Schemas.OfObject.Data, value: Readers.OfObject, uid?: string): PlainMap =>
     new Document(store, flat).run(schema, value, false, uid);
@@ -2074,6 +2075,7 @@ export interface FromPlainCall {
 /** Deserializes plain data, building objects in `store`: `FromPlain(store)(schema, plain)` dispatches on the schema's
  * kind. */
 export function FromPlain(store: Visitors.OfStore): FromPlainCall {
+  Schemas.ready(); // the specs queued run first
   const OfScalar = (schema: Schemas.OfScalar.Data, plain: unknown): Scalar => {
     try {
       return schema.from_plain(plain);

@@ -63,6 +63,9 @@ function noArguments(method: string, args: unknown[]): void {
   if (args.length > 0) throw new TypeError(`${method}() takes no arguments (${args.length} given)`);
 }
 
+/** The basic scalars' globals, which every store holds as its own basic scalars of their names. */
+const SCALARS: readonly unknown[] = [S.OfBool, S.OfInt, S.OfFloat, S.OfStr, S.OfBytes];
+
 /** Each schema object's store, which gives its path (`Paths.of`): a form is frozen; its store is not one of its fields. */
 const HELD_BY = new WeakMap<object, Store>();
 /** The key under which a transaction's saved state holds the log of changes to objects with no name of their own. */
@@ -2348,7 +2351,8 @@ export class Store extends Proxies.OfStore {
   _path(data: any): [string, string][] | null {
     if (data instanceof ModuleData && !data.name) return [];
     if (_named(data)) {
-      const placed = this._modules.get(data.name) === data || this._schemas.get(data.name) === data;
+      const placed = this._modules.get(data.name) === data || this._schemas.get(data.name) === data
+        || SCALARS.includes(data);
       return placed && S._DOTTED.test(data.name) ? data.name.split(".").map((part: string) => ["schemas", part]) : null;
     }
     const linker = this._linker(data);
@@ -2592,9 +2596,39 @@ export class Store extends Proxies.OfStore {
     }
   }
 
-  /** Whether the store holds the schema object `data`. */
+  /** Whether the store holds the schema object `data`: a basic scalar's global (`Schemas.OfStr`) among them, as the
+   * basic scalar of its name, its own ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). */
   holds(data: unknown): boolean {
-    return this._objects.has(data) || this._unnamed.has(data as object);
+    return this._objects.has(data) || this._unnamed.has(data as object) || SCALARS.includes(data);
+  }
+
+  /** Holds each global schema given, and each schema object it links, transitively, that the store neither holds nor
+   * was made holding, with no transaction open: a named schema registered under its name and placed in its module, as a
+   * schema built here is. A store finds a global schema because code registers it, until a Directory exists
+   * ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). The specs queued run first (`Schemas.ready`). A name that the store registers for
+   * another schema is refused, as the store refuses it, before anything is held, as is anything given that is not a
+   * schema. A schema that several stores hold
+   * records the last as the store that holds it. */
+  register(...schemas: unknown[]): void {
+    S.ready();
+    const reached = schemas.map((schema) => Proxies._deref(schema)).reverse();
+    for (const given of reached) {
+      if (builderFor(given) === null) throw new TypeError(`store.register takes schemas, not ${repr(given)}`);
+    }
+    const found: unknown[] = [];
+    while (reached.length > 0) {
+      const data = reached.pop();
+      if (this.holds(data) || this.framework(data) || found.includes(data)) continue;
+      found.push(data);
+      reached.push(...[...this._referents(data)].map(([referent]) => referent).reverse());
+    }
+    for (const data of found as any[]) {
+      const registered = S._defined(data) && data.name ? this._schemas.get(data.name) : undefined;
+      if (registered !== undefined && registered !== data) this._register(data); // refused
+    }
+    this._expression(() => {
+      for (const data of found) this._hold(data);
+    });
   }
 
   /** The store's owned objects by their paths (object identity 26 in [CAP-119: owned objects found by path](mbse:mbse-basis/docs/capabilities/CAP-119.md#decided)): `store.Instances.<a
@@ -3130,3 +3164,41 @@ for (const [namespace, own] of [[S.OfScalar, OfScalar], [S.OfObject, OfObject], 
   Object.assign(namespace, { Builder: own.Builder });
 }
 
+/** `Create` and `Update` of a named kind of schema, whose builder is `builderClass`: a global schema, created at once
+ * with no store and no transaction open, defined by specs queued to run on first use (`Schemas.ready`)
+ * ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). */
+function globals(builderClass: BuilderClass): { Create: (name: string, spec: (builder: any) => unknown) => any;
+  Update: (schema: any, spec: (builder: any) => unknown) => any } {
+  const kind = builderClass as unknown as typeof Builder;
+  /** The schema that `name` names, created now with that name where no schema has it yet, and `spec` queued to define
+   * it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that names an
+   * existing singleton reuses it, and its writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#decided)). A name given to another
+   * kind of schema is refused. */
+  const Create = (name: string, spec: (builder: any) => unknown): any => {
+    const found = S._declared(name);
+    if (found === undefined) {
+      const schema = (new builderClass(null, true, null) as any).name(name).create();
+      S._declare(name, schema);
+      S._queue(builderClass as any, schema, spec);
+      return schema;
+    }
+    if (!(found instanceof kind._data)) {
+      throw new TypeError(`${repr(name)} names ${(builderFor(found) as unknown as typeof Builder)._noun} already: it `
+        + `cannot name ${kind._noun} too`);
+    }
+    return found;
+  };
+  /** `schema`, with `spec` queued to write into it, as a builder given an existing object writes into that object. */
+  const Update = (schema: any, spec: (builder: any) => unknown): any => {
+    if (!(schema instanceof kind._data)) throw new TypeError(`a builder of ${kind._noun} is given ${repr(schema)}`);
+    S._queue(builderClass as any, schema, spec);
+    return schema;
+  };
+  return { Create, Update };
+}
+
+// `Schemas.OfX.Create` and `Schemas.OfX.Update`, of each named kind of schema: a module declares a schema as a global.
+for (const [namespace, own] of [[S.OfObject, OfObject], [S.OfRelation, OfRelation], [S.OfUnion, OfUnion],
+  [S.OfIntersection, OfIntersection], [S.OfContainer, OfContainer]] as const) {
+  Object.assign(namespace, globals(own.Builder as unknown as BuilderClass));
+}

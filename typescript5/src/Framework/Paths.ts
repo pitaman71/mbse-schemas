@@ -97,11 +97,11 @@ function stepsOf(obj: unknown): [string, Step[]] {
   }
 }
 
-/** A schema object's path (object identity 80 and 81 in [CAP-123: schema objects identified by path](mbse:mbse-basis/docs/capabilities/CAP-123.md#decided)): from the root module, the singleton `"."`, through each module and then
- * the schema by name, then through the keyed adjacency that owns each member. `LookupError` where it has none. */
-function schemaStepsOf(obj: unknown): [string, Step[]] {
+/** A schema object's path (object identity 80 and 81 in [CAP-123: schema objects identified by path](mbse:mbse-basis/docs/capabilities/CAP-123.md#decided)) in `store`: from the root module, the singleton `"."`, through each
+ * module and then the schema by name, then through the keyed adjacency that owns each member. `LookupError` where it
+ * has none. */
+function schemaStepsOf(obj: unknown, store: Builders.Store | undefined): [string, Step[]] {
   const noun = (Builders._builder_for(obj) as unknown as { _noun: string })._noun;
-  const store = Builders._heldBy(obj);
   if (store === undefined) throw new LookupError(`${noun} no store holds has no path: a schema object's path is in its store`);
   const steps = store._path(obj);
   const name = (obj as { name?: string | null }).name;
@@ -114,17 +114,19 @@ function schemaStepsOf(obj: unknown): [string, Step[]] {
 }
 
 /** The path of a reference object, read off its ownership entries (object identity 32 in [CAP-119: owned objects found by path](mbse:mbse-basis/docs/capabilities/CAP-119.md#decided)), or of a schema object, off its name and
- * its owners' (81): a `Paths.OfRoot` value, standalone, of the object's store. */
-export function of(obj: unknown): unknown {
+ * its owners' (81): a `Paths.OfRoot` value, standalone, of the object's store. A schema object's path is in `store`
+ * where given, else in the store that held it last: a global schema, which several stores may hold, and a basic
+ * scalar's global, which every store holds, have their paths in the store given ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). */
+export function of(obj: unknown, store: unknown = null): unknown {
   const schemaObject = Builders._builder_for(obj) !== null;
-  const [singleton, steps] = schemaObject ? schemaStepsOf(obj) : stepsOf(obj);
-  const store = schemaObject ? Builders._heldBy(obj) : Proxies._store_of(obj);
+  const held = schemaObject ? store ?? Builders._heldBy(obj) : Proxies._store_of(obj);
+  const [singleton, steps] = schemaObject ? schemaStepsOf(obj, held as Builders.Store | undefined) : stepsOf(obj);
   const step = (rest: Step[]): (n: any) => any => {
     if (rest.length === 0) return (n: any) => n.target((t: any) => t);
     const [i, o, keys] = rest[0]!;
     return (n: any) => n.entry((e: any) => e.i(i).o(o).properties(keys).next(step(rest.slice(1))));
   };
-  return (store as any).Paths.OfRoot((r: any) => r.singleton(singleton).next(step(steps)));
+  return (held as any).Paths.OfRoot((r: any) => r.singleton(singleton).next(step(steps)));
 }
 
 /** Whether two paths name the same object: equal as plain data. Null, an identity not yet given, is the same only as

@@ -462,6 +462,7 @@ class Check:
     kind."""
 
     def __init__(self, store: Visitors.OfStore):
+        Schemas.ready()  # the specs queued run first
         self._store = store
 
     def __call__(self, schema: Schemas.OfAny.Data, value: Any, context: Any = None) -> Outcome:

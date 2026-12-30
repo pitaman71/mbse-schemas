@@ -1301,7 +1301,7 @@ class _Document:
         if isinstance(target, Proxies._ObjectData) and Proxies._counted(target):
             raise ValueError(f"a document refers to a counted {self.store.name_of(target.as_schema())!r} it does not "
                              "hold: a counted object has no identity beyond the document that writes it")
-        return _to_path(Paths.of(target))  # an object's, or a schema object's, which an extension's relation links
+        return _to_path(Paths.of(target, self.store))  # an object's, or a schema object's, which an extension's relation links
 
 
 _READS = itertools.count(1)  # documents read with no uid of their own, each keyed afresh
@@ -1439,7 +1439,7 @@ class _StoreSnapshot:
             return _to_symbol(str(number))
         original = target._original  # not a symbol: a schema object, as every object the snapshot reaches is one
         if self._B._named(original) or self.store.framework(original):
-            return _to_path(Paths.of(original))
+            return _to_path(Paths.of(original, self.store))
         return _to_definition(self.store.name_of(target.as_schema()), self._members(target, None))
 
     def _members(self, visitor: Any, wanted: Any) -> list[Writer]:
@@ -1864,6 +1864,7 @@ class ToPlain:
     shape, rather than as nested arrays; reading takes either."""
 
     def __init__(self, store: Visitors.OfStore, flat: bool = False):
+        Schemas.ready()  # the specs queued run first
         self._store, self._flat = store, flat
 
     def __call__(self, schema: Schemas.OfAny.Data, value: Any) -> PlainData:
@@ -1917,6 +1918,7 @@ class FromPlain:
     schema's kind."""
 
     def __init__(self, store: Visitors.OfStore):
+        Schemas.ready()  # the specs queued run first
         self._store = store
 
     def __call__(self, schema: Schemas.OfAny.Data, plain: PlainData) -> Any:

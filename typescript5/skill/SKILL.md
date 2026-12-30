@@ -40,7 +40,8 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    `store.transaction(install)`. Its symbols may link each other in any order; run again, it finds them by name and
    writes nothing. Build data with `store.<dotted name>(...)`, and pass the store to every serializer and validator.
    Stores share nothing: objects move between them as documents or snapshots, and `Proxies.store_of(x)` gives the
-   store an object belongs to.
+   store an object belongs to. A library may instead declare its schemas as globals, which each store registers
+   (practice 17).
    [CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md),
    [CAP-161: isolated stores, with no global registry](mbse:mbse-basis/docs/capabilities/CAP-161.md).
    - Python: [T01.1: Describing the record](mbse:mbse-schemas/python3/tutorials/01_A_Contact_Card.ipynb#T01.1) · TypeScript: [T01.1: Describing the record](mbse:mbse-schemas/typescript5/tutorials/01_A_Contact_Card.ipynb#T01.1)
@@ -273,6 +274,28 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    - Python: [CHG-12: A journal is data, with no store of its own: its transactions read by iterating it, written and read as plain data the same, and compared as any value is; whole transactions taken from it, in order, are a journal, which applies alone, and applies again changing nothing; a journal that says what no journal can is refused](mbse:mbse-schemas/python3/tests/35_Changes.ipynb#CHG-12) · TypeScript: [CHG-12: A journal is data, with no store of its own: its transactions read by iterating it, written and read as plain data the same, and compared as any value is; whole transactions taken from it, in order, are a journal, which applies alone, and applies again changing nothing; a journal that says what no journal can is refused](mbse:mbse-schemas/typescript5/tests/35_Changes.ipynb#CHG-12)
    - Python: [CHG-14: `store.follow(follower)` gives each transaction the store commits as a journal of that one transaction, as plain data, the journal `Changes.observe` gives; a cache layer over it applies it to what it holds, under its id (suite BLW)](mbse:mbse-schemas/python3/tests/35_Changes.ipynb#CHG-14) · TypeScript: [CHG-14: `store.follow(follower)` gives each transaction the store commits as a journal of that one transaction, as plain data, the journal `Changes.observe` gives; a cache layer over it applies it to what it holds, under its id (suite BLW)](mbse:mbse-schemas/typescript5/tests/35_Changes.ipynb#CHG-14)
    - Python: [CHG-15: An entry change names its holder and its links by an object's reference as well as by a symbol of its transaction, a counted object by its value: a journal so written inserts and removes the entries it names, applied twice the same; built through the builders, it is the same value](mbse:mbse-schemas/python3/tests/35_Changes.ipynb#CHG-15) · TypeScript: [CHG-15: An entry change names its holder and its links by an object's reference as well as by a symbol of its transaction, a counted object by its value: a journal so written inserts and removes the entries it names, applied twice the same; built through the builders, it is the same value](mbse:mbse-schemas/typescript5/tests/35_Changes.ipynb#CHG-15)
+17. **Declare a library's schemas as globals, and register them with each store.** *Why*: a module that declares its
+   schemas as globals defines them when it is loaded, with no store and no transaction, so that code refers to each
+   schema by its global, and the wire names it by the name its creator gave it. *When*: a library or a program whose
+   schemas are fixed in its code. *How*: `Schemas.OfObject.Create(name, spec)` gives the schema that `name` names at
+   once, and queues `spec`, which writes the schema with the builders' fluent calls; `Schemas.OfObject.Update(schema,
+   spec)` queues a spec that writes into a schema already created. `OfRelation`, `OfUnion`, `OfIntersection` and
+   `OfContainer` have both. The queued specs run, in the order queued, before the first use of any schema
+   (validation, serialization, comparison or registration), so that a spec may link a global declared below it, or in
+   a module that imports its own; `Schemas.ready()` runs them on request, and an error in a spec surfaces there. A
+   name declared again gives the schema that it named first, and its spec is skipped. A global schema links the basic
+   scalars' globals, `Schemas.OfStr` and the others, which every store holds as its own. Before a store builds data of
+   a global schema, register the schema with it: `store.register(Person)` holds the schema and the schemas it links,
+   with no transaction open, and refuses a name that the store registers for another schema.
+   [CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md),
+   [CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md).
+   - Python: [GLB-01: Create gives a named schema at once and runs no spec](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-01) · TypeScript: [GLB-01: Create gives a named schema at once and runs no spec](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-01)
+   - Python: [GLB-03: Update writes into the existing schema](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-03) · TypeScript: [GLB-03: Update writes into the existing schema](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-03)
+   - Python: [GLB-04: Two schemas that link each other, each created before either is defined](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-04) · TypeScript: [GLB-04: Two schemas that link each other, each created before either is defined](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-04)
+   - Python: [GLB-05: Create of a declared name gives the existing schema and skips its spec](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-05) · TypeScript: [GLB-05: Create of a declared name gives the existing schema and skips its spec](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-05)
+   - Python: [GLB-10: An error in a spec surfaces on first use](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-10) · TypeScript: [GLB-10: An error in a spec surfaces on first use](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-10)
+   - Python: [GLB-11: The basic scalars' globals equal a store's basic scalars](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-11) · TypeScript: [GLB-11: The basic scalars' globals equal a store's basic scalars](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-11)
+   - Python: [GLB-12: store.register holds a global schema and the schemas it links](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-12) · TypeScript: [GLB-12: store.register holds a global schema and the schemas it links](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-12)
 
 ## Load the reference for your task
 <!-- no case: a table routing each task to its reference -->

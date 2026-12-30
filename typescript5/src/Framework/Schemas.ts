@@ -230,6 +230,15 @@ export namespace OfScalar {
   export type Builder = Builders.ScalarBuilder;
 }
 
+/** The basic scalars as module globals, which a global schema links with no store ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)):
+ * each equals the basic scalar of its name that every store holds (`store.Schemas.OfStr`), and every store holds it as
+ * that one (`Builders.Store.holds`). */
+export const OfBool = new ScalarData(Boolean);
+export const OfInt = new ScalarData(BigInt);
+export const OfFloat = new ScalarData(Number);
+export const OfStr = new ScalarData(String);
+export const OfBytes = new ScalarData(Uint8Array);
+
 // --- OfProperty: a named property of an object or relation ---
 
 class PropertyData {
@@ -377,6 +386,7 @@ class RelationData {
   }
 
   validate(): string[] {
+    ready(); // the specs queued run first
     const problems = [...nameProblems(this.name), ...descriptionProblems(this.description),
       ...this.entry.validate()];
     for (const unique of this.uniques) {
@@ -426,6 +436,11 @@ export namespace OfRelation {
   /** Its builder and its meta-schema, `Builders`': importing the package installs them here. */
   export declare const Builder: typeof Builders.RelationBuilder;
   export type Builder = Builders.RelationBuilder;
+  /** The schema that `name` names, created at once, its spec queued (`ready`); the one already created for `name`, its
+   * spec skipped ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). `Builders`': importing the package installs it here. */
+  export declare const Create: (name: string, spec: (builder: any) => unknown) => RelationData;
+  /** `schema`, with `spec` queued to write into it (`ready`). `Builders`': importing the package installs it here. */
+  export declare const Update: (schema: RelationData, spec: (builder: any) => unknown) => RelationData;
 }
 
 // --- OfAdjacency ---
@@ -516,6 +531,7 @@ const VALIDATING = new Set<unknown>();
 /** A schema's problems, for a kind whose values hold others' (an object, a union, an intersection, a container, a value
  * of any schema): a schema that holds itself has its problems reported once, where it is first reached. */
 function once(schema: unknown, problems: () => string[]): string[] {
+  if (VALIDATING.size === 0) ready(); // the outermost call: the specs queued run first
   if (VALIDATING.has(schema)) return [];
   VALIDATING.add(schema);
   try {
@@ -628,6 +644,11 @@ export namespace OfObject {
   /** Its builder and its meta-schema, `Builders`': importing the package installs them here. */
   export declare const Builder: typeof Builders.ObjectBuilder;
   export type Builder = Builders.ObjectBuilder;
+  /** The schema that `name` names, created at once, its spec queued (`ready`); the one already created for `name`, its
+   * spec skipped ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). `Builders`': importing the package installs it here. */
+  export declare const Create: (name: string, spec: (builder: any) => unknown) => ObjectData;
+  /** `schema`, with `spec` queued to write into it (`ready`). `Builders`': importing the package installs it here. */
+  export declare const Update: (schema: ObjectData, spec: (builder: any) => unknown) => ObjectData;
 }
 
 // --- OfUnion / OfIntersection ---
@@ -750,6 +771,11 @@ export namespace OfUnion {
   /** Its builder and its meta-schema, `Builders`': importing the package installs them here. */
   export declare const Builder: typeof Builders.UnionBuilder;
   export type Builder = Builders.UnionBuilder;
+  /** The schema that `name` names, created at once, its spec queued (`ready`); the one already created for `name`, its
+   * spec skipped ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). `Builders`': importing the package installs it here. */
+  export declare const Create: (name: string, spec: (builder: any) => unknown) => UnionData;
+  /** `schema`, with `spec` queued to write into it (`ready`). `Builders`': importing the package installs it here. */
+  export declare const Update: (schema: UnionData, spec: (builder: any) => unknown) => UnionData;
 }
 
 class IntersectionData {
@@ -793,6 +819,11 @@ export namespace OfIntersection {
   /** Its builder and its meta-schema, `Builders`': importing the package installs them here. */
   export declare const Builder: typeof Builders.IntersectionBuilder;
   export type Builder = Builders.IntersectionBuilder;
+  /** The schema that `name` names, created at once, its spec queued (`ready`); the one already created for `name`, its
+   * spec skipped ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). `Builders`': importing the package installs it here. */
+  export declare const Create: (name: string, spec: (builder: any) => unknown) => IntersectionData;
+  /** `schema`, with `spec` queued to write into it (`ready`). `Builders`': importing the package installs it here. */
+  export declare const Update: (schema: IntersectionData, spec: (builder: any) => unknown) => IntersectionData;
 }
 
 // --- OfContainer: elements by index ---
@@ -883,6 +914,11 @@ export namespace OfContainer {
   /** Its builder and its meta-schema, `Builders`': importing the package installs them here. */
   export declare const Builder: typeof Builders.ContainerBuilder;
   export type Builder = Builders.ContainerBuilder;
+  /** The schema that `name` names, created at once, its spec queued (`ready`); the one already created for `name`, its
+   * spec skipped ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). `Builders`': importing the package installs it here. */
+  export declare const Create: (name: string, spec: (builder: any) => unknown) => ContainerData;
+  /** `schema`, with `spec` queued to write into it (`ready`). `Builders`': importing the package installs it here. */
+  export declare const Update: (schema: ContainerData, spec: (builder: any) => unknown) => ContainerData;
 }
 
 // --- OfVariable: a name standing for a value ---
@@ -1367,6 +1403,58 @@ export { nameFor as _name_for, numberOf as _number_of, reserved as _reserved, de
 export function _defined(schema: unknown): boolean {
   return isAnyData(schema) || schema instanceof RelationData || schema instanceof PatternData
     || schema instanceof ExpressionData || schema instanceof CollectorData;
+}
+
+// --- Global schemas: created by `Create`, defined by the specs `Create` and `Update` queue ---
+
+/** The schemas `Create` gave, by name, process-wide ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)): `Create` gives the one a name names
+ * again, rather than a new one. */
+const DECLARED = new Map<string, unknown>();
+
+/** A builder class, as `ready` uses one: given a schema, it writes into it. */
+type Writer = new (original: unknown) => { update(): unknown };
+
+/** The specs `Create` and `Update` queued and `ready` has not run yet, in the order queued: each with the builder class
+ * that writes it and the schema it writes into. */
+const QUEUED: [Writer, unknown, (builder: any) => unknown][] = [];
+
+/** Whether `ready` is running, so that a first use within a spec runs no spec of its own. */
+let readying = false;
+
+/** The schema `Create` gave for `name`, or undefined where it gave none. */
+export function _declared(name: string): unknown {
+  return DECLARED.get(name);
+}
+
+/** Records that `Create` gave `schema` for `name`. */
+export function _declare(name: string, schema: unknown): void {
+  DECLARED.set(name, schema);
+}
+
+/** Queues `spec`, which `ready` hands a builder of class `builder` over `schema`, then writes back. */
+export function _queue(builder: Writer, schema: unknown, spec: (builder: any) => unknown): void {
+  QUEUED.push([builder, schema, spec]);
+}
+
+/** Runs every spec that `Create` and `Update` queued, in the order queued, until none is queued, those queued while it
+ * runs among them: each is handed a builder of the schema it was queued for, with no store, which is then updated
+ * ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided): "Every spec runs on first use"). Every first use of a schema calls it first: a
+ * schema's `validate()`, `Validators`, `Plain` (and so JSON and YAML), `Comparison` and `Builders.Store.register`. A
+ * spec that throws is taken off the queue, its writes dropped, and its error thrown; the specs queued after it stay
+ * queued, for the next first use. Called within a spec, it runs nothing. */
+export function ready(): void {
+  if (readying) return;
+  readying = true;
+  try {
+    while (QUEUED.length > 0) {
+      const [builderClass, schema, spec] = QUEUED.shift()!;
+      const builder = new builderClass(schema);
+      spec(builder);
+      builder.update();
+    }
+  } finally {
+    readying = false;
+  }
 }
 
 // --- Level 2: what every store is made holding ---

@@ -503,7 +503,7 @@ export function gather(interpreter: any, uid: string, made: Iterable<unknown>, d
   const symbols = new Map<string, unknown>(); // each a `Changes.Symbol`, as plain data, in the order first named
   const named = new Map<string, string>(); // by the object
   const schemaReference = (schema: any): PlainMap => {
-    const path: any = Paths.of(schema);
+    const path: any = Paths.of(schema, store);
     return new Map([["path", Plain.ToPlain(store)(path.as_schema(), path)]]);
   };
   /** The objects that own `x`, through each entry that owns it. */
@@ -642,7 +642,7 @@ export function state(interpreter: any, bound: Map<string, [any, any]>, properti
   const symbols: PlainMap = new Map();
   const named = new Map<string, string>(); // the symbol that binds an object, by the object
   const schemaReference = (schema: any): PlainMap => {
-    const path: any = Paths.of(schema);
+    const path: any = Paths.of(schema, store);
     return new Map([["path", Plain.ToPlain(store)(path.as_schema(), path)]]);
   };
   /** What `interpreter.given` gives for an object, as a `References.OfObject`'s plain form: a schema object by its

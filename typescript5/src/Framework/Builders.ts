@@ -1937,6 +1937,22 @@ function builderFor(referent: unknown): BuilderClass | null {
   return BUILDERS.get(Object(referent).constructor) ?? null;
 }
 
+/** Each schema object `data` links through an adjacency of its kind's own, in declaration order, with that adjacency's
+ * member; none for what is not a schema object. */
+function* referentsOf(data: unknown): Generator<[unknown, Members]> {
+  const builder = builderFor(data) as unknown as typeof Builder | null;
+  for (const members of builder === null ? [] : builder._table.values()) {
+    if (!(members instanceof Members)) continue;
+    for (const referent of members.referents(data)) {
+      if (builderFor(referent) !== null) yield [referent, members];
+    }
+  }
+}
+
+// What a schema links, for the specs of each schema a first use reaches to run (`Schemas._ready`), as `Store.register`
+// walks it ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)).
+S._reach_with((data) => [...referentsOf(data)].map(([referent]) => referent));
+
 /** Whether a schema object has a name of its own (a kind of schema a module defines, or a module), rather than the one
  * its owner's entry gives it. */
 export function _namable(data: unknown): boolean {
@@ -2364,13 +2380,8 @@ export class Store extends Proxies.OfStore {
   }
 
   /** Each schema object `data` links through an adjacency of its kind's own, with that adjacency's member. */
-  *_referents(data: unknown): Generator<[unknown, Members]> {
-    for (const members of (builderFor(data) as unknown as typeof Builder)._table.values()) {
-      if (!(members instanceof Members)) continue;
-      for (const referent of members.referents(data)) {
-        if (builderFor(referent) !== null) yield [referent, members];
-      }
-    }
+  _referents(data: unknown): Generator<[unknown, Members]> {
+    return referentsOf(data);
   }
 
   /** What links an object with no name of its own, and through which adjacency, while it links it still. */
@@ -2605,16 +2616,16 @@ export class Store extends Proxies.OfStore {
   /** Holds each global schema given, and each schema object it links, transitively, that the store neither holds nor
    * was made holding, with no transaction open: a named schema registered under its name and placed in its module, as a
    * schema built here is. A store finds a global schema because code registers it, until a Directory exists
-   * ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). The specs queued run first (`Schemas.ready`). A name that the store registers for
-   * another schema is refused, as the store refuses it, before anything is held, as is anything given that is not a
-   * schema. A schema that several stores hold
-   * records the last as the store that holds it. */
+   * ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). The specs attached to each schema given, and to each it links, run first
+   * (`Schemas._ready`). A name that the store registers for another schema is refused, as the store refuses it, before
+   * anything is held, as is anything given that is not a schema. A schema that several stores hold records the last as
+   * the store that holds it. */
   register(...schemas: unknown[]): void {
-    S.ready();
     const reached = schemas.map((schema) => Proxies._deref(schema)).reverse();
     for (const given of reached) {
       if (builderFor(given) === null) throw new TypeError(`store.register takes schemas, not ${repr(given)}`);
     }
+    S._ready(...[...reached].reverse());
     const found: unknown[] = [];
     while (reached.length > 0) {
       const data = reached.pop();
@@ -3165,13 +3176,13 @@ for (const [namespace, own] of [[S.OfScalar, OfScalar], [S.OfObject, OfObject], 
 }
 
 /** `Create` and `Update` of a named kind of schema, whose builder is `builderClass`: a global schema, created at once
- * with no store and no transaction open, defined by specs queued to run on first use (`Schemas.ready`)
+ * with no store and no transaction open, defined by specs attached to it that run on its first use (`Schemas._ready`)
  * ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). */
 function globals(builderClass: BuilderClass): { Create: (name: string, spec: (builder: any) => unknown) => any;
   Update: (schema: any, spec: (builder: any) => unknown) => any } {
   const kind = builderClass as unknown as typeof Builder;
-  /** The schema that `name` names, created now with that name where no schema has it yet, and `spec` queued to define
-   * it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that names an
+  /** The schema that `name` names, created now with that name where no schema has it yet, and `spec` attached to it to
+   * define it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that names an
    * existing singleton reuses it, and its writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#decided)). A name given to another
    * kind of schema is refused. */
   const Create = (name: string, spec: (builder: any) => unknown): any => {
@@ -3179,7 +3190,7 @@ function globals(builderClass: BuilderClass): { Create: (name: string, spec: (bu
     if (found === undefined) {
       const schema = (new builderClass(null, true, null) as any).name(name).create();
       S._declare(name, schema);
-      S._queue(builderClass as any, schema, spec);
+      S._attach(builderClass as any, schema, spec);
       return schema;
     }
     if (!(found instanceof kind._data)) {
@@ -3188,10 +3199,11 @@ function globals(builderClass: BuilderClass): { Create: (name: string, spec: (bu
     }
     return found;
   };
-  /** `schema`, with `spec` queued to write into it, as a builder given an existing object writes into that object. */
+  /** `schema`, with `spec` attached to it, after those attached before, to write into it on its first use, as a builder
+   * given an existing object writes into that object. */
   const Update = (schema: any, spec: (builder: any) => unknown): any => {
     if (!(schema instanceof kind._data)) throw new TypeError(`a builder of ${kind._noun} is given ${repr(schema)}`);
-    S._queue(builderClass as any, schema, spec);
+    S._attach(builderClass as any, schema, spec);
     return schema;
   };
   return { Create, Update };

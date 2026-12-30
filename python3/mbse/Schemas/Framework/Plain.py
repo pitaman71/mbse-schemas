@@ -1864,7 +1864,6 @@ class ToPlain:
     shape, rather than as nested arrays; reading takes either."""
 
     def __init__(self, store: Visitors.OfStore, flat: bool = False):
-        Schemas.ready()  # the specs queued run first
         self._store, self._flat = store, flat
 
     def __call__(self, schema: Schemas.OfAny.Data, value: Any) -> PlainData:
@@ -1880,15 +1879,18 @@ class ToPlain:
     @staticmethod
     def OfScalar(schema: Schemas.OfScalar.Data, value: Scalar) -> PlainData:
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         return schema.to_plain(value)
 
     def OfObject(self, schema: Schemas.OfObject.Data, value: Readers.OfObject, uid: str | None = None) -> PlainData:
         """A document of `value` alone (`_Document`): what it links, by path; a counted object it links is refused."""
+        Schemas._ready(Proxies._deref(schema))  # its specs, and those of what it links, run first
         return _Document(self._store, self._flat).run(schema, value, False, uid)
 
     def Reachable(self, schema: Schemas.OfObject.Data, value: Readers.OfObject, uid: str | None = None) -> PlainData:
         """A document of `value` and the counted objects reachable from it (`_Document`; object identity 51 in [CAP-128: graphs sent as one-transaction documents](mbse:mbse-basis/docs/capabilities/CAP-128.md#decided)):
         one transaction, under `uid` where given."""
+        Schemas._ready(Proxies._deref(schema))  # its specs, and those of what it links, run first
         return _Document(self._store, self._flat).run(schema, value, True, uid)
 
     def Snapshot(self) -> list[PlainData]:
@@ -1905,6 +1907,7 @@ class ToPlain:
         intersection value or container of `schema`, read through its visitor, or a value of any schema (`OfAny`), of a
         registered schema or a scalar."""
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         held = schema
         if not isinstance(held, Schemas.OfAny.Value):
             own = value.as_schema()
@@ -1918,7 +1921,6 @@ class FromPlain:
     schema's kind."""
 
     def __init__(self, store: Visitors.OfStore):
-        Schemas.ready()  # the specs queued run first
         self._store = store
 
     def __call__(self, schema: Schemas.OfAny.Data, plain: PlainData) -> Any:
@@ -1934,6 +1936,7 @@ class FromPlain:
     @staticmethod
     def OfScalar(schema: Schemas.OfScalar.Data, plain: PlainData) -> Scalar:
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         try:
             return schema.from_plain(plain)
         except DecodeError as error:
@@ -1941,9 +1944,11 @@ class FromPlain:
 
     def OfObject(self, schema: Schemas.OfObject.Data, plain: PlainData) -> Any:
         """Reads a document, executing its transaction, and gives its root (`_read_document`)."""
+        Schemas._ready(Proxies._deref(schema))  # its specs, and those of what it links, run first
         return Proxies._given_out(self._store, _read_document(self._store, schema, plain))
 
     def Reachable(self, schema: Schemas.OfObject.Data, plain: PlainData) -> Any:
+        Schemas._ready(Proxies._deref(schema))  # its specs, and those of what it links, run first
         return Proxies._given_out(self._store, _read_document(self._store, schema, plain))
 
     def Snapshot(self, snapshot: PlainData, ignored: list[dict[str, str]] | None = None) -> list[Any]:
@@ -1963,6 +1968,7 @@ class FromPlain:
         builder of its schema, whether or not the store registers it by name, so that what the writer writes, the
         reader reads ([CAP-333: any value built-in serialization writes, it reads](mbse:mbse-basis/docs/capabilities/README.md#CAP-333)); a scalar as itself."""
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         decoded = _decode(schema, plain, (), self._store)
         if isinstance(decoded, (_Record, _Elements)):
             decoded = _Assigned(decoded.schema, decoded, self._store)  # built by its schema, which may have no name

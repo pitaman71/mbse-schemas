@@ -28,7 +28,7 @@ import copy
 import dataclasses
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Generic, TypeVar
 
@@ -57,7 +57,6 @@ __all__ = [
     "inherited",
     "plain_forms",
     "install",
-    "ready",
     "OfBool",
     "OfInt",
     "OfFloat",
@@ -346,7 +345,7 @@ class _RelationData:
     description: str | None = None
 
     def validate(self) -> list[str]:
-        ready()  # the specs queued run first
+        _ready(self)  # its specs, and those of what it links, run first
         problems = _name_problems(self.name) + _description_problems(self.description) + self.entry.validate()
         for unique in self.uniques:
             unknown = unique - set(self.entry.links) - set(self.entry.properties)
@@ -450,8 +449,8 @@ def _once(validate: Callable[[Any], list[str]]) -> Callable[[Any], list[str]]:
     value of any schema): a schema that holds itself has its problems reported once, where it is first reached."""
 
     def guarded(self: Any) -> list[str]:
-        if not _VALIDATING:  # the outermost call: the specs queued run first (`ready`)
-            ready()
+        if not _VALIDATING:  # the outermost call: its specs, and those of what it links, run first (`_ready`)
+            _ready(self)
         if id(self) in _VALIDATING:
             return []
         _VALIDATING.add(id(self))
@@ -1102,18 +1101,36 @@ class OfAny:
     Value = _AnyValueData
 
 
-# --- Global schemas: created by `Create`, defined by the specs `Create` and `Update` queue ---
+# --- Global schemas: created by `Create`, defined by the specs `Create` and `Update` attach to them ---
 
 _DECLARED: dict[str, Any] = {}
 """The schemas `Create` gave, by name, process-wide ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)): `Create` gives the one a name names
 again, rather than a new one."""
 
-_QUEUED: list[tuple[type, Any, Callable[[Any], Any]]] = []
-"""The specs `Create` and `Update` queued and `ready` has not run yet, in the order queued: each with the builder class
-that writes it and the schema it writes into."""
 
-_readying = False
-"""Whether `ready` is running, so that a first use within a spec runs no spec of its own."""
+class _Specs:
+    """A schema's own specs, which `Create` and `Update` attached to it and no first use has run yet, in the order
+    attached, each with the builder class that writes it; and whether they are running, so that a first use within one
+    of them runs none of them again. A schema holds it in its `__dict__`, under `_specs`, which no field is: it is
+    neither compared, printed, copied by a builder nor serialized."""
+
+    __slots__ = ("pending", "running")
+
+    def __init__(self) -> None:
+        self.pending: list[tuple[type, Callable[[Any], Any]]] = []
+        self.running = False
+
+
+_linked: Callable[[Any], Iterable[Any]]
+"""The schema objects a schema object links, in declaration order (PRI-001), as `Builders.Store.register` walks them:
+`Builders`' own reckoning, which importing the package installs (`_reach_with`), since this module does not import
+`Builders`."""
+
+
+def _reach_with(linked: Callable[[Any], Iterable[Any]]) -> None:
+    """Installs `linked`, which gives the schema objects a schema object links, for `_ready` to walk."""
+    global _linked
+    _linked = linked
 
 
 def _declared(name: str) -> Any:
@@ -1126,30 +1143,50 @@ def _declare(name: str, schema: Any) -> None:
     _DECLARED[name] = schema
 
 
-def _queue(builder: type, schema: Any, spec: Callable[[Any], Any]) -> None:
-    """Queues `spec`, which `ready` hands a builder of class `builder` over `schema`, then writes back."""
-    _QUEUED.append((builder, schema, spec))
+def _attach(builder: type, schema: Any, spec: Callable[[Any], Any]) -> None:
+    """Attaches `spec` to `schema`, after the specs attached to it before: its first use hands it a builder of class
+    `builder` over `schema`, then writes back (`_ready`)."""
+    specs = schema.__dict__.get("_specs")
+    if specs is None:
+        specs = schema.__dict__["_specs"] = _Specs()
+    specs.pending.append((builder, spec))
 
 
-def ready() -> None:
-    """Runs every spec that `Create` and `Update` queued, in the order queued, until none is queued, those queued while
-    it runs among them: each is handed a builder of the schema it was queued for, with no store, which is then updated
-    ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided): "Every spec runs on first use"). Every first use of a schema calls it first: a
-    schema's `validate()`, `Validators`, `Plain` (and so JSON and YAML), `Comparison` and `Builders.Store.register`.
-    A spec that raises is taken off the queue, its writes dropped, and its error raised; the specs queued after it stay
-    queued, for the next first use. Called within a spec, it runs nothing."""
-    global _readying
-    if _readying:
+def _ready(*schemas: Any) -> None:
+    """Runs, before a first use reads them, the specs attached to each schema given, then, transitively, to each schema
+    object it links, in declaration order (PRI-001): a schema's own, in the order attached, until none is attached, those
+    attached while they run among them, each handed a builder of that schema, with no store, which is then updated
+    ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided): "Every spec runs on first use"). Each first use calls it with the schemas it is given: a
+    schema's `validate()`, `Validators`, `Plain` (and so JSON and YAML), `Comparison` and `Builders.Store.register`. The
+    specs of a schema it does not reach stay attached. A spec that raises is taken off its schema, its writes dropped,
+    and its error raised; the specs after it, and those of the schemas not reached yet, stay attached, for the next first
+    use. Within a schema's specs, it runs none of that schema's specs again."""
+    reached, seen = list(reversed(schemas)), set()
+    while reached:
+        data = reached.pop()
+        if id(data) in seen:
+            continue
+        seen.add(id(data))
+        _run(data)
+        reached.extend(reversed(list(_linked(data))))
+
+
+def _run(schema: Any) -> None:
+    """Runs the specs attached to `schema`, in the order attached, those attached while they run among them; none where
+    they are running already."""
+    specs = getattr(schema, "__dict__", {}).get("_specs")
+    if specs is None or specs.running:
         return
-    _readying = True
+    specs.running = True
     try:
-        while _QUEUED:
-            builder_class, schema, spec = _QUEUED.pop(0)
+        while specs.pending:
+            builder_class, spec = specs.pending.pop(0)
             builder = builder_class(schema)
             spec(builder)
             builder.update()
+        del schema.__dict__["_specs"]  # none left: the schema is as it would be had it been built at once
     finally:
-        _readying = False
+        specs.running = False
 
 
 # --- Level 2: what every store is made holding ---

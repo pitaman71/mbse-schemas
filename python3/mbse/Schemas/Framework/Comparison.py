@@ -255,6 +255,11 @@ def _links(a: Any, b: Any) -> Result:
     return 0 if a_id == b_id else None
 
 
+def _schema_of(read: Any) -> Any:
+    """The schema of what `read` reads, before `compare` reads it; None for absent."""
+    return None if read is None else read.as_schema()
+
+
 class OfScalar:
     """A scalar value, which must have exactly the schema's host type; None for absent."""
 
@@ -264,7 +269,7 @@ class OfScalar:
         self._schema, self._value = schema, value
 
     def compare(self, other: OfScalar) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._schema, other._schema)  # their schemas' specs run first
         if self._value is None or other._value is None:
             return 0 if self._value is None and other._value is None else None
         if self._schema.type is not other._schema.type:
@@ -279,7 +284,7 @@ class OfAny:
         self._schema, self._value = schema, value
 
     def compare(self, other: OfAny) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._schema, other._schema)  # their schemas' specs run first
         if not _same_type(self._schema, other._schema):
             return None
         return _compare(self._schema, self._value, other._value)
@@ -292,7 +297,7 @@ class OfProperty:
         self._read = read
 
     def compare(self, other: OfProperty) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(_schema_of(self._read), _schema_of(other._read))  # their schemas' specs run first
         if self._read is None or other._read is None:
             return 0 if self._read is None and other._read is None else None
         schema = self._read.as_schema().schema
@@ -309,7 +314,7 @@ class OfObject:
         self._schema, self._instance, self._value = schema, instance, value
 
     def compare(self, other: OfObject) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._schema, other._schema)  # their schemas' specs run first
         if self._schema is not other._schema:
             return None
         if self._instance is None or other._instance is None:
@@ -324,7 +329,7 @@ class OfUnion:
         self._schema, self._value = schema, value
 
     def compare(self, other: OfUnion) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._schema, other._schema)  # their schemas' specs run first
         if self._schema is not other._schema:
             return None
         return _compare(self._schema, self._value, other._value)
@@ -342,7 +347,7 @@ class OfContainer:
         self._schema, self._value = schema, value
 
     def compare(self, other: OfContainer) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._schema, other._schema)  # their schemas' specs run first
         if not (_same_type(self._schema.index, other._schema.index) and _same_type(self._schema.element, other._schema.element)):
             return None
         return _compare(self._schema, self._value, other._value)
@@ -355,7 +360,7 @@ class OfAdjacency:
         self._read = read
 
     def compare(self, other: OfAdjacency) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._read.as_schema(), other._read.as_schema())  # their schemas' specs run first
         mine, theirs = self._read.as_schema(), other._read.as_schema()
         if mine.relation is not theirs.relation or mine.me != theirs.me:
             return None
@@ -369,7 +374,7 @@ class OfEntry:
         self._adjacency, self._read = adjacency, read
 
     def compare(self, other: OfEntry) -> Result:
-        Schemas.ready()  # the specs queued run first
+        Schemas._ready(self._adjacency, other._adjacency)  # their schemas' specs run first
         if self._adjacency.relation is not other._adjacency.relation or self._adjacency.me != other._adjacency.me:
             return None
         return _entries(self._adjacency, self._read, other._read)
@@ -382,5 +387,4 @@ class OfLink:
         self._target = target
 
     def compare(self, other: OfLink) -> Result:
-        Schemas.ready()  # the specs queued run first
         return _links(self._target, other._target)

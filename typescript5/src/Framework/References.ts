@@ -135,7 +135,7 @@ function object(store: any, obj: unknown): Callback {
   } else if (Builders._builder_for(target) === null) {
     throw new TypeError(`References.of takes an object, a relation entry or a frame, not ${repr(target)}`);
   }
-  const path = Paths.of(target);
+  const path = Paths.of(target, store);
   return (o: any) => o.path(path);
 }
 
@@ -189,7 +189,7 @@ function symbolOf(store: any, target: unknown): Plain.PlainMap {
 
 /** A `References.OfEntry`'s callback: its relation's path, each link's object's reference and each property's value. */
 function entryOf(store: any, entry: any): Callback {
-  const relation = Paths.of(entry._relation);
+  const relation = Paths.of(entry._relation, store);
   const links = new Map([...entry._links.keys()].map((link: string) => [link, // each read; a
     Proxies._parameter_in(entry._proxy[link]) ?? object(store, entry._proxy[link])])); // parameter reference, as it is
   const properties = new Map(entry._properties);

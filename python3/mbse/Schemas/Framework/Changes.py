@@ -487,7 +487,7 @@ def gather(interpreter: Any, uid: str, made: Iterable[Any], deleted: Iterable[An
     named: dict[Any, str] = {}  # by the object
 
     def schema_reference(schema: Any) -> PlainData:
-        path = Paths.of(schema)
+        path = Paths.of(schema, store)
         return {"path": Plain.ToPlain(store)(path.as_schema(), path)}
 
     def owners(x: Any, schema: Any) -> list[Any]:
@@ -615,7 +615,7 @@ def state(interpreter: Any, bound: dict[str, tuple[Any, Any]], properties: Itera
     named: dict[Any, str] = {}  # the symbol that binds an object, by the object
 
     def schema_reference(schema: Any) -> PlainData:
-        path = Paths.of(schema)
+        path = Paths.of(schema, store)
         return {"path": Plain.ToPlain(store)(path.as_schema(), path)}
 
     def written(reference: Any) -> PlainData:

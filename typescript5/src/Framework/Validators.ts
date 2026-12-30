@@ -507,6 +507,7 @@ export interface CheckCall {
 
 /** Checks data against its schema: `Check(store)(schema, value)` gives an `Outcome`, dispatching on the schema's kind. */
 export function Check(store: Visitors.OfStore): CheckCall {
+  Schemas.ready(); // the specs queued run first
   /** Checks the objects, each by its own schema; the first, the root, must be an instance of `schema`: of it, or of a
    * refinement of it, since an instance of a refinement is an instance of what it refines (`Schemas.is_a`). */
   const run = (schema: Schemas.OfObject.Data, values: Readers.OfObject[], context: unknown): Outcome => {

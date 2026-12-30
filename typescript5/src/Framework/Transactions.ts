@@ -586,7 +586,7 @@ class Ref {
   constructor(readonly writer: Plain.Writer, readonly target: unknown = null) {}
 }
 
-function reference(_store: any, target: unknown): Ref {
+function reference(store: any, target: unknown): Ref {
   if (Proxies._is_parameter(Proxies._durable(target)) || Proxies._parameter_in(target) !== null) {
     return new Ref(Plain._to_parameter(Proxies._durable(Proxies._parameter_in(target) ?? target))); // in the object's place (CAP-312)
   }
@@ -599,7 +599,7 @@ function reference(_store: any, target: unknown): Ref {
   if (Proxies._isObjectData(target) && Proxies._counted(target)) {
     throw new ValueError(`a counted ${repr(innerOf(target)._schemaName)} has no path: a spec refers to it through a symbol`);
   }
-  return new Ref(Plain._to_path(Paths.of(target)), target);
+  return new Ref(Plain._to_path(Paths.of(target, store)), target);
 }
 
 // --- The executor ---

@@ -85,10 +85,10 @@ def _steps(obj: Any) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]:
         current = owner
 
 
-def _schema_steps(obj: Any) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]:
-    """A schema object's path (object identity 80 and 81 in [CAP-123: schema objects identified by path](mbse:mbse-basis/docs/capabilities/CAP-123.md#decided)): from the root module, the singleton `"."`, through each module and
-    then the schema by name, then through the keyed adjacency that owns each member. `LookupError` where it has none."""
-    store = obj.__dict__.get("_held_by")
+def _schema_steps(obj: Any, store: Any) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]:
+    """A schema object's path (object identity 80 and 81 in [CAP-123: schema objects identified by path](mbse:mbse-basis/docs/capabilities/CAP-123.md#decided)) in `store`: from the root module, the singleton `"."`, through each
+    module and then the schema by name, then through the keyed adjacency that owns each member. `LookupError` where it
+    has none."""
     if store is None:
         raise LookupError(f"{_builder_for(obj)._noun} no store holds has no path: a schema object's path is in its store")
     steps = store._path(obj)
@@ -102,12 +102,14 @@ def _schema_steps(obj: Any) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]
     return Plain.ROOT, [(i, "", {"name": name}) for i, name in steps]
 
 
-def of(obj: Any) -> Any:
+def of(obj: Any, store: Any = None) -> Any:
     """The path of a reference object, read off its ownership entries (object identity 32 in [CAP-119: owned objects found by path](mbse:mbse-basis/docs/capabilities/CAP-119.md#decided)), or of a schema object, off its
-    name and its owners' (81): a `Paths.OfRoot` value, standalone, of the object's store."""
+    name and its owners' (81): a `Paths.OfRoot` value, standalone, of the object's store. A schema object's path is in
+    `store` where given, else in the store that held it last: a global schema, which several stores may hold, and a
+    basic scalar's global, which every store holds, have their paths in the store given ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided))."""
     if _builder_for(obj) is not None:
-        singleton, steps = _schema_steps(obj)
-        store = obj.__dict__["_held_by"]
+        store = store if store is not None else obj.__dict__.get("_held_by")
+        singleton, steps = _schema_steps(obj, store)
     else:
         singleton, steps = _steps(obj)
         store = Proxies.store_of(obj)

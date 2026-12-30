@@ -59,6 +59,9 @@ __all__ = [
 
 D = TypeVar("D")
 
+_SCALARS = (S.OfBool, S.OfInt, S.OfFloat, S.OfStr, S.OfBytes)
+"""The basic scalars' globals, which every store holds as its own basic scalars of their names."""
+
 
 def _is_function(spec: Any) -> bool:
     """Whether a `Specs.Callback` is its callable form: not a class (a value, `int`), nor a visitor (a value too)."""
@@ -1876,7 +1879,8 @@ class Store(Proxies.OfStore):
         if isinstance(data, _ModuleData) and data.name is None:
             return []
         if _named(data):
-            placed = self._modules.get(data.name) is data or self._schemas.get(data.name) is data
+            placed = (self._modules.get(data.name) is data or self._schemas.get(data.name) is data
+                      or any(data is scalar for scalar in _SCALARS))
             return [("schemas", part) for part in data.name.split(".")] if placed and S._DOTTED.match(data.name) else None
         linker = self._linker(data)
         if linker is None or not (linker[1].keyed and linker[1].owned):
@@ -1915,8 +1919,37 @@ class Store(Proxies.OfStore):
             referent.__dict__["_linker"] = (weakref.ref(data), members)
 
     def holds(self, data: Any) -> bool:
-        """Whether the store holds the schema object `data`."""
-        return self._objects.get(id(data)) is data or self._unnamed.get(id(data)) is data
+        """Whether the store holds the schema object `data`: a basic scalar's global (`Schemas.OfStr`) among them, as
+        the basic scalar of its name, its own ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided))."""
+        return (self._objects.get(id(data)) is data or self._unnamed.get(id(data)) is data
+                or any(data is scalar for scalar in _SCALARS))
+
+    def register(self, *schemas: Any) -> None:
+        """Holds each global schema given, and each schema object it links, transitively, that the store neither holds
+        nor was made holding, with no transaction open: a named schema registered under its name and placed in its
+        module, as a schema built here is. A store finds a global schema because code registers it, until a Directory
+        exists ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). The specs queued run first (`Schemas.ready`). A name that the
+        store registers for another schema is refused, as the store refuses it, before anything is held, as is anything
+        given that is not a schema. A schema that several stores hold records the last as the store that holds it."""
+        S.ready()
+        reached = [Proxies._deref(schema) for schema in reversed(schemas)]
+        for given in reached:
+            if _builder_for(given) is None:
+                raise TypeError(f"store.register takes schemas, not {given!r}")
+        found: list[Any] = []
+        while reached:
+            data = reached.pop()
+            if self.holds(data) or self.framework(data) or any(data is f for f in found):
+                continue
+            found.append(data)
+            reached.extend(referent for referent, _ in reversed(list(self._referents(data))))
+        for data in found:
+            registered = self._schemas.get(data.name) if isinstance(data, S._DEFINED) and data.name else None
+            if registered is not None and registered is not data:
+                self._register(data)  # refused
+        with self._expression():
+            for data in found:
+                self._hold(data)
 
     def module(self, path: str = "") -> _ModuleData:
         """The module whose path is `path` (`crm.sales`), made with the modules it is in where there is none; the root
@@ -2607,3 +2640,41 @@ for _namespace, _own in ((S.OfScalar, OfScalar), (S.OfObject, OfObject), (S.OfPr
                          (S.OfPattern, OfPattern), (S.OfExpression, OfExpression), (S.OfConstraint, OfConstraint),
                          (S.OfCollector, OfCollector)):
     _namespace.Builder = _own.Builder
+
+
+def _globals(builder_class: type) -> tuple[Callable[[str, Any], Any], Callable[[Any, Any], Any]]:
+    """`Create` and `Update` of a named kind of schema, whose builder is `builder_class`: a global schema, created at
+    once with no store and no transaction open, defined by specs queued to run on first use (`Schemas.ready`)
+    ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided))."""
+
+    def Create(name: str, spec: Any) -> Any:
+        """The schema that `name` names, created now with that name where no schema has it yet, and `spec` queued to
+        define it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that
+        names an existing singleton reuses it, and its writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#decided)). A name given to
+        another kind of schema is refused."""
+        found = S._declared(name)
+        if found is None:
+            schema = builder_class().name(name).create()
+            S._declare(name, schema)
+            S._queue(builder_class, schema, spec)
+            return schema
+        if not isinstance(found, builder_class._data):
+            raise TypeError(f"{name!r} names {_builder_for(found)._noun} already: it cannot name {builder_class._noun} "
+                            "too")
+        return found
+
+    def Update(schema: Any, spec: Any) -> Any:
+        """`schema`, with `spec` queued to write into it, as a builder given an existing object writes into that object."""
+        if not isinstance(schema, builder_class._data):
+            raise TypeError(f"a builder of {builder_class._noun} is given {schema!r}")
+        S._queue(builder_class, schema, spec)
+        return schema
+
+    return Create, Update
+
+
+# `Schemas.OfX.Create` and `Schemas.OfX.Update`, of each named kind of schema: a module declares a schema as a global.
+for _namespace, _own in ((S.OfObject, OfObject), (S.OfRelation, OfRelation), (S.OfUnion, OfUnion),
+                         (S.OfIntersection, OfIntersection), (S.OfContainer, OfContainer)):
+    _create, _update = _globals(_own.Builder)
+    _namespace.Create, _namespace.Update = staticmethod(_create), staticmethod(_update)  # type: ignore[attr-defined]

@@ -57,6 +57,12 @@ __all__ = [
     "inherited",
     "plain_forms",
     "install",
+    "ready",
+    "OfBool",
+    "OfInt",
+    "OfFloat",
+    "OfStr",
+    "OfBytes",
 ]
 
 SCALAR_TYPES: tuple[type[Scalar], ...] = (int, float, str, bool, bytes)
@@ -215,6 +221,13 @@ class OfScalar:
     Data = _ScalarData
 
 
+OfBool, OfInt, OfFloat, OfStr, OfBytes = (_ScalarData(bool), _ScalarData(int), _ScalarData(float), _ScalarData(str),
+                                          _ScalarData(bytes))
+"""The basic scalars as module globals, which a global schema links with no store ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)):
+each equals the basic scalar of its name that every store holds (`store.Schemas.OfStr`), and every store holds it as
+that one (`Builders.Store.holds`)."""
+
+
 # --- OfProperty: a named property of an object or relation ---
 
 
@@ -333,6 +346,7 @@ class _RelationData:
     description: str | None = None
 
     def validate(self) -> list[str]:
+        ready()  # the specs queued run first
         problems = _name_problems(self.name) + _description_problems(self.description) + self.entry.validate()
         for unique in self.uniques:
             unknown = unique - set(self.entry.links) - set(self.entry.properties)
@@ -436,6 +450,8 @@ def _once(validate: Callable[[Any], list[str]]) -> Callable[[Any], list[str]]:
     value of any schema): a schema that holds itself has its problems reported once, where it is first reached."""
 
     def guarded(self: Any) -> list[str]:
+        if not _VALIDATING:  # the outermost call: the specs queued run first (`ready`)
+            ready()
         if id(self) in _VALIDATING:
             return []
         _VALIDATING.add(id(self))
@@ -1084,6 +1100,56 @@ class OfAny:
 
     Data = _ScalarData | _ObjectData | _UnionData | _IntersectionData | _ContainerData | _AnyValueData
     Value = _AnyValueData
+
+
+# --- Global schemas: created by `Create`, defined by the specs `Create` and `Update` queue ---
+
+_DECLARED: dict[str, Any] = {}
+"""The schemas `Create` gave, by name, process-wide ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)): `Create` gives the one a name names
+again, rather than a new one."""
+
+_QUEUED: list[tuple[type, Any, Callable[[Any], Any]]] = []
+"""The specs `Create` and `Update` queued and `ready` has not run yet, in the order queued: each with the builder class
+that writes it and the schema it writes into."""
+
+_readying = False
+"""Whether `ready` is running, so that a first use within a spec runs no spec of its own."""
+
+
+def _declared(name: str) -> Any:
+    """The schema `Create` gave for `name`, or None where it gave none."""
+    return _DECLARED.get(name)
+
+
+def _declare(name: str, schema: Any) -> None:
+    """Records that `Create` gave `schema` for `name`."""
+    _DECLARED[name] = schema
+
+
+def _queue(builder: type, schema: Any, spec: Callable[[Any], Any]) -> None:
+    """Queues `spec`, which `ready` hands a builder of class `builder` over `schema`, then writes back."""
+    _QUEUED.append((builder, schema, spec))
+
+
+def ready() -> None:
+    """Runs every spec that `Create` and `Update` queued, in the order queued, until none is queued, those queued while
+    it runs among them: each is handed a builder of the schema it was queued for, with no store, which is then updated
+    ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided): "Every spec runs on first use"). Every first use of a schema calls it first: a
+    schema's `validate()`, `Validators`, `Plain` (and so JSON and YAML), `Comparison` and `Builders.Store.register`.
+    A spec that raises is taken off the queue, its writes dropped, and its error raised; the specs queued after it stay
+    queued, for the next first use. Called within a spec, it runs nothing."""
+    global _readying
+    if _readying:
+        return
+    _readying = True
+    try:
+        while _QUEUED:
+            builder_class, schema, spec = _QUEUED.pop(0)
+            builder = builder_class(schema)
+            spec(builder)
+            builder.update()
+    finally:
+        _readying = False
 
 
 # --- Level 2: what every store is made holding ---

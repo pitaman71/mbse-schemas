@@ -252,6 +252,11 @@ function compareLinks(a: any, b: any): Result {
 }
 
 /** A scalar value, which must have exactly the schema's host type; null for absent. */
+/** The schema of what `read` reads, before `compare` reads it; null for absent. */
+function schemaOf(read: { as_schema(): unknown } | null): unknown {
+  return read === null ? null : read.as_schema();
+}
+
 export class OfScalar {
   readonly #value: Scalar | null;
 
@@ -262,7 +267,7 @@ export class OfScalar {
   }
 
   compare(other: OfScalar): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.schema, other.schema); // their schemas' specs run first
     if (this.#value === null || other.#value === null) return this.#value === null && other.#value === null ? 0 : null;
     if (this.schema.type !== other.schema.type) return null;
     return compareScalars(this.#value, other.#value);
@@ -274,7 +279,7 @@ export class OfAny {
   constructor(private readonly schema: Schemas.OfAny.Data, private readonly value: unknown = null) {}
 
   compare(other: OfAny): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.schema, other.schema); // their schemas' specs run first
     if (!sameType(this.schema, other.schema)) return null;
     return compareValues(this.schema, this.value, other.value);
   }
@@ -285,7 +290,7 @@ export class OfProperty {
   constructor(private readonly read: Readers.OfProperty | null = null) {}
 
   compare(other: OfProperty): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(schemaOf(this.read), schemaOf(other.read)); // their schemas' specs run first
     if (this.read === null || other.read === null) return this.read === null && other.read === null ? 0 : null;
     const schema = this.read.as_schema().schema;
     if (!sameType(schema, other.read.as_schema().schema)) return null;
@@ -304,7 +309,7 @@ export class OfObject {
   }
 
   compare(other: OfObject): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.schema, other.schema); // their schemas' specs run first
     if (this.schema !== other.schema) return null;
     if (this.instance === null || other.instance === null) return this.instance === null && other.instance === null ? 0 : null;
     return objects(this.schema, this.instance, other.instance, this.value);
@@ -317,7 +322,7 @@ export class OfUnion {
     private readonly value: Readers.OfUnion | Readers.OfIntersection | null = null) {}
 
   compare(other: OfUnion): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.schema, other.schema); // their schemas' specs run first
     if (this.schema !== other.schema) return null;
     return compareValues(this.schema, this.value, other.value);
   }
@@ -332,7 +337,7 @@ export class OfContainer {
   constructor(private readonly schema: Schemas.OfContainer.Data, private readonly value: Readers.OfContainer | null = null) {}
 
   compare(other: OfContainer): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.schema, other.schema); // their schemas' specs run first
     if (!sameType(this.schema.index, other.schema.index) || !sameType(this.schema.element, other.schema.element)) return null;
     return compareValues(this.schema, this.value, other.value);
   }
@@ -343,7 +348,7 @@ export class OfAdjacency {
   constructor(private readonly read: Readers.OfAdjacency) {}
 
   compare(other: OfAdjacency): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.read.as_schema(), other.read.as_schema()); // their schemas' specs run first
     const mine = this.read.as_schema();
     const theirs = other.read.as_schema();
     if (mine.relation !== theirs.relation || mine.me !== theirs.me) return null;
@@ -356,7 +361,7 @@ export class OfEntry {
   constructor(private readonly adjacency: Schemas.OfAdjacency.Data, private readonly read: Readers.OfEntry) {}
 
   compare(other: OfEntry): Result {
-    Schemas.ready(); // the specs queued run first
+    Schemas._ready(this.adjacency, other.adjacency); // their schemas' specs run first
     if (this.adjacency.relation !== other.adjacency.relation || this.adjacency.me !== other.adjacency.me) return null;
     return entries(this.adjacency, this.read, other.read);
   }
@@ -367,7 +372,6 @@ export class OfLink {
   constructor(private readonly target: Readers.OfObject | null = null) {}
 
   compare(other: OfLink): Result {
-    Schemas.ready(); // the specs queued run first
     return compareLinks(this.target, other.target);
   }
 }

@@ -1608,6 +1608,22 @@ def _builder_for(referent: Any) -> type | None:
     return _BUILDERS.get(type(referent))
 
 
+def _referents(data: Any) -> Iterator[tuple[Any, _Members]]:
+    """Each schema object `data` links through an adjacency of its kind's own, in declaration order, with that
+    adjacency's member; none for what is not a schema object."""
+    builder = _builder_for(data)
+    for members in builder._members_.values() if builder is not None else ():
+        if isinstance(members, _Members):
+            for referent in members.referents(data):
+                if _builder_for(referent) is not None:
+                    yield referent, members
+
+
+# What a schema links, for the specs of each schema a first use reaches to run (`Schemas._ready`), as `Store.register`
+# walks it ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)).
+S._reach_with(lambda data: [referent for referent, _ in _referents(data)])
+
+
 _VALUES = (_PropertyMember, _Value, _ScalarVisitor, _Mapping, _AdjacencyMember, _Entry, _EntryField, _Them, _Chained,
            _Link, _Builder, _Empty, _Properties)
 """The classes whose instances are values, not the callable form of a Spec, though some are callable."""
@@ -1891,11 +1907,7 @@ class Store(Proxies.OfStore):
 
     def _referents(self, data: Any) -> Iterator[tuple[Any, _Members]]:
         """Each schema object `data` links through an adjacency of its kind's own, with that adjacency's member."""
-        for members in _builder_for(data)._members_.values():
-            if isinstance(members, _Members):
-                for referent in members.referents(data):
-                    if _builder_for(referent) is not None:
-                        yield referent, members
+        return _referents(data)
 
     def _linker(self, data: Any) -> tuple[Any, _Members] | None:
         """What links an object with no name of its own, and through which adjacency, while it links it still."""
@@ -1928,14 +1940,15 @@ class Store(Proxies.OfStore):
         """Holds each global schema given, and each schema object it links, transitively, that the store neither holds
         nor was made holding, with no transaction open: a named schema registered under its name and placed in its
         module, as a schema built here is. A store finds a global schema because code registers it, until a Directory
-        exists ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). The specs queued run first (`Schemas.ready`). A name that the
-        store registers for another schema is refused, as the store refuses it, before anything is held, as is anything
-        given that is not a schema. A schema that several stores hold records the last as the store that holds it."""
-        S.ready()
+        exists ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided)). The specs attached to each schema given, and to each it
+        links, run first (`Schemas._ready`). A name that the store registers for another schema is refused, as the store
+        refuses it, before anything is held, as is anything given that is not a schema. A schema that several stores
+        hold records the last as the store that holds it."""
         reached = [Proxies._deref(schema) for schema in reversed(schemas)]
         for given in reached:
             if _builder_for(given) is None:
                 raise TypeError(f"store.register takes schemas, not {given!r}")
+        S._ready(*reversed(reached))
         found: list[Any] = []
         while reached:
             data = reached.pop()
@@ -2644,19 +2657,19 @@ for _namespace, _own in ((S.OfScalar, OfScalar), (S.OfObject, OfObject), (S.OfPr
 
 def _globals(builder_class: type) -> tuple[Callable[[str, Any], Any], Callable[[Any, Any], Any]]:
     """`Create` and `Update` of a named kind of schema, whose builder is `builder_class`: a global schema, created at
-    once with no store and no transaction open, defined by specs queued to run on first use (`Schemas.ready`)
+    once with no store and no transaction open, defined by specs attached to it that run on its first use (`Schemas._ready`)
     ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md#decided))."""
 
     def Create(name: str, spec: Any) -> Any:
-        """The schema that `name` names, created now with that name where no schema has it yet, and `spec` queued to
-        define it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that
+        """The schema that `name` names, created now with that name where no schema has it yet, and `spec` attached to it
+        to define it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that
         names an existing singleton reuses it, and its writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#decided)). A name given to
         another kind of schema is refused."""
         found = S._declared(name)
         if found is None:
             schema = builder_class().name(name).create()
             S._declare(name, schema)
-            S._queue(builder_class, schema, spec)
+            S._attach(builder_class, schema, spec)
             return schema
         if not isinstance(found, builder_class._data):
             raise TypeError(f"{name!r} names {_builder_for(found)._noun} already: it cannot name {builder_class._noun} "
@@ -2664,10 +2677,11 @@ def _globals(builder_class: type) -> tuple[Callable[[str, Any], Any], Callable[[
         return found
 
     def Update(schema: Any, spec: Any) -> Any:
-        """`schema`, with `spec` queued to write into it, as a builder given an existing object writes into that object."""
+        """`schema`, with `spec` attached to it, after those attached before, to write into it on its first use, as a
+        builder given an existing object writes into that object."""
         if not isinstance(schema, builder_class._data):
             raise TypeError(f"a builder of {builder_class._noun} is given {schema!r}")
-        S._queue(builder_class, schema, spec)
+        S._attach(builder_class, schema, spec)
         return schema
 
     return Create, Update

@@ -462,7 +462,6 @@ class Check:
     kind."""
 
     def __init__(self, store: Visitors.OfStore):
-        Schemas.ready()  # the specs queued run first
         self._store = store
 
     def __call__(self, schema: Schemas.OfAny.Data, value: Any, context: Any = None) -> Outcome:
@@ -476,6 +475,7 @@ class Check:
     def OfScalar(self, schema: Schemas.OfScalar.Data, value: Scalar, context: Any = None) -> Outcome:
         """Checks a scalar; a parameter reference given in its place, in `context`."""
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         if Proxies._is_parameter(value):
             check = _Check(self._store, context)
             problems = check.reference("the value", value.name.get(), schema)
@@ -486,11 +486,13 @@ class Check:
     def OfObject(self, schema: Schemas.OfObject.Data, value: Readers.OfObject, context: Any = None) -> Outcome:
         """Checks one object and its entries; uniqueness only over the entries it is part of."""
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         return self._run(schema, [value], context)
 
     def Reachable(self, schema: Schemas.OfObject.Data, root: Readers.OfObject, context: Any = None) -> Outcome:
         """Checks the root and every object reachable from it through adjacencies."""
         schema = Proxies._deref(schema)  # a path names its schema
+        Schemas._ready(schema)  # its specs, and those of what it links, run first
         return self._run(schema, Reachable.of(root), context)
 
     def _run(self, schema: Schemas.OfObject.Data, values: list[Readers.OfObject], context: Any) -> Outcome:

@@ -1101,9 +1101,14 @@ export function _deref(value: unknown): unknown {
   return resolve === undefined ? value : resolve();
 }
 
-/** `fn`, given the schema a path names where it is given a path as its schema, its first argument. */
-export function _derefFirst<R, A extends unknown[]>(fn: (schema: any, ...rest: A) => R): (schema: unknown, ...rest: A) => R {
-  return (schema, ...rest) => fn(_deref(schema), ...rest);
+/** `fn`, given the schema a path names where it is given a path as its schema, its first argument, after the specs
+ * attached to that schema, and to what it links, have run (`Schemas._ready`): a first use of the schema. */
+export function _readied<R, A extends unknown[]>(fn: (schema: any, ...rest: A) => R): (schema: unknown, ...rest: A) => R {
+  return (schema, ...rest) => {
+    const named = _deref(schema);
+    Schemas._ready(named);
+    return fn(named, ...rest);
+  };
 }
 
 /** Hands `visitor` to a function Spec, which reads or writes through it; its return value is the visitor's own. */

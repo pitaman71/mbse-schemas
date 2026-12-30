@@ -44,7 +44,7 @@ import * as Builders from "./Builders.js";
 import * as Contexts from "./Contexts.js";
 import { NotImplementedError } from "./Errors.js";
 import { schemaTypeName } from "./Plain.js";
-import { _admits, _derefFirst, _innerOf, _internals, _is_parameter, _key_of, _link_key, _parameter_in, _refines,
+import { _admits, _innerOf, _internals, _is_parameter, _key_of, _link_key, _parameter_in, _readied, _refines,
   scalarKey } from "./Proxies.js";
 import * as Reachable from "./Reachable.js";
 import * as References from "./References.js";
@@ -507,7 +507,6 @@ export interface CheckCall {
 
 /** Checks data against its schema: `Check(store)(schema, value)` gives an `Outcome`, dispatching on the schema's kind. */
 export function Check(store: Visitors.OfStore): CheckCall {
-  Schemas.ready(); // the specs queued run first
   /** Checks the objects, each by its own schema; the first, the root, must be an instance of `schema`: of it, or of a
    * refinement of it, since an instance of a refinement is an instance of what it refines (`Schemas.is_a`). */
   const run = (schema: Schemas.OfObject.Data, values: Readers.OfObject[], context: unknown): Outcome => {
@@ -541,7 +540,7 @@ export function Check(store: Visitors.OfStore): CheckCall {
     if (schema instanceof Schemas.OfObject.Data) return OfObject(schema, value as Readers.OfObject, context);
     throw new NotImplementedError(`${schemaTypeName(schema)} cannot be validated yet`);
   };
-  const named = _derefFirst; // a path names its schema
+  const named = _readied; // a path names its schema, whose specs, and those of what it links, run first
   return Object.assign(named(call), { OfScalar: named(OfScalar), OfObject: named(OfObject), Reachable: named(ReachableCheck) });
 }
 

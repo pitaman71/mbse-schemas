@@ -2025,7 +2025,6 @@ export interface ToPlainCall {
  * dispatches on the schema's kind. `{ flat: true }` writes a dense container of several int indices flat, with its
  * shape, rather than as nested arrays; reading takes either. */
 export function ToPlain(store: Visitors.OfStore, options: { flat?: boolean } = {}): ToPlainCall {
-  Schemas.ready(); // the specs queued run first
   const flat = options.flat ?? false;
   const OfObject = (schema: Schemas.OfObject.Data, value: Readers.OfObject, uid?: string): PlainMap =>
     new Document(store, flat).run(schema, value, false, uid);
@@ -2043,7 +2042,7 @@ export function ToPlain(store: Visitors.OfStore, options: { flat?: boolean } = {
     if (VALUES.some((kind) => schema instanceof kind)) return Value(schema, value);
     throw new NotImplementedError(`${schemaTypeName(schema)} is not supported by Plain yet`);
   };
-  const named = Proxies._derefFirst; // a path names its schema
+  const named = Proxies._readied; // a path names its schema, whose specs, and those of what it links, run first
   return Object.assign(named(call), {
     OfScalar: named(toPlainOfScalar),
     OfObject: named(OfObject),
@@ -2075,7 +2074,6 @@ export interface FromPlainCall {
 /** Deserializes plain data, building objects in `store`: `FromPlain(store)(schema, plain)` dispatches on the schema's
  * kind. */
 export function FromPlain(store: Visitors.OfStore): FromPlainCall {
-  Schemas.ready(); // the specs queued run first
   const OfScalar = (schema: Schemas.OfScalar.Data, plain: unknown): Scalar => {
     try {
       return schema.from_plain(plain);
@@ -2099,7 +2097,7 @@ export function FromPlain(store: Visitors.OfStore): FromPlainCall {
     if (VALUES.some((kind) => schema instanceof kind)) return Value(schema, plain);
     throw new NotImplementedError(`${schemaTypeName(schema)} is not supported by Plain yet`);
   };
-  const named = Proxies._derefFirst; // a path names its schema
+  const named = Proxies._readied; // a path names its schema, whose specs, and those of what it links, run first
   return Object.assign(named(call), { OfScalar: named(OfScalar), OfObject: named(OfObject), Reachable: named(OfObject),
     Value: named(Value), Snapshot: (snapshot: unknown, ignored?: Ignored[]): unknown[] =>
       readSnapshot(store, snapshot, ignored ?? null).map((read) => Proxies._given_out(store, read)),

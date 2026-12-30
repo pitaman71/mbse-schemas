@@ -278,12 +278,12 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    schemas as globals defines them when it is loaded, with no store and no transaction, so that code refers to each
    schema by its global, and the wire names it by the name its creator gave it. *When*: a library or a program whose
    schemas are fixed in its code. *How*: `Schemas.OfObject.Create(name, spec)` gives the schema that `name` names at
-   once, and queues `spec`, which writes the schema with the builders' fluent calls; `Schemas.OfObject.Update(schema,
-   spec)` queues a spec that writes into a schema already created. `OfRelation`, `OfUnion`, `OfIntersection` and
-   `OfContainer` have both. The queued specs run, in the order queued, before the first use of any schema
-   (validation, serialization, comparison or registration), so that a spec may link a global declared below it, or in
-   a module that imports its own; `Schemas.ready()` runs them on request, and an error in a spec surfaces there. A
-   name declared again gives the schema that it named first, and its spec is skipped. A global schema links the basic
+   once, and attaches `spec` to it, which writes the schema with the builders' fluent calls;
+   `Schemas.OfObject.Update(schema, spec)` attaches a spec that writes into a schema already created. `OfRelation`,
+   `OfUnion`, `OfIntersection` and `OfContainer` have both. A schema's specs run, in the order attached, on its first
+   use (validation, serialization, comparison or registration), which runs those of each schema it links too, so that
+   a spec may link a global declared below it, or in a module that imports its own; an error in a spec surfaces there.
+   There is nothing to call to run them: a schema that nothing uses keeps its specs. A name declared again gives the schema that it named first, and its spec is skipped. A global schema links the basic
    scalars' globals, `Schemas.OfStr` and the others, which every store holds as its own. Before a store builds data of
    a global schema, register the schema with it: `store.register(Person)` holds the schema and the schemas it links,
    with no transaction open, and refuses a name that the store registers for another schema.
@@ -294,6 +294,7 @@ repositories exist, and this one's part: [Why the mbse repositories exist](mbse:
    - Python: [GLB-04: Two schemas that link each other, each created before either is defined](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-04) · TypeScript: [GLB-04: Two schemas that link each other, each created before either is defined](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-04)
    - Python: [GLB-05: Create of a declared name gives the existing schema and skips its spec](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-05) · TypeScript: [GLB-05: Create of a declared name gives the existing schema and skips its spec](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-05)
    - Python: [GLB-10: An error in a spec surfaces on first use](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-10) · TypeScript: [GLB-10: An error in a spec surfaces on first use](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-10)
+   - Python: [GLB-14: Reaching a schema through another runs its specs](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-14) · TypeScript: [GLB-14: Reaching a schema through another runs its specs](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-14)
    - Python: [GLB-11: The basic scalars' globals equal a store's basic scalars](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-11) · TypeScript: [GLB-11: The basic scalars' globals equal a store's basic scalars](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-11)
    - Python: [GLB-12: store.register holds a global schema and the schemas it links](mbse:mbse-schemas/python3/tests/43_Globals.ipynb#GLB-12) · TypeScript: [GLB-12: store.register holds a global schema and the schemas it links](mbse:mbse-schemas/typescript5/tests/43_Globals.ipynb#GLB-12)
 

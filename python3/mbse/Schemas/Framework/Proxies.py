@@ -9,7 +9,7 @@ properties and adjacencies are members: `card.name` is a `Visitors.OfProperty`, 
 (`str(card.name)`), and `card.phones` a `Visitors.OfAdjacency`, which iterates its entries; an entry's link is the
 linked instance itself (`entry.phone is p`). Called, a member writes through a `Specs.Callback`: `b.name("Ada")`,
 `b.home(lambda p: p.as_object(lambda o: o.number("1")))`, `b.phones(lambda a: a.insert(lambda e: e.phone(p)))`. A
-data instance is callable, so that calling it, a write, raises `Errors.ReadOnlyError`.
+data instance is callable, so that calling it, a write, is skipped.
 
 A store holds its singletons, created when their schemas are registered (`store.singleton(global_name)`), and through
 them its data (see `Stores`); an object nothing reachable from a singleton links is the program's to keep. A relation's
@@ -25,8 +25,7 @@ intersection value's parts are members giving the visitor of their own schema's 
 writing one branch clears any other.
 
 Reads never raise: a visitor of an absent value, of a value of another kind, or of a member the schema lacks reads as
-empty. The one raise is a write that the visitor's mode, or the value, forbids: `Errors.ReadOnlyError`; and a visitor
-used after its transaction ended, below.
+empty. Nor does a write that the visitor's mode, or the value, forbids: the visitor skips it ([CAP-346: a visitor skips an access that its mode does not permit](mbse:mbse-basis/docs/capabilities/CAP-346.md)). The one raise is a visitor used after its transaction ended, below.
 
 A parameter reference, `References.OfParameter`, may stand in the place of a value of any schema: given as the value
 (`b.size(n)`), or built in place through `Visitors.OfAny.as_parameter`. `as_parameter` reads it back, and every other
@@ -58,7 +57,6 @@ import math
 import weakref
 
 from . import Schemas, Stores
-from .Errors import ReadOnlyError
 from .Visitors import Scalar
 
 __all__ = ["store_of", "owner_of", "OfObject", "OfEntry", "OfAdjacency", "OfStore"]
@@ -865,12 +863,6 @@ def _specified(slot: _Any) -> None:
         slot._builder()._touch()
 
 
-def _write(writable: bool, reason: str) -> None:
-    """Refuses a write that the visitor's mode forbids."""
-    if not writable:
-        raise ReadOnlyError(reason)
-
-
 def _article(kind: type) -> str:
     return {int: "an int", float: "a float", str: "a str", bool: "a bool", bytes: "bytes"}.get(kind, "a value")
 
@@ -991,8 +983,8 @@ class _Empty(_Dunders):
         return _Properties(self, [])
 
     def _hand(self, cb: Any) -> _Empty:
-        if not _is_function(cb):
-            raise ReadOnlyError(self._reason)
+        if not _is_function(cb):  # a write, skipped, as an empty visitor is read-only (CAP-346)
+            return self
         _visit(cb, _Empty(self._reason))
         return self
 
@@ -1003,7 +995,7 @@ class _Empty(_Dunders):
         if self._parameter is None:
             return self._hand(cb)
         if not _is_function(cb):
-            raise ReadOnlyError(self._reason)
+            return self
         _visit(cb, self._parameter)
         return self
 
@@ -1028,10 +1020,11 @@ class _Empty(_Dunders):
     def __len__(self) -> int:
         return 0
 
-    def _refuse(self, *args: Any) -> Any:
-        raise ReadOnlyError(self._reason)
+    def _skip(self, *args: Any) -> _Empty:
+        """A write, skipped, as an empty visitor is read-only (CAP-346)."""
+        return self
 
-    set = clear = insert = remove = __call__ = _refuse
+    set = clear = insert = remove = __call__ = _skip
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -1070,7 +1063,8 @@ class _Scalar(_Dunders):
         return value if type(value) in (int, float, str, bool, bytes) else None
 
     def set(self, value: Scalar) -> None:
-        _write(self._writable, f"{self._label_text} is read-only; write through a builder")
+        if not self._writable:  # skipped, as its mode does not permit it (CAP-346)
+            return
         if _is_parameter(_durable(value)):  # in place of the scalar (CAP-312): a value object, held as one is
             value = _given_value(_durable(value))
         else:
@@ -1080,7 +1074,8 @@ class _Scalar(_Dunders):
         self._values[self._name] = value
 
     def clear(self) -> None:
-        _write(self._writable, f"{self._label_text} is read-only; write through a builder")
+        if not self._writable:
+            return
         self._values.pop(self._name, None)
 
     def __call__(self, spec: Any) -> Any:
@@ -1184,7 +1179,7 @@ class _Any(_Unassignable):
             if held is None:
                 return self._hand(cb, _Empty(f"{self._label} holds no parameter reference"))
             if not _is_function(cb):
-                raise ReadOnlyError(f"{self._label} is read-only; write through a builder")
+                return self  # a write, skipped, as its mode does not permit it (CAP-346)
             _visit(cb, _wrap(held, self._life))
             return self
         if not _is_function(cb):
@@ -1261,7 +1256,7 @@ class _Any(_Unassignable):
                 if _is_function(cb):
                     _visit(cb, _wrap(value, self._life))
                     return self
-                raise ReadOnlyError(f"{self._label} is read-only; write through a builder")
+                return self  # a write, skipped, as its mode does not permit it (CAP-346)
             return self._hand(cb, _Empty(f"{self._label} is not set"))
         if _is_function(cb):  # selecting the kind writes it, as an empty container until written further
             builder = self._container()
@@ -1326,7 +1321,7 @@ class _Any(_Unassignable):
                 if _is_function(cb):
                     _visit(cb, _wrap(value, self._life))
                     return self
-                raise ReadOnlyError(f"{self._label} is read-only; write through a builder")
+                return self  # a write, skipped, as its mode does not permit it (CAP-346)
             return self._hand(cb, _Empty(f"{self._label} is read-only; write through a builder"))
         if _is_function(cb):
             self._write_record(cb)
@@ -1382,7 +1377,8 @@ class _Any(_Unassignable):
     def write(self, value: Any) -> None:
         """Writes a `Specs.Callback`'s value form: a scalar, a value object, union value or intersection value (a flat
         union's, its branch's), or a property's value."""
-        _write(self._writable, f"{self._label} is read-only; write through a builder")
+        if not self._writable:  # skipped, as its mode does not permit it (CAP-346)
+            return
         if isinstance(value, _Property):
             value = value._values.get(value._name)
         value = _durable(value)
@@ -1406,7 +1402,8 @@ class _Any(_Unassignable):
             self.as_scalar(value)
 
     def clear(self) -> None:
-        _write(self._writable, f"{self._label} is read-only; write through a builder")
+        if not self._writable:
+            return
         self._values.pop(self._name, None)
 
 def _host_container(value: Any) -> bool:
@@ -1540,7 +1537,8 @@ class _Containing(_Unassignable):
 
     def remove(self, index: Any) -> _Containing:
         """Removes the element at `index`, if any."""
-        _write(self._writable, f"{self._label} is read-only; write through a builder")
+        if not self._writable:  # skipped, as its mode does not permit it (CAP-346)
+            return self
         self._touch()
         key = _index_key(self._schema, index, self._label)
         self._items.pop(key, None)
@@ -1590,7 +1588,8 @@ class _Containing(_Unassignable):
         """As a union's branch or an intersection's part: writes through a Spec, or takes the elements of a container
         given, or holds a parameter reference given in the container's place (CAP-312), and returns the value it is a
         member of."""
-        _write(self._writable, f"{self._label} is read-only; write through a builder")
+        if not self._writable:  # skipped, as its mode does not permit it (CAP-346)
+            return getattr(self, "_parent", None)
         if _is_parameter(_durable(spec)):
             self._attach(_given_value(_durable(spec)))
             return self._parent
@@ -1698,7 +1697,7 @@ class _Iterator(_Unassignable):
         return self
 
     def _extend(self, spec: Any) -> None:
-        self._insertable()
+        self._positional()
         positions = self._positions()
         if self._at < 0:
             self._at = 0
@@ -1709,7 +1708,8 @@ class _Iterator(_Unassignable):
 
     def prepend(self, spec: Any) -> _Iterator:
         """Inserts an element before the position, which then rests on it."""
-        self._insertable()
+        if not self._insertable():
+            return self
         positions = self._positions()
         self._at = max(self._at, 0)
         self._place(positions[self._at] if self._at < len(positions) else (positions[-1] + 1 if positions else 0), spec)
@@ -1717,16 +1717,24 @@ class _Iterator(_Unassignable):
 
     def append(self, spec: Any) -> _Iterator:
         """Inserts an element after the position, which then rests on it."""
-        self._insertable()
+        if not self._insertable():
+            return self
         positions = self._positions()
         self._at = min(self._at + 1, len(positions))
         self._place(positions[self._at - 1] + 1 if self._at > 0 else (positions[0] if positions else 0), spec)
         return self
 
-    def _insertable(self) -> None:
-        """Refuses an insertion a read-only container, or one whose indices are not ints, cannot take."""
+    def _insertable(self) -> bool:
+        """Whether the container takes an insertion: a read-only one skips it (CAP-346); one whose indices are not ints
+        refuses it."""
+        if not self._container._writable:
+            return False
+        self._positional()
+        return True
+
+    def _positional(self) -> None:
+        """Refuses an insertion into a container whose indices are not ints."""
         container = self._container
-        _write(container._writable, f"{container._label} is read-only; write through a builder")
         if not _positional(container._schema):
             raise ValueError(f"{container._label}: only a dense or sparse container of int indices has positions to "
                              "insert at; write through at(index)")
@@ -1896,7 +1904,7 @@ class _ObjectData(_Lived):
         raise AttributeError("proxy properties are read-only; use a builder")
 
     def __call__(self, spec: Any) -> Any:
-        raise ReadOnlyError("a data instance is read-only; write through a builder")
+        return self  # a write, skipped, as a data instance is read-only (CAP-346)
 
     def __repr__(self) -> str:
         return f"<{self._schema_name}>"
@@ -1942,7 +1950,7 @@ class _RecordData(_Lived):
         raise AttributeError(f"{_noun(self._schema)}s are read-only; use a builder")
 
     def __call__(self, spec: Any) -> Any:
-        raise ReadOnlyError(f"{_a(_noun(self._schema))} is read-only; write through a builder")
+        return self  # a write, skipped, as a data instance is read-only (CAP-346)
 
     def __repr__(self) -> str:
         return f"<{_noun(self._schema)}>"
@@ -2033,7 +2041,7 @@ class _Adjacency(_Unassignable, tuple):  # type: ignore[type-arg]
         return self
 
     def insert(self, spec: Any) -> _Adjacency:
-        raise ReadOnlyError("a data instance's adjacency is read-only; write through a builder")
+        return self  # a write, skipped, as a data instance's adjacency is read-only (CAP-346)
 
     remove = insert
 
@@ -2745,7 +2753,7 @@ class _LinkMember(_Unassignable):
             entry._links[name] = _copied(spec)
             return entry
         if isinstance(spec, _RecordData):
-            raise ReadOnlyError("a link targets a reference object, never a value object")
+            return entry  # skipped, as a link targets a reference object, never a value object (CAP-346)
         holds = getattr(entry._store, "holds", None)
         if not isinstance(spec, _ObjectData) and not (holds is not None and holds(spec)):
             raise TypeError("proxies can only link proxy instances, or schema objects their store holds")

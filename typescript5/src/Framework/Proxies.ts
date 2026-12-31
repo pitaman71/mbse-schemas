@@ -11,8 +11,8 @@
  * through `[Symbol.toPrimitive]` (`` `${card.name}` ``), and `card.phones` a `Visitors.OfAdjacency`, which iterates its
  * entries; an entry's link is the linked instance itself (`entry.phone === p`). Called, a member writes through a
  * `Specs.Callback`: `b.name("Ada")`, `b.home((p) => p.as_object((o) => o.number("1")))`,
- * `b.phones((a) => a.insert((e) => e.phone(p)))`. A data instance is callable, so that calling it, a write, throws
- * `Errors.ReadOnlyError`.
+ * `b.phones((a) => a.insert((e) => e.phone(p)))`. A data instance is callable, so that calling it, a write, is
+ * skipped.
  *
  * A member is both getter and setter, so each visitor is a `Proxy` with a function target, its `name` and `length`
  * hidden: lookup follows Python's, the visitor's own methods first, then schema names. JavaScript's own protocol probes
@@ -34,7 +34,8 @@
  * writing one branch clears any other.
  *
  * Reads never throw: a visitor of an absent value, of a value of another kind, or of a member the schema lacks reads
- * as empty. The one throw is a write that the visitor's mode, or the value, forbids: `Errors.ReadOnlyError`.
+ * as empty. Nor does a write that the visitor's mode, or the value, forbids: the visitor skips it
+ * ([CAP-346: a visitor skips an access that its mode does not permit](mbse:mbse-basis/docs/capabilities/CAP-346.md)).
  *
  * A parameter reference, `References.OfParameter`, may stand in the place of a value of any schema: given as the value
  * (`b.size(n)`), or built in place through `Visitors.OfAny.as_parameter`. `as_parameter` reads it back, and every other
@@ -48,7 +49,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { toHex } from "./Bytes.js";
-import { AttributeError, KeyError, LookupError, ReadOnlyError, ValueError } from "./Errors.js";
+import { AttributeError, KeyError, LookupError, ValueError } from "./Errors.js";
 import * as Json from "./JSON.js";
 import type { PlainData } from "./Plain.js";
 import { compareStrings, REPR, repr, sortedStrings, Tuple, TYPE_NAME, typeName } from "./Repr.js";
@@ -1126,11 +1127,6 @@ function specified(slot: _Any): void {
   }
 }
 
-/** Refuses a write that the visitor's mode forbids. */
-function write(writable: boolean, reason: string): void {
-  if (!writable) throw new ReadOnlyError(reason);
-}
-
 function isBytes(value: unknown): value is Uint8Array {
   return value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype;
 }
@@ -1242,7 +1238,7 @@ class _Empty extends Dunders {
   }
 
   _hand(cb: unknown): any {
-    if (!isFunction(cb)) throw new ReadOnlyError(this._reason);
+    if (!isFunction(cb)) return this._proxy; // a write, skipped, as an empty visitor is read-only (CAP-346)
     visit(cb, makeEmpty(this._reason));
     return this._proxy;
   }
@@ -1274,7 +1270,7 @@ class _Empty extends Dunders {
   /** The parameter reference it holds, if any, read-only; else an empty visitor. */
   as_parameter(cb: unknown): any {
     if (this._parameter === null) return this._hand(cb);
-    if (!isFunction(cb)) throw new ReadOnlyError(this._reason);
+    if (!isFunction(cb)) return this._proxy;
     visit(cb, this._parameter);
     return this._proxy;
   }
@@ -1310,14 +1306,15 @@ class _Empty extends Dunders {
     return 0;
   }
 
-  _refuse(..._args: unknown[]): never {
-    throw new ReadOnlyError(this._reason);
+  /** A write, skipped, as an empty visitor is read-only (CAP-346). */
+  _skip(..._args: unknown[]): any {
+    return this._proxy;
   }
 
-  readonly set = this._refuse;
-  readonly clear = this._refuse;
-  readonly insert = this._refuse;
-  readonly remove = this._refuse;
+  readonly set = this._skip;
+  readonly clear = this._skip;
+  readonly insert = this._skip;
+  readonly remove = this._skip;
 
   override _member(_name: string): unknown {
     return makeEmpty(this._reason);
@@ -1330,7 +1327,7 @@ class _Empty extends Dunders {
 
 function makeEmpty(reason: string, parameter: unknown = null): any {
   const state = new _Empty(reason, parameter);
-  return shell(state, () => state._refuse());
+  return shell(state, () => state._skip());
 }
 
 /** `Visitors.OfScalar` over one key of a values map. Called, as a union's branch, with a Spec. Of a value of any schema,
@@ -1362,7 +1359,7 @@ class _Scalar extends Dunders {
   }
 
   set(value: Visitors.Scalar): void {
-    write(this._writable, `${this._labelText} is read-only; write through a builder`);
+    if (!this._writable) return; // skipped, as its mode does not permit it (CAP-346)
     let held: unknown = value;
     if (_is_parameter(_durable(value))) held = givenValue(_durable(value)); // in place of the scalar (CAP-312): a value object, held as one is
     else restrictedScalar(this._restriction, value, this._labelText);
@@ -1371,7 +1368,7 @@ class _Scalar extends Dunders {
   }
 
   clear(): void {
-    write(this._writable, `${this._labelText} is read-only; write through a builder`);
+    if (!this._writable) return;
     this._values.delete(this._name);
   }
 
@@ -1519,7 +1516,7 @@ class _Any {
     const held = _is_parameter(value) ? value : null;
     if (!this._writable) {
       if (held === null) return this._hand(cb, makeEmpty(`${this._label} holds no parameter reference`));
-      if (!isFunction(cb)) throw new ReadOnlyError(`${this._label} is read-only; write through a builder`);
+      if (!isFunction(cb)) return this; // a write, skipped, as its mode does not permit it (CAP-346)
       visit(cb, held);
       return this;
     }
@@ -1609,7 +1606,7 @@ class _Any {
           visit(cb, value);
           return this;
         }
-        throw new ReadOnlyError(`${this._label} is read-only; write through a builder`);
+        return this; // a write, skipped, as its mode does not permit it (CAP-346)
       }
       return this._hand(cb, makeEmpty(`${this._label} is not set`));
     }
@@ -1679,7 +1676,7 @@ class _Any {
           visit(cb, value);
           return this;
         }
-        throw new ReadOnlyError(`${this._label} is read-only; write through a builder`);
+        return this; // a write, skipped, as its mode does not permit it (CAP-346)
       }
       return this._hand(cb, makeEmpty(`${this._label} is read-only; write through a builder`));
     }
@@ -1724,7 +1721,7 @@ class _Any {
   /** Writes a `Specs.Callback`'s value form: a scalar, a value object, union value or intersection value (a flat
    * union's, its branch's), or a property's value. */
   write(value: unknown): void {
-    write(this._writable, `${this._label} is read-only; write through a builder`);
+    if (!this._writable) return; // skipped, as its mode does not permit it (CAP-346)
     if (isProperty(value)) value = innerOf(value)._values.get(innerOf(value)._name);
     value = _durable(value);
     if (standingIn(value, this._schema)) { // a parameter reference, in the value's place (CAP-312)
@@ -1752,7 +1749,7 @@ class _Any {
   }
 
   clear(): void {
-    write(this._writable, `${this._label} is read-only; write through a builder`);
+    if (!this._writable) return;
     this._values.delete(this._name);
   }
 }
@@ -1879,7 +1876,7 @@ abstract class _Containing extends Shelled {
 
   /** Removes the element at `index`, if any. */
   remove(index: unknown): any {
-    write(this._writable, `${this._label} is read-only; write through a builder`);
+    if (!this._writable) return this._proxy; // skipped, as its mode does not permit it (CAP-346)
     this._touch();
     const key = indexKey(this._schema, index, this._label);
     this._items.delete(key);
@@ -1946,7 +1943,7 @@ abstract class _Containing extends Shelled {
   /** As a union's branch or an intersection's part: writes through a Spec, or takes the elements of a container given,
    * or holds a parameter reference given in the container's place (CAP-312), and returns the value it is a member of. */
   _call(spec: unknown): unknown {
-    write(this._writable, `${this._label} is read-only; write through a builder`);
+    if (!this._writable) return this._parent; // skipped, as its mode does not permit it (CAP-346)
     if (_is_parameter(_durable(spec))) {
       (this as unknown as _ContainerBuilder)._attach(givenValue(_durable(spec)));
       return this._parent;
@@ -2120,7 +2117,7 @@ class _Iterator {
   }
 
   _extend(spec: unknown): void {
-    this._insertable();
+    this._positional();
     const positions = this._container._positions() as bigint[];
     if (this._at < 0) {
       this._at = 0;
@@ -2133,7 +2130,7 @@ class _Iterator {
 
   /** Inserts an element before the position, which then rests on it. */
   prepend(spec: unknown): this {
-    this._insertable();
+    if (!this._insertable()) return this;
     const positions = this._container._positions() as bigint[];
     this._at = Math.max(this._at, 0);
     this._place(this._at < positions.length ? positions[this._at] as bigint
@@ -2143,16 +2140,23 @@ class _Iterator {
 
   /** Inserts an element after the position, which then rests on it. */
   append(spec: unknown): this {
-    this._insertable();
+    if (!this._insertable()) return this;
     const positions = this._container._positions() as bigint[];
     this._at = Math.min(this._at + 1, positions.length);
     this._place(this._at > 0 ? (positions[this._at - 1] as bigint) + 1n : (positions.length > 0 ? positions[0] as bigint : 0n), spec);
     return this;
   }
 
-  /** Refuses an insertion a read-only container, or one whose indices are not ints, cannot take. */
-  _insertable(): void {
-    write(this._container._writable, `${this._container._label} is read-only; write through a builder`);
+  /** Whether the container takes an insertion: a read-only one skips it (CAP-346); one whose indices are not ints
+   * refuses it. */
+  _insertable(): boolean {
+    if (!this._container._writable) return false;
+    this._positional();
+    return true;
+  }
+
+  /** Refuses an insertion into a container whose indices are not ints. */
+  _positional(): void {
     if (!positional(this._container._schema)) {
       throw new ValueError(`${this._container._label}: only a dense or sparse container of int indices has positions to `
         + "insert at; write through at(index)");
@@ -2341,8 +2345,8 @@ class _ObjectData extends Shelled {
     return "proxy properties are read-only; use a builder";
   }
 
-  _call(_spec: unknown): never {
-    throw new ReadOnlyError("a data instance is read-only; write through a builder");
+  _call(_spec: unknown): any {
+    return this._proxy; // a write, skipped, as a data instance is read-only (CAP-346)
   }
 
   override _repr(): string {
@@ -2405,8 +2409,8 @@ class _RecordData extends Shelled {
     return `${noun(this._schema)}s are read-only; use a builder`;
   }
 
-  _call(_spec: unknown): never {
-    throw new ReadOnlyError(`${withArticle(noun(this._schema))} is read-only; write through a builder`);
+  _call(_spec: unknown): any {
+    return this._proxy; // a write, skipped, as a data instance is read-only (CAP-346)
   }
 
   override _repr(): string {
@@ -2515,15 +2519,15 @@ class _Adjacency extends Array<any> implements Shellable {
     return this._proxy;
   }
 
-  insert(_spec: unknown): never {
-    throw new ReadOnlyError("a data instance's adjacency is read-only; write through a builder");
+  insert(_spec: unknown): any {
+    return this._proxy; // a write, skipped, as a data instance's adjacency is read-only (CAP-346)
   }
 
-  remove(spec: unknown): never {
+  remove(spec: unknown): any {
     return this.insert(spec);
   }
 
-  clear(): never {
+  clear(): any {
     return this.insert(null);
   }
 
@@ -3350,7 +3354,7 @@ class _LinkMember extends Shelled {
       entry._links.set(name, copyHeld(spec));
       return entry._proxy;
     }
-    if (isRecordData(spec)) throw new ReadOnlyError("a link targets a reference object, never a value object");
+    if (isRecordData(spec)) return entry._proxy; // skipped, as a link targets a reference object, never a value object (CAP-346)
     const holds = (entry._store as { holds?: (data: unknown) => boolean } | null)?.holds;
     if (!isObjectData(spec) && !(holds !== undefined && holds.call(entry._store, spec))) {
       throw new TypeError("proxies can only link proxy instances, or schema objects their store holds");

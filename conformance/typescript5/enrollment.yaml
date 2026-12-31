@@ -35,7 +35,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: Course
+                            value: Enrollment
                   - mutations:
                     - as_link:
                         name: schema
@@ -47,7 +47,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: Term
+                            value: Course
                   - mutations:
                     - as_link:
                         name: schema
@@ -59,7 +59,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: Enrollment
+                            value: Term
                   - mutations:
                     - as_link:
                         name: schema
@@ -112,7 +112,7 @@
                                             mutations:
                                             - set:
                                                 reference:
-                                                  symbol: '4'
+                                                  symbol: '2'
                     - as_property:
                         name: name
                         mutations:
@@ -164,228 +164,6 @@
                         - set:
                             value: name
         - '2':
-          - as_property:
-              name: name
-              mutations:
-              - set:
-                  value: Course
-          - as_property:
-              name: ref
-              mutations:
-              - set:
-                  value: true
-          - as_adjacency:
-              name: adjacencies
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: adjacency
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfAdjacency
-                              mutations:
-                              - as_property:
-                                  name: me
-                                  mutations:
-                                  - set:
-                                      value: course
-                              - as_adjacency:
-                                  name: relation
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: relation
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  symbol: '4'
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: enrollments
-          - as_adjacency:
-              name: properties
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: property
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfProperty
-                              mutations:
-                              - as_adjacency:
-                                  name: schema
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: schema
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  path:
-                                                    singleton: '.'
-                                                    next:
-                                                      entry:
-                                                        i: schemas
-                                                        o: ''
-                                                        properties:
-                                                          name: Schemas
-                                                        next:
-                                                          entry:
-                                                            i: schemas
-                                                            o: ''
-                                                            properties:
-                                                              name: OfStr
-                                                            next:
-                                                              target: {}
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: code
-        - '3':
-          - as_property:
-              name: name
-              mutations:
-              - set:
-                  value: Term
-          - as_property:
-              name: ref
-              mutations:
-              - set:
-                  value: true
-          - as_adjacency:
-              name: adjacencies
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: adjacency
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfAdjacency
-                              mutations:
-                              - as_property:
-                                  name: me
-                                  mutations:
-                                  - set:
-                                      value: term
-                              - as_adjacency:
-                                  name: relation
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: relation
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  symbol: '4'
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: enrollments
-          - as_adjacency:
-              name: properties
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: property
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfProperty
-                              mutations:
-                              - as_adjacency:
-                                  name: schema
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: schema
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  path:
-                                                    singleton: '.'
-                                                    next:
-                                                      entry:
-                                                        i: schemas
-                                                        o: ''
-                                                        properties:
-                                                          name: Schemas
-                                                        next:
-                                                          entry:
-                                                            i: schemas
-                                                            o: ''
-                                                            properties:
-                                                              name: OfStr
-                                                            next:
-                                                              target: {}
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: code
-                  - mutations:
-                    - as_link:
-                        name: property
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfProperty
-                              mutations:
-                              - as_adjacency:
-                                  name: schema
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: schema
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  path:
-                                                    singleton: '.'
-                                                    next:
-                                                      entry:
-                                                        i: schemas
-                                                        o: ''
-                                                        properties:
-                                                          name: Schemas
-                                                        next:
-                                                          entry:
-                                                            i: schemas
-                                                            o: ''
-                                                            properties:
-                                                              name: OfStr
-                                                            next:
-                                                              target: {}
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: starts
-        - '4':
           - as_property:
               name: name
               mutations:
@@ -560,6 +338,228 @@
                         mutations:
                         - set:
                             value: audit
+        - '3':
+          - as_property:
+              name: name
+              mutations:
+              - set:
+                  value: Course
+          - as_property:
+              name: ref
+              mutations:
+              - set:
+                  value: true
+          - as_adjacency:
+              name: adjacencies
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: adjacency
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfAdjacency
+                              mutations:
+                              - as_property:
+                                  name: me
+                                  mutations:
+                                  - set:
+                                      value: course
+                              - as_adjacency:
+                                  name: relation
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: relation
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  symbol: '2'
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: enrollments
+          - as_adjacency:
+              name: properties
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: property
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfProperty
+                              mutations:
+                              - as_adjacency:
+                                  name: schema
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: schema
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  path:
+                                                    singleton: '.'
+                                                    next:
+                                                      entry:
+                                                        i: schemas
+                                                        o: ''
+                                                        properties:
+                                                          name: Schemas
+                                                        next:
+                                                          entry:
+                                                            i: schemas
+                                                            o: ''
+                                                            properties:
+                                                              name: OfStr
+                                                            next:
+                                                              target: {}
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: code
+        - '4':
+          - as_property:
+              name: name
+              mutations:
+              - set:
+                  value: Term
+          - as_property:
+              name: ref
+              mutations:
+              - set:
+                  value: true
+          - as_adjacency:
+              name: adjacencies
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: adjacency
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfAdjacency
+                              mutations:
+                              - as_property:
+                                  name: me
+                                  mutations:
+                                  - set:
+                                      value: term
+                              - as_adjacency:
+                                  name: relation
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: relation
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  symbol: '2'
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: enrollments
+          - as_adjacency:
+              name: properties
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: property
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfProperty
+                              mutations:
+                              - as_adjacency:
+                                  name: schema
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: schema
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  path:
+                                                    singleton: '.'
+                                                    next:
+                                                      entry:
+                                                        i: schemas
+                                                        o: ''
+                                                        properties:
+                                                          name: Schemas
+                                                        next:
+                                                          entry:
+                                                            i: schemas
+                                                            o: ''
+                                                            properties:
+                                                              name: OfStr
+                                                            next:
+                                                              target: {}
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: code
+                  - mutations:
+                    - as_link:
+                        name: property
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfProperty
+                              mutations:
+                              - as_adjacency:
+                                  name: schema
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: schema
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  path:
+                                                    singleton: '.'
+                                                    next:
+                                                      entry:
+                                                        i: schemas
+                                                        o: ''
+                                                        properties:
+                                                          name: Schemas
+                                                        next:
+                                                          entry:
+                                                            i: schemas
+                                                            o: ''
+                                                            properties:
+                                                              name: OfStr
+                                                            next:
+                                                              target: {}
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: starts
         - '5':
           - as_property:
               name: name
@@ -738,7 +738,7 @@
                         i: schemas
                         o: ''
                         properties:
-                          name: OfObject
+                          name: OfRelation
                         next:
                           target: {}
           '3':
@@ -776,7 +776,7 @@
                         i: schemas
                         o: ''
                         properties:
-                          name: OfRelation
+                          name: OfObject
                         next:
                           target: {}
           '5':

@@ -77,7 +77,7 @@
                                         "mutations": [
                                           {
                                             "set": {
-                                              "value": "Sample"
+                                              "value": "Holds"
                                             }
                                           }
                                         ]
@@ -107,7 +107,7 @@
                                         "mutations": [
                                           {
                                             "set": {
-                                              "value": "Holds"
+                                              "value": "Sample"
                                             }
                                           }
                                         ]
@@ -225,7 +225,7 @@
                                                                         {
                                                                           "set": {
                                                                             "reference": {
-                                                                              "symbol": "3"
+                                                                              "symbol": "2"
                                                                             }
                                                                           }
                                                                         }
@@ -376,6 +376,213 @@
                         "mutations": [
                           {
                             "set": {
+                              "value": "Holds"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "as_property": {
+                        "name": "uniques",
+                        "mutations": [
+                          {
+                            "set": {
+                              "value": [
+                                [
+                                  "bag",
+                                  "slot"
+                                ]
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "as_adjacency": {
+                        "name": "links",
+                        "mutations": [
+                          {
+                            "insert": {
+                              "entries": [
+                                {
+                                  "mutations": [
+                                    {
+                                      "as_link": {
+                                        "name": "link",
+                                        "mutations": [
+                                          {
+                                            "set": {
+                                              "def": {
+                                                "schema": "Schemas.OfSymbol",
+                                                "mutations": []
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    {
+                                      "as_property": {
+                                        "name": "name",
+                                        "mutations": [
+                                          {
+                                            "set": {
+                                              "value": "bag"
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                },
+                                {
+                                  "mutations": [
+                                    {
+                                      "as_link": {
+                                        "name": "link",
+                                        "mutations": [
+                                          {
+                                            "set": {
+                                              "def": {
+                                                "schema": "Schemas.OfSymbol",
+                                                "mutations": []
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    {
+                                      "as_property": {
+                                        "name": "name",
+                                        "mutations": [
+                                          {
+                                            "set": {
+                                              "value": "item"
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "as_adjacency": {
+                        "name": "properties",
+                        "mutations": [
+                          {
+                            "insert": {
+                              "entries": [
+                                {
+                                  "mutations": [
+                                    {
+                                      "as_link": {
+                                        "name": "property",
+                                        "mutations": [
+                                          {
+                                            "set": {
+                                              "def": {
+                                                "schema": "Schemas.OfProperty",
+                                                "mutations": [
+                                                  {
+                                                    "as_adjacency": {
+                                                      "name": "schema",
+                                                      "mutations": [
+                                                        {
+                                                          "insert": {
+                                                            "entries": [
+                                                              {
+                                                                "mutations": [
+                                                                  {
+                                                                    "as_link": {
+                                                                      "name": "schema",
+                                                                      "mutations": [
+                                                                        {
+                                                                          "set": {
+                                                                            "reference": {
+                                                                              "path": {
+                                                                                "singleton": ".",
+                                                                                "next": {
+                                                                                  "entry": {
+                                                                                    "i": "schemas",
+                                                                                    "o": "",
+                                                                                    "properties": {
+                                                                                      "name": "Schemas"
+                                                                                    },
+                                                                                    "next": {
+                                                                                      "entry": {
+                                                                                        "i": "schemas",
+                                                                                        "o": "",
+                                                                                        "properties": {
+                                                                                          "name": "OfInt"
+                                                                                        },
+                                                                                        "next": {
+                                                                                          "target": {}
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
+                                                      ]
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    {
+                                      "as_property": {
+                                        "name": "name",
+                                        "mutations": [
+                                          {
+                                            "set": {
+                                              "value": "slot"
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "3": [
+                    {
+                      "as_property": {
+                        "name": "name",
+                        "mutations": [
+                          {
+                            "set": {
                               "value": "Sample"
                             }
                           }
@@ -440,7 +647,7 @@
                                                                         {
                                                                           "set": {
                                                                             "reference": {
-                                                                              "symbol": "3"
+                                                                              "symbol": "2"
                                                                             }
                                                                           }
                                                                         }
@@ -928,213 +1135,6 @@
                   ]
                 },
                 {
-                  "3": [
-                    {
-                      "as_property": {
-                        "name": "name",
-                        "mutations": [
-                          {
-                            "set": {
-                              "value": "Holds"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "as_property": {
-                        "name": "uniques",
-                        "mutations": [
-                          {
-                            "set": {
-                              "value": [
-                                [
-                                  "bag",
-                                  "slot"
-                                ]
-                              ]
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "as_adjacency": {
-                        "name": "links",
-                        "mutations": [
-                          {
-                            "insert": {
-                              "entries": [
-                                {
-                                  "mutations": [
-                                    {
-                                      "as_link": {
-                                        "name": "link",
-                                        "mutations": [
-                                          {
-                                            "set": {
-                                              "def": {
-                                                "schema": "Schemas.OfSymbol",
-                                                "mutations": []
-                                              }
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    },
-                                    {
-                                      "as_property": {
-                                        "name": "name",
-                                        "mutations": [
-                                          {
-                                            "set": {
-                                              "value": "bag"
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    }
-                                  ]
-                                },
-                                {
-                                  "mutations": [
-                                    {
-                                      "as_link": {
-                                        "name": "link",
-                                        "mutations": [
-                                          {
-                                            "set": {
-                                              "def": {
-                                                "schema": "Schemas.OfSymbol",
-                                                "mutations": []
-                                              }
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    },
-                                    {
-                                      "as_property": {
-                                        "name": "name",
-                                        "mutations": [
-                                          {
-                                            "set": {
-                                              "value": "item"
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    }
-                                  ]
-                                }
-                              ]
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "as_adjacency": {
-                        "name": "properties",
-                        "mutations": [
-                          {
-                            "insert": {
-                              "entries": [
-                                {
-                                  "mutations": [
-                                    {
-                                      "as_link": {
-                                        "name": "property",
-                                        "mutations": [
-                                          {
-                                            "set": {
-                                              "def": {
-                                                "schema": "Schemas.OfProperty",
-                                                "mutations": [
-                                                  {
-                                                    "as_adjacency": {
-                                                      "name": "schema",
-                                                      "mutations": [
-                                                        {
-                                                          "insert": {
-                                                            "entries": [
-                                                              {
-                                                                "mutations": [
-                                                                  {
-                                                                    "as_link": {
-                                                                      "name": "schema",
-                                                                      "mutations": [
-                                                                        {
-                                                                          "set": {
-                                                                            "reference": {
-                                                                              "path": {
-                                                                                "singleton": ".",
-                                                                                "next": {
-                                                                                  "entry": {
-                                                                                    "i": "schemas",
-                                                                                    "o": "",
-                                                                                    "properties": {
-                                                                                      "name": "Schemas"
-                                                                                    },
-                                                                                    "next": {
-                                                                                      "entry": {
-                                                                                        "i": "schemas",
-                                                                                        "o": "",
-                                                                                        "properties": {
-                                                                                          "name": "OfInt"
-                                                                                        },
-                                                                                        "next": {
-                                                                                          "target": {}
-                                                                                        }
-                                                                                      }
-                                                                                    }
-                                                                                  }
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      ]
-                                                                    }
-                                                                  }
-                                                                ]
-                                                              }
-                                                            ]
-                                                          }
-                                                        }
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    },
-                                    {
-                                      "as_property": {
-                                        "name": "name",
-                                        "mutations": [
-                                          {
-                                            "set": {
-                                              "value": "slot"
-                                            }
-                                          }
-                                        ]
-                                      }
-                                    }
-                                  ]
-                                }
-                              ]
-                            }
-                          }
-                        ]
-                      }
-                    }
-                  ]
-                },
-                {
                   "4": [
                     {
                       "as_property": {
@@ -1524,7 +1524,7 @@
                                 "i": "schemas",
                                 "o": "",
                                 "properties": {
-                                  "name": "OfObject"
+                                  "name": "OfRelation"
                                 },
                                 "next": {
                                   "target": {}
@@ -1555,7 +1555,7 @@
                                 "i": "schemas",
                                 "o": "",
                                 "properties": {
-                                  "name": "OfRelation"
+                                  "name": "OfObject"
                                 },
                                 "next": {
                                   "target": {}

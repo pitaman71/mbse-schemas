@@ -11,11 +11,12 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { Builders as B, Parametrics } from "../Framework/index.js";
+import { Builders as B, Parametrics, Schemas as S } from "../Framework/index.js";
 
 export const CASES = ["address_book", "scalars", "family", "enrollment", "yaml_strings", "embedded", "lists", "module"] as const;
 
-/** The case's root, `Corpus.Root` (`rooted`), holding its data: a store's snapshot holds what its singletons reach. */
+/** The case's root, `Corpus.Root`'s singleton `corpus`, holding its data: a store's snapshot holds what
+ * its singletons reach. */
 function hold(s: any, objects: unknown[]): void {
   const holding = (adjacency: any): any => {
     for (const item of objects) adjacency.insert((e: any) => e.item(item));
@@ -24,171 +25,128 @@ function hold(s: any, objects: unknown[]): void {
   s.Corpus.Root(s.singleton("corpus"), (r: any) => r.holds(holding));
 }
 
-// --- Schemas, each group a module-scope install ([CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md)) ---
+// --- Schemas, each group the globals that this module declares and a case's store registers ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md)), but the
+// module case's own, each a module-scope install ([CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md)) ---
 
-/** Corpus.Root, the case's root, a singleton holding its data: a store's snapshot holds what its singletons reach. */
-function rooted(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.rooted/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Holds: S.OfRelation, Root: S.OfObject})
-    .spec([
-      (_: any) => _.Holds.name("Corpus.Holds").links([(t: any) => t.name("corpus"), (t: any) => t.name("item")]),
-      (_: any) => _.Root.name("Corpus.Root").ref(true).singleton("corpus").adjacencies({
-        holds: (a: any) => a.relation([_.Holds]).me("corpus")}),
-    ])]))]);
-}
+// Corpus.Root, the case's root, a singleton holding its data: a store's snapshot holds what its singletons reach. Every
+// case registers it, and each case's store holds an instance of its own. The schema declares its singleton, `corpus`,
+// rather than `Create`: the CONF suite and the portability check tell the root from the case's data by its schema's
+// `singleton`, which a singleton that `Create` declares leaves unset ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md)).
+const CorpusHolds: any = S.OfRelation.Create("Corpus.Holds", (r: any) => r.links([(t: any) => t.name("corpus"), (t: any) => t.name("item")]));
+const CorpusRoot: any = S.OfObject.Create("Corpus.Root", (o: any) => o.ref(true).singleton("corpus").adjacencies({
+  holds: (a: any) => a.relation([CorpusHolds]).me("corpus")}));
+const ROOTED = [CorpusHolds, CorpusRoot];
 
-function addressBook(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.address_book/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Contact: S.OfObject, Address: S.OfObject, Phone: S.OfObject, ContactAddresses: S.OfRelation,
-      ContactPhones: S.OfRelation})
-    .spec([
-      (_: any) => _.Contact.name("Contact").ref(true).properties({
-        given_name: S.OfStr, family_name: S.OfStr, birth_date: S.OfStr,
-      }).adjacencies({
-        addresses: (a: any) => a.relation([_.ContactAddresses]).me("contact"),
-        phones: (a: any) => a.relation([_.ContactPhones]).me("contact"),
-      }),
-      (_: any) => _.Address.name("Address").ref(true).properties({
-        street1: S.OfStr, locality: S.OfStr, postal_code: S.OfStr, country_code: S.OfStr,
-      }).adjacencies({contacts: (a: any) => a.relation([_.ContactAddresses]).me("address")}),
-      (_: any) => _.Phone.name("Phone").ref(true).properties({number: S.OfStr}).adjacencies({
-        contacts: (a: any) => a.relation([_.ContactPhones]).me("phone")}),
-      (_: any) => _.ContactAddresses.name("ContactAddresses").links([
-        (t: any) => t.name("contact"), (t: any) => t.name("address")]).properties({label: S.OfStr}),
-      (_: any) => _.ContactPhones.name("ContactPhones").links([
-        (t: any) => t.name("contact"), (t: any) => t.name("phone")]).properties({label: S.OfStr}),
-    ])]))]);
-}
+const Contact: any = S.OfObject.Create("Contact", (o: any) => o.ref(true).properties({
+  given_name: S.OfStr, family_name: S.OfStr, birth_date: S.OfStr,
+}).adjacencies({
+  addresses: (a: any) => a.relation([ContactAddresses]).me("contact"),
+  phones: (a: any) => a.relation([ContactPhones]).me("contact"),
+}));
+const Address: any = S.OfObject.Create("Address", (o: any) => o.ref(true).properties({
+  street1: S.OfStr, locality: S.OfStr, postal_code: S.OfStr, country_code: S.OfStr,
+}).adjacencies({contacts: (a: any) => a.relation([ContactAddresses]).me("address")}));
+const Phone: any = S.OfObject.Create("Phone", (o: any) => o.ref(true).properties({number: S.OfStr}).adjacencies({
+  contacts: (a: any) => a.relation([ContactPhones]).me("phone")}));
+const ContactAddresses: any = S.OfRelation.Create("ContactAddresses", (r: any) => r.links([
+  (t: any) => t.name("contact"), (t: any) => t.name("address")]).properties({label: S.OfStr}));
+const ContactPhones: any = S.OfRelation.Create("ContactPhones", (r: any) => r.links([
+  (t: any) => t.name("contact"), (t: any) => t.name("phone")]).properties({label: S.OfStr}));
+const ADDRESS_BOOK = [Contact, Address, Phone, ContactAddresses, ContactPhones];
 
-function scalars(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.scalars/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Bag: S.OfObject, Sample: S.OfObject, Holds: S.OfRelation})
-    .spec([
-      (_: any) => _.Bag.name("Bag").ref(true).properties({name: S.OfStr}).adjacencies({
-        items: (a: any) => a.relation([_.Holds]).me("bag")}),
-      (_: any) => _.Sample.name("Sample").ref(true).properties({
-        label: S.OfStr, payload: S.OfBytes, count: S.OfInt, ratio: S.OfFloat, flag: S.OfBool,
-      }).adjacencies({bags: (a: any) => a.relation([_.Holds]).me("item")}),
-      (_: any) => _.Holds.name("Holds").links([(t: any) => t.name("bag"), (t: any) => t.name("item")]).properties({
-        slot: S.OfInt}).uniques(["bag", "slot"]),
-    ])]))]);
-}
+const Bag: any = S.OfObject.Create("Bag", (o: any) => o.ref(true).properties({name: S.OfStr}).adjacencies({
+  items: (a: any) => a.relation([Holds]).me("bag")}));
+const Sample: any = S.OfObject.Create("Sample", (o: any) => o.ref(true).properties({
+  label: S.OfStr, payload: S.OfBytes, count: S.OfInt, ratio: S.OfFloat, flag: S.OfBool,
+}).adjacencies({bags: (a: any) => a.relation([Holds]).me("item")}));
+const Holds: any = S.OfRelation.Create("Holds", (r: any) => r.links([(t: any) => t.name("bag"), (t: any) => t.name("item")]).properties({
+  slot: S.OfInt}).uniques(["bag", "slot"]));
+const SCALARS = [Bag, Sample, Holds];
 
-function family(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.family/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Person: S.OfObject, Parentage: S.OfRelation, Mentorship: S.OfRelation})
-    .spec([
-      (_: any) => _.Person.name("Person").ref(true).properties({given_name: S.OfStr, birth_date: S.OfStr}).adjacencies({
-        children: (a: any) => a.relation([_.Parentage]).me("parent"),
-        parents: (a: any) => a.relation([_.Parentage]).me("child"),
-        mentees: (a: any) => a.relation([_.Mentorship]).me("mentor"),
-        mentors: (a: any) => a.relation([_.Mentorship]).me("mentee"),
-      }),
-      (_: any) => _.Parentage.name("Parentage").links([(t: any) => t.name("parent"), (t: any) => t.name("child")]).properties({
-        kind: S.OfStr}),
-      (_: any) => _.Mentorship.name("Mentorship").links([(t: any) => t.name("mentor"), (t: any) => t.name("mentee")]),
-    ])]))]);
-}
+const Person: any = S.OfObject.Create("Person", (o: any) => o.ref(true).properties({given_name: S.OfStr, birth_date: S.OfStr}).adjacencies({
+  children: (a: any) => a.relation([Parentage]).me("parent"),
+  parents: (a: any) => a.relation([Parentage]).me("child"),
+  mentees: (a: any) => a.relation([Mentorship]).me("mentor"),
+  mentors: (a: any) => a.relation([Mentorship]).me("mentee"),
+}));
+const Parentage: any = S.OfRelation.Create("Parentage", (r: any) => r.links([(t: any) => t.name("parent"), (t: any) => t.name("child")]).properties({
+  kind: S.OfStr}));
+const Mentorship: any = S.OfRelation.Create("Mentorship", (r: any) => r.links([(t: any) => t.name("mentor"), (t: any) => t.name("mentee")]));
+const FAMILY = [Person, Parentage, Mentorship];
 
-function enrollment(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.enrollment/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Student: S.OfObject, Course: S.OfObject, Term: S.OfObject, Enrollment: S.OfRelation})
-    .spec([
-      (_: any) => _.Student.name("Student").ref(true).properties({name: S.OfStr}).adjacencies({
-        enrollments: (a: any) => a.relation([_.Enrollment]).me("student")}),
-      (_: any) => _.Course.name("Course").ref(true).properties({code: S.OfStr}).adjacencies({
-        enrollments: (a: any) => a.relation([_.Enrollment]).me("course")}),
-      (_: any) => _.Term.name("Term").ref(true).properties({code: S.OfStr, starts: S.OfStr}).adjacencies({
-        enrollments: (a: any) => a.relation([_.Enrollment]).me("term")}),
-      (_: any) => _.Enrollment.name("Enrollment").links([
-        (t: any) => t.name("student"), (t: any) => t.name("course"), (t: any) => t.name("term"),
-      ]).properties({credits: S.OfInt, score: S.OfFloat, audit: S.OfBool}),
-    ])]))]);
-}
+const Student: any = S.OfObject.Create("Student", (o: any) => o.ref(true).properties({name: S.OfStr}).adjacencies({
+  enrollments: (a: any) => a.relation([Enrollment]).me("student")}));
+const Course: any = S.OfObject.Create("Course", (o: any) => o.ref(true).properties({code: S.OfStr}).adjacencies({
+  enrollments: (a: any) => a.relation([Enrollment]).me("course")}));
+const Term: any = S.OfObject.Create("Term", (o: any) => o.ref(true).properties({code: S.OfStr, starts: S.OfStr}).adjacencies({
+  enrollments: (a: any) => a.relation([Enrollment]).me("term")}));
+const Enrollment: any = S.OfRelation.Create("Enrollment", (r: any) => r.links([
+  (t: any) => t.name("student"), (t: any) => t.name("course"), (t: any) => t.name("term"),
+]).properties({credits: S.OfInt, score: S.OfFloat, audit: S.OfBool}));
+const ENROLLMENT = [Student, Course, Term, Enrollment];
 
-function yamlStrings(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.yaml_strings/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Notebook: S.OfObject, Note: S.OfObject, Pages: S.OfRelation})
-    .spec([
-      (_: any) => _.Notebook.name("Notebook").ref(true).properties({title: S.OfStr}).adjacencies({
-        notes: (a: any) => a.relation([_.Pages]).me("notebook")}),
-      (_: any) => _.Note.name("Note").ref(true).properties({text: S.OfStr}).adjacencies({
-        notebooks: (a: any) => a.relation([_.Pages]).me("note")}),
-      (_: any) => _.Pages.name("Pages").links([(t: any) => t.name("notebook"), (t: any) => t.name("note")]).properties({
-        page: S.OfInt}),
-    ])]))]);
-}
+const Notebook: any = S.OfObject.Create("Notebook", (o: any) => o.ref(true).properties({title: S.OfStr}).adjacencies({
+  notes: (a: any) => a.relation([Pages]).me("notebook")}));
+const Note: any = S.OfObject.Create("Note", (o: any) => o.ref(true).properties({text: S.OfStr}).adjacencies({
+  notebooks: (a: any) => a.relation([Pages]).me("note")}));
+const Pages: any = S.OfRelation.Create("Pages", (r: any) => r.links([(t: any) => t.name("notebook"), (t: any) => t.name("note")]).properties({
+  page: S.OfInt}));
+const YAML_STRINGS = [Notebook, Note, Pages];
 
-/** Value objects (one with a container of its own), union values of objects and of scalars, and an intersection value. */
-function embedded(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.embedded/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({CardPhone: S.OfObject, Card: S.OfObject, Holding: S.OfRelation, Deck: S.OfObject})
-    .spec([
-      (_: any) => _.CardPhone.name("CardPhone").properties({
-        number: S.OfStr, label: S.OfStr,
-        extensions: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfStr])),
-      }),
-      (_: any) => _.Card.name("Card").ref(true).properties({
-        name: S.OfStr,
-        home: _.CardPhone,
-        reach: S.OfUnion((n: any) => n.branches([
-          (t: any) => t.name("phone").schema([_.CardPhone]),
-          (t: any) => t.name("email").schema([S.OfObject((o: any) => o.properties({address: S.OfStr}))]),
-        ])),
-        ident: S.OfUnion((n: any) => n.branches([
-          (t: any) => t.name("number").schema([S.OfInt]),
-          (t: any) => t.name("code").schema([S.OfStr]),
-        ])),
-        meta: S.OfIntersection((i: any) => i.parts([
-          (t: any) => t.name("stamp").schema([S.OfObject((o: any) => o.properties({updated: S.OfStr}))]),
-          (t: any) => t.name("audit").schema([S.OfObject((o: any) => o.properties({by: S.OfStr, updated: S.OfStr}))]),
-        ])),
-      }).adjacencies({decks: (a: any) => a.relation([_.Holding]).me("card")}),
-      (_: any) => _.Holding.name("Holding").links([(t: any) => t.name("deck"), (t: any) => t.name("card")]),
-      (_: any) => _.Deck.name("Deck").ref(true).properties({title: S.OfStr}).adjacencies({
-        cards: (a: any) => a.relation([_.Holding]).me("deck")}),
-    ])]))]);
-}
+// Value objects (one with a container of its own), union values of objects and of scalars, and an intersection value;
+// a schema with no name of its own is built by its builder, with no store.
+const CardPhone: any = S.OfObject.Create("CardPhone", (o: any) => o.properties({
+  number: S.OfStr, label: S.OfStr,
+  extensions: new B.OfContainer.Builder().index([S.OfInt]).element([S.OfStr]).create(),
+}));
+const Card: any = S.OfObject.Create("Card", (o: any) => o.ref(true).properties({
+  name: S.OfStr,
+  home: CardPhone,
+  reach: new B.OfUnion.Builder().branches([
+    (t: any) => t.name("phone").schema([CardPhone]),
+    (t: any) => t.name("email").schema([new B.OfObject.Builder().properties({address: S.OfStr}).create()]),
+  ]).create(),
+  ident: new B.OfUnion.Builder().branches([
+    (t: any) => t.name("number").schema([S.OfInt]),
+    (t: any) => t.name("code").schema([S.OfStr]),
+  ]).create(),
+  meta: new B.OfIntersection.Builder().parts([
+    (t: any) => t.name("stamp").schema([new B.OfObject.Builder().properties({updated: S.OfStr}).create()]),
+    (t: any) => t.name("audit").schema([new B.OfObject.Builder().properties({by: S.OfStr, updated: S.OfStr}).create()]),
+  ]).create(),
+}).adjacencies({decks: (a: any) => a.relation([Holding]).me("card")}));
+const Holding: any = S.OfRelation.Create("Holding", (r: any) => r.links([(t: any) => t.name("deck"), (t: any) => t.name("card")]));
+const Deck: any = S.OfObject.Create("Deck", (o: any) => o.ref(true).properties({title: S.OfStr}).adjacencies({
+  cards: (a: any) => a.relation([Holding]).me("deck")}));
+const EMBEDDED = [CardPhone, Card, Holding, Deck];
 
-/** Containers, dense by position: of scalars, of containers, of union values and of value objects, which hold
- * containers of their own; a tensor by a pair of ints, sparse by an int, a dict by text, and entries by a float. */
-function lists(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("corpus.lists/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({Socket: S.OfObject, Board: S.OfObject})
-    .spec([
-      (_: any) => _.Socket.name("Socket").properties({
-        name: S.OfStr, pins: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfStr]))}),
-      (_: any) => _.Board.name("Board").ref(true).properties({
-        name: S.OfStr,
-        tags: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfStr])),
-        blobs: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfBytes])),
-        grid: S.OfContainer((c: any) => c.index([S.OfInt]).element([
-          S.OfContainer((r: any) => r.index([S.OfInt]).element([S.OfInt]))])),
-        readings: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfUnion((n: any) => n.branches([
-          (t: any) => t.name("value").schema([S.OfFloat]), (t: any) => t.name("note").schema([S.OfStr])]))])),
-        sockets: S.OfContainer((c: any) => c.index([S.OfInt]).element([_.Socket])),
-        banks: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfObject((o: any) => o.properties({
-          sockets: S.OfContainer((k: any) => k.index([S.OfInt]).element([_.Socket]))}))])),
-        matrix: S.OfContainer((c: any) => c.index([S.OfObject((o: any) => o.properties({
-          r: S.OfInt, c: S.OfInt}))]).element([S.OfInt])),
-        cells: S.OfContainer((c: any) => c.index([S.OfInt]).element([S.OfInt]).layout("sparse")),
-        attrs: S.OfContainer((c: any) => c.index([S.OfStr]).element([S.OfFloat])),
-        weights: S.OfContainer((c: any) => c.index([S.OfFloat]).element([S.OfStr])),
-      }),
-    ])]))]);
-}
+// Containers, dense by position: of scalars, of containers, of union values and of value objects, which hold containers
+// of their own; a tensor by a pair of ints, sparse by an int, a dict by text, and entries by a float.
+const Socket: any = S.OfObject.Create("Socket", (o: any) => o.properties({
+  name: S.OfStr, pins: new B.OfContainer.Builder().index([S.OfInt]).element([S.OfStr]).create()}));
+const Board: any = S.OfObject.Create("Board", (o: any) => o.ref(true).properties({
+  name: S.OfStr,
+  tags: new B.OfContainer.Builder().index([S.OfInt]).element([S.OfStr]).create(),
+  blobs: new B.OfContainer.Builder().index([S.OfInt]).element([S.OfBytes]).create(),
+  grid: new B.OfContainer.Builder().index([S.OfInt]).element([
+    new B.OfContainer.Builder().index([S.OfInt]).element([S.OfInt]).create()]).create(),
+  readings: new B.OfContainer.Builder().index([S.OfInt]).element([new B.OfUnion.Builder().branches([
+    (t: any) => t.name("value").schema([S.OfFloat]), (t: any) => t.name("note").schema([S.OfStr])]).create()]).create(),
+  sockets: new B.OfContainer.Builder().index([S.OfInt]).element([Socket]).create(),
+  banks: new B.OfContainer.Builder().index([S.OfInt]).element([new B.OfObject.Builder().properties({
+    sockets: new B.OfContainer.Builder().index([S.OfInt]).element([Socket]).create()}).create()]).create(),
+  matrix: new B.OfContainer.Builder().index([new B.OfObject.Builder().properties({
+    r: S.OfInt, c: S.OfInt}).create()]).element([S.OfInt]).create(),
+  cells: new B.OfContainer.Builder().index([S.OfInt]).element([S.OfInt]).layout("sparse").create(),
+  attrs: new B.OfContainer.Builder().index([S.OfStr]).element([S.OfFloat]).create(),
+  weights: new B.OfContainer.Builder().index([S.OfFloat]).element([S.OfStr]).create(),
+}));
+const LISTS = [Socket, Board];
 
 /** The corpus's own schemas as data, beside the address book's, the family's, the embedded values' and the lists':
  * parametric schemas, each declaring its set of parameters (Parametrics, installed before), a flat union and a flat
- * intersection. */
+ * intersection. It is an install, not globals: a schema's set of parameters is an object of the store's
+ * `Parametrics.OfParameters`, which a global's spec, run with no store, cannot build. */
 function module(txn: any): any {
   const S = txn.Schemas;
   return txn.uid("corpus.module/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
@@ -214,7 +172,9 @@ function module(txn: any): any {
 }
 
 /** A pattern over the address book's schemas, with a variable, a constraint and a spec, and a collector of it with an
- * expression: recorded once the schemas it names are installed. */
+ * expression: recorded once the schemas it names are registered. It is an install, not globals: a pattern and a
+ * collector have no `Create`, and the pattern's set of parameters is an object of the store's
+ * `Parametrics.OfParameters`. */
 function patterns(txn: any): any {
   const S = txn.Schemas;
   return txn.uid("corpus.patterns/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
@@ -247,8 +207,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   const cases = new Map<string, [B.Store, unknown[]]>();
 
   let s: any = new B.Store();
-  s.transaction(addressBook);
-  s.transaction(rooted);
+  s.register(...ADDRESS_BOOK, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const home = s.Address((a: any) => a.street1("10 Downing Street").locality("London").postal_code("SW1A 2AA").country_code("GB"));
     const alice = s.Contact((c: any) => (
@@ -262,8 +221,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  s.transaction(scalars);
-  s.transaction(rooted);
+  s.register(...SCALARS, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const all = new Uint8Array(Array.from({ length: 256 }, (_, i) => i));
     const samples: Record<string, unknown>[] = [
@@ -290,8 +248,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  s.transaction(family);
-  s.transaction(rooted);
+  s.register(...FAMILY, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const ada = s.Person((p: any) => p.given_name("Ada").birth_date("1815-12-10"));
     const bob = s.Person((p: any) => p.given_name("Bob").parents((a: any) => a.insert((x: any) => x.parent(ada).kind("biological"))));
@@ -305,8 +262,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  s.transaction(enrollment);
-  s.transaction(rooted);
+  s.register(...ENROLLMENT, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const fall = s.Term((t: any) => t.code("2026-FA").starts("2026-09-01"));
     const cs101 = s.Course((c: any) => c.code("CS101"));
@@ -320,8 +276,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  s.transaction(yamlStrings);
-  s.transaction(rooted);
+  s.register(...YAML_STRINGS, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const tricky = ["yes", "No", "on", "OFF", "y", "true", "null", "~", "", "010", "0o17", "0x1F", "1e3", "1_000", "1:30",
       "2026-09-01", ".inf", ".nan", "NaN", "Infinity", "-0.0", "+1", " lead", "trail ", "a: b", "- dash",
@@ -340,8 +295,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  s.transaction(embedded);
-  s.transaction(rooted);
+  s.register(...EMBEDDED, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const deck = s.Deck((d: any) => d.title("contacts"));
     const cards = [
@@ -360,8 +314,7 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  s.transaction(lists);
-  s.transaction(rooted);
+  s.register(...LISTS, ...ROOTED);
   s.transaction(() => { // the case's data, one transaction
     const board = s.Board((r: any) => r
       .name("rack")
@@ -397,7 +350,11 @@ export function build(): Map<string, [B.Store, unknown[]]> {
   });
 
   s = new B.Store();
-  for (const install of [Parametrics.install, addressBook, family, embedded, lists, module, patterns, rooted]) s.transaction(install);
+  s.transaction(Parametrics.install);
+  s.register(...ADDRESS_BOOK, ...FAMILY, ...EMBEDDED, ...LISTS);
+  s.transaction(module);
+  s.transaction(patterns);
+  s.register(...ROOTED);
   s.transaction(() => { // the case's data, none but its root's
     hold(s, []);
   });

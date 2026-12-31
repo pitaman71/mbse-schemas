@@ -1475,12 +1475,11 @@ export function _attach(builder: Writer | null, schema: unknown, spec: (builder:
   held[SPECS]!.pending.push([builder, spec, writable]);
 }
 
-/** The specs attached to `holder` and not yet written, each with whether its builder is writable, taken off it. */
-export function _takeSpecs(holder: unknown): [(builder: any) => unknown, boolean][] {
+/** The specs attached to `holder`, a singleton `Create` declared, in the order attached, each with whether its builder
+ * is writable; a declaration keeps them, for each store that registers it. */
+export function _specsOf(holder: unknown): [(builder: any) => unknown, boolean][] {
   const specs = (Object(holder) as { [SPECS]?: Specs })[SPECS];
-  if (specs === undefined) return [];
-  delete (holder as { [SPECS]?: Specs })[SPECS];
-  return specs.pending.map(([, spec, writable]) => [spec, writable]);
+  return specs === undefined ? [] : specs.pending.map(([, spec, writable]) => [spec, writable]);
 }
 
 /** `Create` and `Update` of a singleton of an object schema, which `Builders` installs (`_singletons_with`), since this

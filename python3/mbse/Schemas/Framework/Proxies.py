@@ -448,6 +448,14 @@ class OfStore(Stores.Catalog):
         if isinstance(schema, ObjectSchema) and schema.singleton is not None and schema.singleton not in self._singletons:
             self._singletons[schema.singleton] = _singleton_named(_ObjectData(self, schema, schema.name), schema.singleton)
 
+    @property
+    def _specs_written(self) -> dict[str, int]:
+        """How many of the specs attached to each singleton `Create` declared the store has written, by its name."""
+        found = self.__dict__.get("_written_specs")
+        if found is None:
+            found = self.__dict__["_written_specs"] = {}
+        return found
+
     def _singletons_of(self, schema: Any) -> list[Any]:
         """The durable singletons the store holds of `schema`, in the order it came to hold them (PRI-001)."""
         return [found for found in self._singletons.values() if object.__getattribute__(found, "_schema") is schema]
@@ -549,6 +557,13 @@ def _singleton_named(singleton: Any, name: str) -> Any:
     """`singleton`, a durable object, marked as the singleton that `name` names."""
     object.__setattr__(singleton, "_global", name)
     return singleton
+
+
+def _declaration(obj: Any) -> bool:
+    """Whether `obj` is a singleton `Create` declared, which no store holds, rather than a store's instance of one."""
+    obj = _deref(obj)
+    return isinstance(obj, _ObjectData) and object.__getattribute__(obj, "_global") is not None and \
+        object.__getattribute__(obj, "_store") is None
 
 
 def _global_name(obj: Any) -> str | None:

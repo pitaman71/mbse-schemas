@@ -673,6 +673,12 @@ function singletonNamed(singleton: unknown, name: string): any {
   return singleton;
 }
 
+/** Whether `obj` is a singleton `Create` declared, which no store holds, rather than a store's instance of one. */
+export function _declaration(obj: unknown): boolean {
+  const inner = innerOf(_deref(obj));
+  return inner instanceof _ObjectData && inner._global !== null && inner._store === null;
+}
+
 /** The name of the singleton `obj` is, or null where it is no singleton. */
 export function _global_name(obj: unknown): string | null {
   const inner = innerOf(obj);

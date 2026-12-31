@@ -1945,9 +1945,8 @@ class Store(Proxies.OfStore):
         links, run first (`Schemas._ready`). A name that the store registers for another schema is refused, as the store
         refuses it, before anything is held, as is anything given that is not a schema. A schema that several stores
         hold records the last as the store that holds it."""
-        singletons = [Proxies._durable(Proxies._deref(given)) for given in schemas
-                      if Proxies._global_name(Proxies._deref(given)) is not None]  # a singleton Create gave (CAP-349)
-        schemas = tuple(given for given in schemas if Proxies._global_name(Proxies._deref(given)) is None) + tuple(
+        singletons = [Proxies._deref(given) for given in schemas if Proxies._declaration(given)]  # Create gave (CAP-349)
+        schemas = tuple(given for given in schemas if not Proxies._declaration(given)) + tuple(
             object.__getattribute__(singleton, "_schema") for singleton in singletons)
         reached = [Proxies._deref(schema) for schema in reversed(schemas)]
         for given in reached:
@@ -1971,35 +1970,37 @@ class Store(Proxies.OfStore):
         for singleton in singletons:
             self._hold_singleton(singleton)
 
-    def _hold_singleton(self, singleton: Any) -> None:
-        """Holds `singleton`, a singleton `Create` gave, under its name, and writes into it what the specs attached to it
-        build, in the order attached, each through a builder of it, writable or read-only, within the transaction open,
-        or within one of its own where none is open ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). A singleton that several stores hold is one object,
-        which records the last as the store that holds it. A name the store holds for another object is refused, as is a
-        singleton whose schema is not a reference object schema."""
-        name, schema = Proxies._global_name(singleton), object.__getattribute__(singleton, "_schema")
+    def _hold_singleton(self, declared: Any) -> None:
+        """Makes the store's own instance of `declared`, a singleton `Create` declared, under its name, where the store
+        has none, and writes into it what the specs attached to `declared` build and the store has not written yet, in
+        the order attached, each through a builder of it, writable or read-only, within the transaction open, or within
+        one of its own where none is open ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). Each store that registers a declaration holds an instance of its
+        own. A name the store holds for another singleton is refused, as is a singleton whose schema is not a reference
+        object schema."""
+        name, schema = Proxies._global_name(declared), object.__getattribute__(declared, "_schema")
         if not schema.ref:
             raise TypeError(f"{name!r} is a singleton of {schema.name!r}, a value object schema: a singleton's schema must "
                             "be a reference object schema")
-        held = self._singletons.get(name)
-        if held is not None and held is not singleton:
-            raise ValueError(f"singleton {name!r} is already registered")
-        object.__setattr__(singleton, "_store", self)
-        self._singletons[name] = singleton
-        specs = object.__getattribute__(singleton, "_specs")
-        if specs is None:
+        written = self._specs_written  # how many of each declaration's specs the store has written
+        if name not in written:
+            if name in self._singletons:
+                raise ValueError(f"singleton {name!r} is already registered")
+            self._singletons[name] = Proxies._singleton_named(Proxies.OfObject.Data(self, schema, schema.name), name)
+            written[name] = 0
+        specs = object.__getattribute__(declared, "_specs")
+        pending = [] if specs is None else specs.pending[written[name]:]
+        if not pending:
             return
+        written[name] += len(pending)  # a spec that raises is not written again
         with self.transaction() if self._life is None else contextlib.nullcontext():
             target = self.singleton(name)
-            while specs.pending:
-                _, spec, writable = specs.pending.pop(0)
+            for _, spec, writable in pending:
                 if writable:
                     builder = Proxies.OfObject.Builder(self, schema, schema.name, target)
                     spec(builder)
                     builder.update()
                 else:
                     spec(target)  # a data instance: a read-only visitor, whose writes are skipped (CAP-346)
-        object.__setattr__(singleton, "_specs", None)
 
     def module(self, path: str = "") -> _ModuleData:
         """The module whose path is `path` (`crm.sales`), made with the modules it is in where there is none; the root
@@ -2732,9 +2733,10 @@ def _singleton_noun(found: Any) -> str:
 
 
 def _create_singleton(schema: Any, name: str, spec: Any) -> Any:
-    """`schema.Create(name, spec)`: the singleton of `schema` that `name` names, a durable object that no store holds
-    yet, created now where `Create` gave none for `name`, with `spec` attached to it; else the one it gave, with `spec`
-    attached to be handed a read-only builder, whose writes are skipped. A name given to a schema, or to a singleton
+    """`schema.Create(name, spec)`: the singleton of `schema` that `name` names, declared now where `Create` gave none
+    for `name`, with `spec` attached to it; else the one it gave, with `spec` attached to be handed a read-only builder,
+    whose writes are skipped. The declaration is an object of `schema` that no store holds: each store that registers it
+    makes an instance of its own. A name given to a schema, or to a singleton
     of another schema, is refused ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design))."""
     found = S._declared(name)
     if found is None:
@@ -2752,10 +2754,9 @@ def _create_singleton(schema: Any, name: str, spec: Any) -> Any:
 
 def _update_singleton(schema: Any, singleton: Any, spec: Any) -> Any:
     """`schema.Update(singleton, spec)`: `singleton`, with `spec` attached to it, after those attached before, to write
-    into it when a store registers it, as a builder given an existing object writes into that object."""
-    singleton = Proxies._durable(Proxies._deref(singleton))
-    if (not isinstance(singleton, Proxies.OfObject.Data) or Proxies._global_name(singleton) is None
-            or object.__getattribute__(singleton, "_schema") is not schema):
+    into each store's instance when the store registers it, as a builder given an existing object writes into that object."""
+    singleton = Proxies._deref(singleton)
+    if not Proxies._declaration(singleton) or object.__getattribute__(singleton, "_schema") is not schema:
         raise TypeError(f"{schema.name!r}'s Update is given {singleton!r}, which is not one of its singletons")
     S._attach(None, singleton, spec)
     return singleton

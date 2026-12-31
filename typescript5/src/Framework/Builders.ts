@@ -2614,9 +2614,8 @@ export class Store extends Proxies.OfStore {
    * anything is held, as is anything given that is not a schema. A schema that several stores hold records the last as
    * the store that holds it. */
   register(...given: unknown[]): void {
-    const singletons = given.filter((one) => Proxies._global_name(Proxies._deref(one)) !== null) // Create gave (CAP-349)
-      .map((one) => Proxies._durable(Proxies._deref(one)));
-    const schemas = [...given.filter((one) => Proxies._global_name(Proxies._deref(one)) === null),
+    const singletons = given.filter((one) => Proxies._declaration(one)).map((one) => Proxies._deref(one)); // (CAP-349)
+    const schemas = [...given.filter((one) => !Proxies._declaration(one)),
       ...singletons.map((singleton) => Proxies._innerOf(singleton)._schema)];
     const reached = schemas.map((schema) => Proxies._deref(schema)).reverse();
     for (const one of reached) {
@@ -2640,28 +2639,35 @@ export class Store extends Proxies.OfStore {
     for (const singleton of singletons) this._holdSingleton(singleton);
   }
 
-  /** Holds `singleton`, a singleton `Create` gave, under its name, and writes into it what the specs attached to it
-   * build, in the order attached, each through a builder of it, writable or read-only, within the transaction open, or
-   * within one of its own where none is open ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). A singleton that several stores hold is one object, which
-   * records the last as the store that holds it. A name the store holds for another object is refused, as is a
-   * singleton whose schema is not a reference object schema. */
-  _holdSingleton(singleton: unknown): void {
-    const state = Proxies._innerOf(singleton);
+  /** How many of the specs attached to each singleton `Create` declared the store has written, by its name. */
+  readonly _specsWritten = new Map<string, number>();
+
+  /** Makes the store's own instance of `declared`, a singleton `Create` declared, under its name, where the store has
+   * none, and writes into it what the specs attached to `declared` build and the store has not written yet, in the
+   * order attached, each through a builder of it, writable or read-only, within the transaction open, or within one of
+   * its own where none is open ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). Each store that registers a declaration holds an instance of its own. A
+   * name the store holds for another singleton is refused, as is a singleton whose schema is not a reference object
+   * schema. */
+  _holdSingleton(declared: unknown): void {
+    const state = Proxies._innerOf(declared);
     const name = state._global as string;
     const schema = state._schema;
     if (!schema.ref) {
       throw new TypeError(`${repr(name)} is a singleton of ${repr(schema.name)}, a value object schema: a singleton's `
         + "schema must be a reference object schema");
     }
-    const held = this._singletons.get(name);
-    if (held !== undefined && held !== singleton) throw new ValueError(`singleton ${repr(name)} is already registered`);
-    state._store = this;
-    (this._singletons as Map<string, unknown>).set(name, singleton);
-    const specs = S._takeSpecs(state);
-    if (specs.length === 0) return;
+    if (!this._specsWritten.has(name)) {
+      if (this._singletons.has(name)) throw new ValueError(`singleton ${repr(name)} is already registered`);
+      (this._singletons as Map<string, unknown>).set(name,
+        Proxies._singleton_named(Proxies._makeObjectData(this as any, schema, schema.name), name));
+      this._specsWritten.set(name, 0);
+    }
+    const pending = S._specsOf(state).slice(this._specsWritten.get(name));
+    if (pending.length === 0) return;
+    this._specsWritten.set(name, this._specsWritten.get(name)! + pending.length); // a spec that throws is not written again
     const write = (): void => {
       const target = this.singleton(name);
-      for (const [spec, writable] of specs) {
+      for (const [spec, writable] of pending) {
         if (writable) {
           const builder = this.builder(schema.name, target);
           spec(builder);
@@ -3248,9 +3254,10 @@ function singletonNoun(found: unknown): string {
   return builder !== null ? builder._noun : `a ${repr(Proxies._innerOf(found)._schemaName)}`;
 }
 
-/** `schema.Create(name, spec)`: the singleton of `schema` that `name` names, a durable object that no store holds yet,
- * created now where `Create` gave none for `name`, with `spec` attached to it; else the one it gave, with `spec`
- * attached to be handed a read-only builder, whose writes are skipped. A name given to a schema, or to a singleton of
+/** `schema.Create(name, spec)`: the singleton of `schema` that `name` names, declared now where `Create` gave none for
+ * `name`, with `spec` attached to it; else the one it gave, with `spec` attached to be handed a read-only builder, whose
+ * writes are skipped. The declaration is an object of `schema` that no store holds: each store that registers it makes
+ * an instance of its own. A name given to a schema, or to a singleton of
  * another schema, is refused ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). */
 function createSingleton(schema: any, name: string, spec: (builder: any) => unknown): any {
   const found = S._declared(name);
@@ -3269,11 +3276,10 @@ function createSingleton(schema: any, name: string, spec: (builder: any) => unkn
 }
 
 /** `schema.Update(singleton, spec)`: `singleton`, with `spec` attached to it, after those attached before, to write into
- * it when a store registers it, as a builder given an existing object writes into that object. */
+ * each store's instance when the store registers it, as a builder given an existing object writes into that object. */
 function updateSingleton(schema: any, singleton: unknown, spec: (builder: any) => unknown): any {
-  const durable = Proxies._durable(Proxies._deref(singleton));
-  if (!Proxies._isObjectData(durable) || Proxies._global_name(durable) === null
-    || Proxies._innerOf(durable)._schema !== schema) {
+  const durable = Proxies._deref(singleton);
+  if (!Proxies._declaration(durable) || Proxies._innerOf(durable)._schema !== schema) {
     throw new TypeError(`${repr(schema.name)}'s Update is given ${repr(singleton)}, which is not one of its singletons`);
   }
   S._attach(null, Proxies._innerOf(durable), spec);

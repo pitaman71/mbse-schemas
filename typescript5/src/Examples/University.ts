@@ -4,7 +4,7 @@
 // values, an ambiguous link that refuses inline creation, the builder not validating scalar types, and round trips.
 
 import { ValueError } from "@mbse/schemas/Framework/Errors";
-import { Builders, Plain, Proxies, Reachable, Validators } from "@mbse/schemas/Framework";
+import { Builders, Plain, Proxies, Reachable, Schemas as S, Validators } from "@mbse/schemas/Framework";
 import type { Instance } from "@mbse/schemas/Framework/Proxies";
 import { sortedStrings } from "@mbse/schemas/Framework/Repr";
 import { assert, entries, equal, raises } from "./_support.js";
@@ -12,53 +12,42 @@ import { assert, entries, equal, raises } from "./_support.js";
 
 // --- Schemas ---
 
-/** The university's schemas, defined in the store a transaction writes (`store.transaction(install)`), each found by
- * its name, else made. */
-function install(txn: any): any {
-  const S = txn.Schemas; // the store's own schemas, by name
-  return txn.uid("examples.university/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({
-      Student: S.OfObject, Staff: S.OfObject, Course: S.OfObject, Term: S.OfObject, Room: S.OfObject,
-      Enrollment: S.OfRelation, Booking: S.OfRelation,
-    })
-    .spec([
-      (_: any) => _.Student.name("Student").ref(true).properties({ name: S.OfStr, student_id: S.OfStr }).adjacencies({
-        enrollments: (a: any) => a.relation([_.Enrollment]).me("student"),
-        bookings: (a: any) => a.relation([_.Booking]).me("booker"),
-      }),
-      (_: any) => _.Staff.name("Staff").ref(true).properties({ name: S.OfStr, staff_id: S.OfStr }).adjacencies({
-        bookings: (a: any) => a.relation([_.Booking]).me("booker") }),
-      (_: any) => _.Course.name("Course").ref(true).properties({ code: S.OfStr, title: S.OfStr }).adjacencies({
-        enrollments: (a: any) => a.relation([_.Enrollment]).me("course") }),
-      (_: any) => _.Term.name("Term").ref(true).properties({
-        code: S.OfStr,
-        starts: S.OfStr, // ISO 8601 dates, e.g. '2026-09-01'
-        ends: S.OfStr,
-      }).adjacencies({ enrollments: (a: any) => a.relation([_.Enrollment]).me("term") }),
-      (_: any) => _.Room.name("Room").ref(true).properties({ building: S.OfStr, number: S.OfStr }).adjacencies({
-        bookings: (a: any) => a.relation([_.Booking]).me("room") }),
-     // Three links: each entry is one student taking one course in one term.
-      (_: any) => _.Enrollment.name("Enrollment").links([
-        (t: any) => t.name("student"),
-        (t: any) => t.name("course"),
-        (t: any) => t.name("term"),
-      ]).properties({
-        credits: S.OfInt,
-        score: S.OfFloat,
-        audit: S.OfBool,
-      }).uniques(["score", "audit", "credits"]), // (student, course, term) determine the rest
-     // Both Student and Staff can book rooms, so the 'booker' link is filled by more than one schema.
-      (_: any) => _.Booking.name("Booking").links([
-        (t: any) => t.name("booker"),
-        (t: any) => t.name("room"),
-      ]).properties({ starts: S.OfStr }), // ISO 8601 date-time, e.g. '2026-09-14T09:00:00Z'
-    ])]))]);
-}
+// The university's schemas, each a global that this module declares with no store. `S.OfObject.Create(name, spec)`
+// names a schema at once, and its spec runs on its first use, so that a spec may link a schema declared after it.
+const Student: any = S.OfObject.Create("Student", (o: any) => o.ref(true).properties({ name: S.OfStr, student_id: S.OfStr }).adjacencies({
+  enrollments: (a: any) => a.relation([Enrollment]).me("student"),
+  bookings: (a: any) => a.relation([Booking]).me("booker"),
+}));
+const Staff: any = S.OfObject.Create("Staff", (o: any) => o.ref(true).properties({ name: S.OfStr, staff_id: S.OfStr }).adjacencies({
+  bookings: (a: any) => a.relation([Booking]).me("booker") }));
+const Course: any = S.OfObject.Create("Course", (o: any) => o.ref(true).properties({ code: S.OfStr, title: S.OfStr }).adjacencies({
+  enrollments: (a: any) => a.relation([Enrollment]).me("course") }));
+const Term: any = S.OfObject.Create("Term", (o: any) => o.ref(true).properties({
+  code: S.OfStr,
+  starts: S.OfStr, // ISO 8601 dates, e.g. '2026-09-01'
+  ends: S.OfStr,
+}).adjacencies({ enrollments: (a: any) => a.relation([Enrollment]).me("term") }));
+const Room: any = S.OfObject.Create("Room", (o: any) => o.ref(true).properties({ building: S.OfStr, number: S.OfStr }).adjacencies({
+  bookings: (a: any) => a.relation([Booking]).me("room") }));
+// Three links: each entry is one student taking one course in one term.
+const Enrollment: any = S.OfRelation.Create("Enrollment", (r: any) => r.links([
+  (t: any) => t.name("student"),
+  (t: any) => t.name("course"),
+  (t: any) => t.name("term"),
+]).properties({
+  credits: S.OfInt,
+  score: S.OfFloat,
+  audit: S.OfBool,
+}).uniques(["score", "audit", "credits"])); // (student, course, term) determine the rest
+// Both Student and Staff can book rooms, so the 'booker' link is filled by more than one schema.
+const Booking: any = S.OfRelation.Create("Booking", (r: any) => r.links([
+  (t: any) => t.name("booker"),
+  (t: any) => t.name("room"),
+]).properties({ starts: S.OfStr })); // ISO 8601 date-time, e.g. '2026-09-14T09:00:00Z'
+const UNIVERSITY = [Student, Staff, Course, Term, Room, Enrollment, Booking];
 
 const store: any = new Builders.Store();
-store.transaction(install); // every write to a store is made within a transaction, all or nothing
-const [Student, Staff, Course, Term, Room, Enrollment, Booking] = ["Student", "Staff", "Course", "Term", "Room", "Enrollment",
-  "Booking"].map((name) => store.registered(name));
+store.register(...UNIVERSITY); // the store holds the global schemas that code registers with it
 
 for (const schema of [Student, Staff, Course, Term, Room, Enrollment, Booking]) {
   assert(schema.validate().length === 0, `${schema.name}: ${schema.validate()}`);

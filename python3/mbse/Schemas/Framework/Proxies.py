@@ -568,8 +568,7 @@ def _declaration(obj: Any) -> bool:
 
 def _global_name(obj: Any) -> str | None:
     """The name of the singleton `obj` is, or None where it is no singleton."""
-    obj = _durable(obj)
-    return object.__getattribute__(obj, "_global") if isinstance(obj, _ObjectData) else None
+    return object.__getattribute__(_durable(obj), "_global")
 
 
 def _owner_entries(target: Any) -> list[_Entry]:

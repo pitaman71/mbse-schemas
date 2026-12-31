@@ -1987,8 +1987,7 @@ class Store(Proxies.OfStore):
                 raise ValueError(f"singleton {name!r} is already registered")
             self._singletons[name] = Proxies._singleton_named(Proxies.OfObject.Data(self, schema, schema.name), name)
             written[name] = 0
-        specs = object.__getattribute__(declared, "_specs")
-        pending = [] if specs is None else specs.pending[written[name]:]
+        pending = object.__getattribute__(declared, "_specs").pending[written[name]:]  # Create attaches one at least
         if not pending:
             return
         written[name] += len(pending)  # a spec that raises is not written again

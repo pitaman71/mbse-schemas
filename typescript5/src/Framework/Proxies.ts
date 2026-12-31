@@ -681,8 +681,7 @@ export function _declaration(obj: unknown): boolean {
 
 /** The name of the singleton `obj` is, or null where it is no singleton. */
 export function _global_name(obj: unknown): string | null {
-  const inner = innerOf(obj);
-  return inner instanceof _ObjectData ? inner._global : null;
+  return (innerOf(obj) as _ObjectData)._global;
 }
 
 /** The entries that own a proxy, through its schema's adjacencies marked `owner()`. */

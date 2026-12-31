@@ -241,6 +241,8 @@ export function implied(store: any, pathPlain: unknown): any {
   if (singleton === Plain.ROOT) throw new LookupError("names a schema object the store does not hold");
   const schemas = ([...store._schemas] as [string, any][]).filter(([, schema]) => schema instanceof S.OfObject.Data);
   let current = schemas.find(([, schema]) => schema.singleton === singleton)?.[1];
+  const held = (store as { _singletons?: ReadonlyMap<string, unknown> })._singletons?.get(singleton);
+  if (current === undefined && held !== undefined) current = Proxies._innerOf(held)._schema; // a singleton Create gave (CAP-349)
   if (current === undefined) throw new LookupError(`starts from ${repr(singleton)}, which no schema declares a singleton`);
   for (const [i, o] of steps) {
     const adjacency = current.adjacencies.get(i);

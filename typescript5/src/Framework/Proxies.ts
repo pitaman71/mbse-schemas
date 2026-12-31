@@ -506,9 +506,8 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
         const link = [...relation.entry.links.keys()].find((other) => other !== adjacency.me) as string;
         const fillers = [...this._schemas.values()].filter((schema) => schema instanceof Schemas.OfObject.Data
           && schema.fills(relation, link)) as ObjectSchema[];
-        if (fillers.length === 1 && fillers[0]!.singleton !== null) {
-          possible.push([adjacency, link, this._singleton_of(fillers[0]!.singleton)]);
-        }
+        const singletons = fillers.flatMap((filler) => this._singletons_of(filler));
+        if (fillers.length === 1 && singletons.length === 1) possible.push([adjacency, link, singletons[0]]);
       }
       const names = owners.map((a) => repr(a.name || (a.relation as RelationSchema).name)).join(", ");
       if (possible.length !== 1) {
@@ -558,15 +557,21 @@ export abstract class OfStore extends Stores.Catalog implements Visitors.OfStore
     super._register(schema);
     if (globalName !== null) {
       const name = schema.name as string;
-      this._singletons.set(globalName, makeObjectData(this, schema as ObjectSchema, name));
+      this._singletons.set(globalName, singletonNamed(makeObjectData(this, schema as ObjectSchema, name), globalName));
     }
   }
 
   /** A registered schema declared a singleton after it was registered: its instance, created with the declaration. */
   _declared(schema: any): void {
     if (schema instanceof Schemas.OfObject.Data && schema.singleton !== null && !this._singletons.has(schema.singleton)) {
-      this._singletons.set(schema.singleton, makeObjectData(this, schema as ObjectSchema, schema.name as string));
+      this._singletons.set(schema.singleton,
+        singletonNamed(makeObjectData(this, schema as ObjectSchema, schema.name as string), schema.singleton));
     }
+  }
+
+  /** The durable singletons the store holds of `schema`, in the order it came to hold them (PRI-001). */
+  _singletons_of(schema: unknown): unknown[] {
+    return [...this._singletons.values()].filter((found) => (innerOf(found) as _ObjectData)._schema === schema);
   }
 
   /** A builder of an object of the schema registered as `name`; for a value object, union, intersection or container
@@ -650,7 +655,28 @@ export function _counted(target: unknown): boolean {
 
 /** Whether an object of `schema` is counted: neither a singleton nor owned. */
 export function _counted_schema(schema: ObjectSchema): boolean {
-  return schema.singleton === null && ownerAdjacencies(schema).length === 0;
+  return !_has_singletons(schema) && ownerAdjacencies(schema).length === 0;
+}
+
+/** The schemas of the singletons `Create` gave, process-wide, other than schemas ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). */
+export const _SINGLETON_SCHEMAS: unknown[] = [];
+
+/** Whether `schema`'s objects are its singletons: it declares one (`singleton`), or `Create` gave one of it. Such a
+ * schema's objects are its singletons alone. */
+export function _has_singletons(schema: unknown): boolean {
+  return ((schema as { singleton?: string | null }).singleton ?? null) !== null || _SINGLETON_SCHEMAS.includes(schema);
+}
+
+/** `singleton`, a durable object, marked as the singleton that `name` names. */
+function singletonNamed(singleton: unknown, name: string): any {
+  (innerOf(singleton) as _ObjectData)._global = name;
+  return singleton;
+}
+
+/** The name of the singleton `obj` is, or null where it is no singleton. */
+export function _global_name(obj: unknown): string | null {
+  const inner = innerOf(obj);
+  return inner instanceof _ObjectData ? inner._global : null;
 }
 
 /** The entries that own a proxy, through its schema's adjacencies marked `owner()`. */
@@ -2329,7 +2355,10 @@ class _ObjectData extends Shelled {
     return valuesOf(this);
   }
 
-  constructor(readonly _store: OfStore, readonly _schema: ObjectSchema, readonly _schemaName: string) {
+  /** The name of the singleton it is, if it is one (CAP-349). */
+  _global: string | null = null;
+
+  constructor(public _store: OfStore, readonly _schema: ObjectSchema, readonly _schemaName: string) {
     super();
   }
 
@@ -3585,6 +3614,10 @@ class _ObjectBuilder extends Shelled {
       throw new ValueError(`${method}() would make a second ${repr(this._schemaName)}; its one instance is `
         + `store.singleton(${repr(this._schema.singleton)})`);
     }
+    if (_has_singletons(this._schema)) {
+      throw new ValueError(`${method}() would make a ${repr(this._schemaName)} that is not one of its singletons: give `
+        + "one by Create");
+    }
   }
 
   /** Writes the builder into `target`. Every value object it holds, its entries' too, is staged before any is placed. */
@@ -3687,7 +3720,7 @@ export { shell as _shell, Shelled as _Shelled, Dunders as _Dunders, makeEmpty as
   makeProperties as _makeProperties, innerOf as _innerOf, storeOf as _store_of, linking as _linking,
   addEntry as _add_entry, sameStore as _same_store, discard as _discard, makeEntry as _make_entry, tablesOf as _entries_of, single as _single, noteMissed as _note_missed, missed as _missed,
   built as _built, finalized as _finalized, ownerEntries as _owner_entries, ownedLinks as _owned_links, ownerAdjacencies as _owner_adjacencies,
-  keyNames as _key_names, makeObjectData as _makeObjectData, linkKey as _link_key, table as _table, read as _read, isEnd as _end,
+  keyNames as _key_names, makeObjectData as _makeObjectData, singletonNamed as _singleton_named, linkKey as _link_key, table as _table, read as _read, isEnd as _end,
   shownParts as _shown_parts, isContaining as _isContaining,
   standalone as _standalone };
 

@@ -70,8 +70,9 @@ def _steps(obj: Any) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]:
     steps, current, seen = [], obj, set()
     while True:
         schema = object.__getattribute__(current, "_schema")
-        if schema.singleton is not None:
-            return schema.singleton, steps[::-1]
+        name = Proxies._global_name(current)
+        if name is not None:
+            return name, steps[::-1]
         if not _owner_adjacency(schema):  # only the object asked about: nothing is owned by a counted object (47)
             raise LookupError(f"a {object.__getattribute__(current, '_schema_name')!r} is counted: it has no path")
         if id(current) in seen:

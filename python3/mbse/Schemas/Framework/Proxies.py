@@ -397,8 +397,9 @@ class OfStore(Stores.Catalog):
                 link = next(other for other in adjacency.relation.entry.links if other != adjacency.me)
                 fillers = [schema for schema in self._schemas.values()
                            if isinstance(schema, ObjectSchema) and schema.fills(adjacency.relation, link)]
-                if len(fillers) == 1 and fillers[0].singleton is not None:
-                    possible.append((adjacency, link, self._singleton_of(fillers[0].singleton)))
+                singletons = [found for filler in fillers for found in self._singletons_of(filler)]
+                if len(fillers) == 1 and len(singletons) == 1:
+                    possible.append((adjacency, link, singletons[0]))
             names = ", ".join(repr(a.name or a.relation.name) for a in owners)
             if len(possible) != 1:
                 raise ValueError(f"a {target._schema_name!r} needs an owner through {names}: give it one, since "
@@ -439,13 +440,17 @@ class OfStore(Stores.Catalog):
             raise ValueError(f"singleton {global_name!r} is already registered")
         super()._register(schema)
         if global_name is not None:
-            self._singletons[global_name] = _ObjectData(self, schema, schema.name)
+            self._singletons[global_name] = _singleton_named(_ObjectData(self, schema, schema.name), global_name)
 
     def _declared(self, schema: Any) -> None:
         """A registered schema declared a singleton after it was registered: its instance, created with the
         declaration."""
         if isinstance(schema, ObjectSchema) and schema.singleton is not None and schema.singleton not in self._singletons:
-            self._singletons[schema.singleton] = _ObjectData(self, schema, schema.name)
+            self._singletons[schema.singleton] = _singleton_named(_ObjectData(self, schema, schema.name), schema.singleton)
+
+    def _singletons_of(self, schema: Any) -> list[Any]:
+        """The durable singletons the store holds of `schema`, in the order it came to hold them (PRI-001)."""
+        return [found for found in self._singletons.values() if object.__getattribute__(found, "_schema") is schema]
 
     def builder(self, name: str, instance: Any = None) -> Any:
         """A builder of an object of the schema registered as `name`; for a value object, union, intersection or
@@ -527,7 +532,29 @@ def _counted(target: Any) -> bool:
 
 def _counted_schema(schema: ObjectSchema) -> bool:
     """Whether an object of `schema` is counted: neither a singleton nor owned."""
-    return schema.singleton is None and not _owner_adjacencies(schema)
+    return not _has_singletons(schema) and not _owner_adjacencies(schema)
+
+
+_SINGLETON_SCHEMAS: list[Any] = []
+"""The schemas of the singletons `Create` gave, process-wide, other than schemas ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design))."""
+
+
+def _has_singletons(schema: Any) -> bool:
+    """Whether `schema`'s objects are its singletons: it declares one (`singleton`), or `Create` gave one of it. Such a
+    schema's objects are its singletons alone."""
+    return getattr(schema, "singleton", None) is not None or any(s is schema for s in _SINGLETON_SCHEMAS)
+
+
+def _singleton_named(singleton: Any, name: str) -> Any:
+    """`singleton`, a durable object, marked as the singleton that `name` names."""
+    object.__setattr__(singleton, "_global", name)
+    return singleton
+
+
+def _global_name(obj: Any) -> str | None:
+    """The name of the singleton `obj` is, or None where it is no singleton."""
+    obj = _durable(obj)
+    return object.__getattribute__(obj, "_global") if isinstance(obj, _ObjectData) else None
 
 
 def _owner_entries(target: Any) -> list[_Entry]:
@@ -1878,10 +1905,12 @@ class _ObjectData(_Lived):
     its proposals and which lives only within it (`_life`, CAP-315)."""
 
     __slots__ = ("_store", "_schema", "_schema_name", "_serial", "_own_values", "_adjacent",
-                 "_durable", "_life", "__weakref__")
+                 "_durable", "_life", "_global", "_specs", "__weakref__")
 
     def __init__(self, store: OfStore, schema: ObjectSchema, schema_name: str):
         object.__setattr__(self, "_durable", None)
+        object.__setattr__(self, "_global", None)  # the name of the singleton it is, if it is one (CAP-349)
+        object.__setattr__(self, "_specs", None)  # the specs `Create` and `Update` attached to it, not yet written
         object.__setattr__(self, "_life", None)
         object.__setattr__(self, "_serial", next(_SERIALS))  # tells it apart in memory; never written
         object.__setattr__(self, "_adjacent", {})
@@ -2954,6 +2983,9 @@ class _ObjectBuilder(_Unassignable):
         if self._schema.singleton is not None:
             raise ValueError(f"{method}() would make a second {self._schema_name!r}; its one instance is "
                              f"store.singleton({self._schema.singleton!r})")
+        if _has_singletons(self._schema):
+            raise ValueError(f"{method}() would make a {self._schema_name!r} that is not one of its singletons: give "
+                             "one by Create")
 
     def _write(self, target: _ObjectData, rewritten: dict[int, _Entry] | None = None) -> _ObjectData:
         """Writes the builder into `target`. Every value object it holds, its entries' too, is staged before any is

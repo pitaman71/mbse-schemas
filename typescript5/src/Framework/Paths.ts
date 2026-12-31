@@ -82,7 +82,8 @@ function stepsOf(obj: unknown): [string, Step[]] {
   for (;;) {
     const state = Proxies._innerOf(current);
     const schema = state._schema as S.OfObject.Data;
-    if (schema.singleton !== null) return [schema.singleton, steps.reverse()];
+    const name = Proxies._global_name(current);
+    if (name !== null) return [name, steps.reverse()];
     if (!hasOwnerAdjacency(schema)) { // only the object asked about: nothing is owned by a counted object (47)
       throw new LookupError(`a ${repr(state._schemaName)} is counted: it has no path`);
     }

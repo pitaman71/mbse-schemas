@@ -2613,10 +2613,14 @@ export class Store extends Proxies.OfStore {
    * (`Schemas._ready`). A name that the store registers for another schema is refused, as the store refuses it, before
    * anything is held, as is anything given that is not a schema. A schema that several stores hold records the last as
    * the store that holds it. */
-  register(...schemas: unknown[]): void {
+  register(...given: unknown[]): void {
+    const singletons = given.filter((one) => Proxies._global_name(Proxies._deref(one)) !== null) // Create gave (CAP-349)
+      .map((one) => Proxies._durable(Proxies._deref(one)));
+    const schemas = [...given.filter((one) => Proxies._global_name(Proxies._deref(one)) === null),
+      ...singletons.map((singleton) => Proxies._innerOf(singleton)._schema)];
     const reached = schemas.map((schema) => Proxies._deref(schema)).reverse();
-    for (const given of reached) {
-      if (builderFor(given) === null) throw new TypeError(`store.register takes schemas, not ${repr(given)}`);
+    for (const one of reached) {
+      if (builderFor(one) === null) throw new TypeError(`store.register takes schemas and singletons, not ${repr(one)}`);
     }
     S._ready(...[...reached].reverse());
     const found: unknown[] = [];
@@ -2633,6 +2637,42 @@ export class Store extends Proxies.OfStore {
     this._expression(() => {
       for (const data of found) this._hold(data);
     });
+    for (const singleton of singletons) this._holdSingleton(singleton);
+  }
+
+  /** Holds `singleton`, a singleton `Create` gave, under its name, and writes into it what the specs attached to it
+   * build, in the order attached, each through a builder of it, writable or read-only, within the transaction open, or
+   * within one of its own where none is open ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). A singleton that several stores hold is one object, which
+   * records the last as the store that holds it. A name the store holds for another object is refused, as is a
+   * singleton whose schema is not a reference object schema. */
+  _holdSingleton(singleton: unknown): void {
+    const state = Proxies._innerOf(singleton);
+    const name = state._global as string;
+    const schema = state._schema;
+    if (!schema.ref) {
+      throw new TypeError(`${repr(name)} is a singleton of ${repr(schema.name)}, a value object schema: a singleton's `
+        + "schema must be a reference object schema");
+    }
+    const held = this._singletons.get(name);
+    if (held !== undefined && held !== singleton) throw new ValueError(`singleton ${repr(name)} is already registered`);
+    state._store = this;
+    (this._singletons as Map<string, unknown>).set(name, singleton);
+    const specs = S._takeSpecs(state);
+    if (specs.length === 0) return;
+    const write = (): void => {
+      const target = this.singleton(name);
+      for (const [spec, writable] of specs) {
+        if (writable) {
+          const builder = this.builder(schema.name, target);
+          spec(builder);
+          builder.update();
+        } else {
+          spec(target); // a data instance: a read-only visitor, whose writes are skipped (CAP-346)
+        }
+      }
+    };
+    if (this._life === null) this.transaction(write);
+    else write();
   }
 
   /** The store's owned objects by their paths (object identity 26 in [CAP-119: owned objects found by path](mbse:mbse-basis/docs/capabilities/CAP-119.md#decided)): `store.Instances.<a
@@ -3175,9 +3215,9 @@ function globals(builderClass: BuilderClass): { Create: (name: string, spec: (bu
   Update: (schema: any, spec: (builder: any) => unknown) => any } {
   const kind = builderClass as unknown as typeof Builder;
   /** The schema that `name` names, created now with that name where no schema has it yet, and `spec` attached to it to
-   * define it; the one `Create` gave before for `name`, with `spec` skipped, where one has it: a declaration that names an
-   * existing singleton reuses it, and its writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#decided)). A name given to another
-   * kind of schema is refused. */
+   * define it; the one `Create` gave before for `name`, where one has it, with `spec` attached to be handed a read-only
+   * builder: a declaration that names an existing singleton reuses it, and its writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#decided)).
+   * A name given to another kind of schema, or to a singleton that is not a schema, is refused. */
   const Create = (name: string, spec: (builder: any) => unknown): any => {
     const found = S._declared(name);
     if (found === undefined) {
@@ -3187,9 +3227,9 @@ function globals(builderClass: BuilderClass): { Create: (name: string, spec: (bu
       return schema;
     }
     if (!(found instanceof kind._data)) {
-      throw new TypeError(`${repr(name)} names ${(builderFor(found) as unknown as typeof Builder)._noun} already: it `
-        + `cannot name ${kind._noun} too`);
+      throw new TypeError(`${repr(name)} names ${singletonNoun(found)} already: it cannot name ${kind._noun} too`);
     }
+    S._attach(builderClass as any, found, spec, false);
     return found;
   };
   /** `schema`, with `spec` attached to it, after those attached before, to write into it on its first use, as a builder
@@ -3201,6 +3241,46 @@ function globals(builderClass: BuilderClass): { Create: (name: string, spec: (bu
   };
   return { Create, Update };
 }
+
+/** What a singleton is, as a message names it: its kind of schema, or the schema of the object it is. */
+function singletonNoun(found: unknown): string {
+  const builder = builderFor(found) as unknown as typeof Builder | null;
+  return builder !== null ? builder._noun : `a ${repr(Proxies._innerOf(found)._schemaName)}`;
+}
+
+/** `schema.Create(name, spec)`: the singleton of `schema` that `name` names, a durable object that no store holds yet,
+ * created now where `Create` gave none for `name`, with `spec` attached to it; else the one it gave, with `spec`
+ * attached to be handed a read-only builder, whose writes are skipped. A name given to a schema, or to a singleton of
+ * another schema, is refused ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). */
+function createSingleton(schema: any, name: string, spec: (builder: any) => unknown): any {
+  const found = S._declared(name);
+  if (found === undefined) {
+    const singleton = Proxies._singleton_named(Proxies._makeObjectData(null as any, schema, schema.name), name);
+    S._declare(name, singleton);
+    if (!Proxies._SINGLETON_SCHEMAS.includes(schema)) Proxies._SINGLETON_SCHEMAS.push(schema);
+    S._attach(null, Proxies._innerOf(singleton), spec);
+    return singleton;
+  }
+  if (!Proxies._isObjectData(found) || Proxies._innerOf(found)._schema !== schema) {
+    throw new TypeError(`${repr(name)} names ${singletonNoun(found)} already: it cannot name a ${repr(schema.name)} too`);
+  }
+  S._attach(null, Proxies._innerOf(found), spec, false);
+  return found;
+}
+
+/** `schema.Update(singleton, spec)`: `singleton`, with `spec` attached to it, after those attached before, to write into
+ * it when a store registers it, as a builder given an existing object writes into that object. */
+function updateSingleton(schema: any, singleton: unknown, spec: (builder: any) => unknown): any {
+  const durable = Proxies._durable(Proxies._deref(singleton));
+  if (!Proxies._isObjectData(durable) || Proxies._global_name(durable) === null
+    || Proxies._innerOf(durable)._schema !== schema) {
+    throw new TypeError(`${repr(schema.name)}'s Update is given ${repr(singleton)}, which is not one of its singletons`);
+  }
+  S._attach(null, Proxies._innerOf(durable), spec);
+  return durable;
+}
+
+S._singletons_with(createSingleton, updateSingleton);
 
 // `Schemas.OfX.Create` and `Schemas.OfX.Update`, of each named kind of schema: a module declares a schema as a global.
 for (const [namespace, own] of [[S.OfObject, OfObject], [S.OfRelation, OfRelation], [S.OfUnion, OfUnion],

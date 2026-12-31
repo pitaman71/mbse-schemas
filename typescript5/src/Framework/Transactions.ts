@@ -1380,7 +1380,7 @@ function owning(store: any, pattern: any): Map<string, [string | null, string[]]
   let read: [string, any, Map<string, string | null>, Set<string>][] | null = null; // the entries, once read
   for (const [name, symbol] of pattern.symbols as Map<string, any>) {
     const schema = symbol.schema;
-    if (schema === null || Proxies._counted_schema(schema) || schema.singleton !== null || meta(store, schema)) continue;
+    if (schema === null || Proxies._counted_schema(schema) || Proxies._has_singletons(schema) || meta(store, schema)) continue;
     const owners = Proxies._owner_adjacencies(schema) as any[];
     const owned: [string | null, string[]][] = [];
     found.set(name, owned);
@@ -2367,13 +2367,13 @@ export abstract class Interpreter {
         continue;
       }
       const schema = symbol.schema;
-      if (cache && schema.singleton === null) { // it cannot know it holds every object of a schema: below
+      if (cache && !Proxies._has_singletons(schema)) { // it cannot know it holds every object of a schema: below
         halted!.push(...frames);
         return [];
       }
       const grown: Bound[] = [];
       for (const partial of frames) {
-        if (schema.singleton !== null) {
+        if (Proxies._has_singletons(schema)) {
           for (const target of this.candidates(schema)) grown.push(new Map([...partial, [name, target]]));
           continue;
         }
@@ -2763,7 +2763,7 @@ export class InMemory extends Interpreter {
 
   candidates(schema: any): any[] {
     const store = this.store;
-    if (schema.singleton !== null) return [store._singleton_of(schema.singleton)];
+    if (Proxies._has_singletons(schema)) return store._singletons_of(schema);
     if (!meta(store, schema)) return [...store.extent(store.name_of(schema))].map((found) => Proxies._durable(found));
     return [...store._objects].filter((held) => !store.framework(held) && reader(store, held).as_schema() === schema);
   }

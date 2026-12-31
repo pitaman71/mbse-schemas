@@ -598,6 +598,20 @@ class ObjectData {
     this.refines = fields.refines ?? null;
   }
 
+  /** The singleton of this schema that `name` names, created now, with no store and no transaction open, where no
+   * singleton has that name yet, and `spec` attached to it; the one `Create` gave before for `name` where one has it,
+   * with `spec` attached to be handed a read-only builder, whose writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). A
+   * store holds it once code registers it (`store.register`), which writes what its specs build. */
+  Create(name: string, spec: (builder: any) => unknown): any {
+    return singletons[0](this, name, spec);
+  }
+
+  /** `singleton`, a singleton of this schema, with `spec` attached to it, after those attached before, to write into it
+   * when a store registers it. */
+  Update(singleton: unknown, spec: (builder: any) => unknown): any {
+    return singletons[1](this, singleton, spec);
+  }
+
   /** Whether an object of this schema may fill `link` of `relation`: an adjacency, named or anonymous, says so. */
   fills(relation: unknown, link: string): boolean {
     return [...this.adjacencies.values(), ...this.anonymous].some((a) => a.relation === relation && a.me === link);
@@ -1417,14 +1431,14 @@ export function _defined(schema: unknown): boolean {
 const DECLARED = new Map<string, unknown>();
 
 /** A builder class, as a schema's specs use one: given a schema, it writes into it. */
-type Writer = new (original: unknown) => { update(): unknown };
+type Writer = new (original: unknown, writable: boolean) => { update(): unknown };
 
 /** A schema's own specs, which `Create` and `Update` attached to it and no first use has run yet, in the order attached,
  * each with the builder class that writes it; and whether they are running, so that a first use within one of them
  * runs none of them again. A schema holds it under `SPECS`, a property that is neither enumerable nor a string: it is
  * neither compared, printed, copied by a builder nor serialized. */
 interface Specs {
-  pending: [Writer, (builder: any) => unknown][];
+  pending: [Writer | null, (builder: any) => unknown, boolean][]; // each spec's builder, and whether it is writable
   running: boolean;
 }
 
@@ -1451,14 +1465,32 @@ export function _declare(name: string, schema: unknown): void {
   DECLARED.set(name, schema);
 }
 
-/** Attaches `spec` to `schema`, after the specs attached to it before: its first use hands it a builder of class
- * `builder` over `schema`, then writes back (`ready`). */
-export function _attach(builder: Writer, schema: unknown, spec: (builder: any) => unknown): void {
+/** Attaches `spec` to `schema`, a schema or another singleton, after the specs attached to it before: its first use
+ * hands it a builder of class `builder` over `schema`, writable or read-only, then writes back (`ready`). */
+export function _attach(builder: Writer | null, schema: unknown, spec: (builder: any) => unknown, writable = true): void {
   const held = schema as { [SPECS]?: Specs };
   if (held[SPECS] === undefined) {
     Object.defineProperty(held, SPECS, { value: { pending: [], running: false }, configurable: true, writable: true });
   }
-  held[SPECS]!.pending.push([builder, spec]);
+  held[SPECS]!.pending.push([builder, spec, writable]);
+}
+
+/** The specs attached to `holder` and not yet written, each with whether its builder is writable, taken off it. */
+export function _takeSpecs(holder: unknown): [(builder: any) => unknown, boolean][] {
+  const specs = (Object(holder) as { [SPECS]?: Specs })[SPECS];
+  if (specs === undefined) return [];
+  delete (holder as { [SPECS]?: Specs })[SPECS];
+  return specs.pending.map(([, spec, writable]) => [spec, writable]);
+}
+
+/** `Create` and `Update` of a singleton of an object schema, which `Builders` installs (`_singletons_with`), since this
+ * module does not import it at run time. */
+let singletons: [(schema: unknown, name: string, spec: (builder: any) => unknown) => any,
+  (schema: unknown, singleton: unknown, spec: (builder: any) => unknown) => any];
+
+/** Installs `create` and `update`, which `OfObject.Data.Create` and `OfObject.Data.Update` call. */
+export function _singletons_with(create: typeof singletons[0], update: typeof singletons[1]): void {
+  singletons = [create, update];
 }
 
 /** Runs, before a first use reads them, the specs attached to each schema given, then, transitively, to each schema
@@ -1489,10 +1521,10 @@ function run(schema: unknown): void {
   specs.running = true;
   try {
     while (specs.pending.length > 0) {
-      const [builderClass, spec] = specs.pending.shift()!;
-      const builder = new builderClass(schema);
+      const [builderClass, spec, writable] = specs.pending.shift()!;
+      const builder = new builderClass!(schema, writable);
       spec(builder);
-      builder.update();
+      if (writable) builder.update(); // a read-only builder skips every write: nothing to write back
     }
     delete (schema as { [SPECS]?: Specs })[SPECS]; // none left: the schema is as it would be had it been built at once
   } finally {

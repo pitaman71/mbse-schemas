@@ -1243,7 +1243,7 @@ def _owning(store: Any, pattern: Any) -> dict[str, list[tuple[str | None, list[s
     read: list[tuple[str, Any, dict[str, str | None], set[str]]] | None = None  # the entries, once read
     for name, symbol in pattern.symbols.items():
         schema = symbol.schema
-        if schema is None or Proxies._counted_schema(schema) or schema.singleton is not None or _meta(store, schema):
+        if schema is None or Proxies._counted_schema(schema) or Proxies._has_singletons(schema) or _meta(store, schema):
             continue
         owners = Proxies._owner_adjacencies(schema)
         found = owning[name] = []
@@ -2140,12 +2140,12 @@ class Interpreter(abc.ABC):
                 frames = [] if target is None else [{**partial, name: target} for partial in frames]
                 continue
             schema = symbol.schema
-            if cache and schema.singleton is None:  # it cannot know it holds every object of a schema: below
+            if cache and not Proxies._has_singletons(schema):  # it cannot know it holds every object of a schema: below
                 halted += frames
                 return []
             grown = []
             for partial in frames:
-                if schema.singleton is not None:
+                if Proxies._has_singletons(schema):
                     grown += [{**partial, name: target} for target in self.candidates(schema)]
                     continue
                 if upsert and Proxies._counted_schema(schema) and not _meta(store, schema):  # found only by what made it (102)
@@ -2504,8 +2504,8 @@ class InMemory(Interpreter):
 
     def candidates(self, schema: Any) -> list[Any]:
         store = self.store
-        if schema.singleton is not None:
-            return [store._singleton_of(schema.singleton)]
+        if Proxies._has_singletons(schema):
+            return store._singletons_of(schema)
         if not _meta(store, schema):
             return [Proxies._durable(found) for found in store.extent(store.name_of(schema))]
         return [held for held in store._objects.values()

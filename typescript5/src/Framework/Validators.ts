@@ -44,7 +44,7 @@ import * as Builders from "./Builders.js";
 import * as Contexts from "./Contexts.js";
 import { NotImplementedError } from "./Errors.js";
 import { schemaTypeName } from "./Plain.js";
-import { _admits, _innerOf, _internals, _is_parameter, _key_of, _link_key, _parameter_in, _readied, _refines,
+import { _admits, _has_singletons, _innerOf, _internals, _is_parameter, _key_of, _link_key, _parameter_in, _readied, _refines,
   scalarKey } from "./Proxies.js";
 import * as Reachable from "./Reachable.js";
 import * as References from "./References.js";
@@ -205,7 +205,7 @@ function filling(relation: Schemas.OfRelation.Data, name: string, schema: Schema
  * 47 in [CAP-118: singletons, owned and counted objects](mbse:mbse-basis/docs/capabilities/CAP-118.md#decided)). */
 function countedOwners(store: Visitors.OfStore, schema: Schemas.OfObject.Data): string[] {
   const adjacencies = [...schema.adjacencies.values(), ...schema.anonymous];
-  if (schema.singleton !== null || adjacencies.some((a) => a.owner)) return [];
+  if (_has_singletons(schema) || adjacencies.some((a) => a.owner)) return [];
   const problems: string[] = [];
   for (const adjacency of adjacencies) {
     for (const name of store.names()) {

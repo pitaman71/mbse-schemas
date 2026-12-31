@@ -506,6 +506,18 @@ class _ObjectData:
     anonymous: list[_AdjacencyData] = field(default_factory=list)  # the links it may fill with no member
     refines: Any = None  # the object schema it refines, whose members it inherits, or None
 
+    def Create(self, name: str, spec: Any) -> Any:
+        """The singleton of this schema that `name` names, created now, with no store and no transaction open, where no
+        singleton has that name yet, and `spec` attached to it; the one `Create` gave before for `name` where one has
+        it, with `spec` attached to be handed a read-only builder, whose writes are skipped ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md#design)). A
+        store holds it once code registers it (`store.register`), which writes what its specs build."""
+        return _singletons[0](self, name, spec)
+
+    def Update(self, singleton: Any, spec: Any) -> Any:
+        """`singleton`, a singleton of this schema, with `spec` attached to it, after those attached before, to write
+        into it when a store registers it."""
+        return _singletons[1](self, singleton, spec)
+
     def fills(self, relation: Any, link: str) -> bool:
         """Whether an object of this schema may fill `link` of `relation`: an adjacency, named or anonymous, says so."""
         return any(a.relation is relation and a.me == link for a in (*self.adjacencies.values(), *self.anonymous))
@@ -1117,7 +1129,7 @@ class _Specs:
     __slots__ = ("pending", "running")
 
     def __init__(self) -> None:
-        self.pending: list[tuple[type, Callable[[Any], Any]]] = []
+        self.pending: list[tuple[Any, Callable[[Any], Any], bool]] = []  # each spec's builder, and whether it is writable
         self.running = False
 
 
@@ -1125,6 +1137,16 @@ _linked: Callable[[Any], Iterable[Any]]
 """The schema objects a schema object links, in declaration order (PRI-001), as `Builders.Store.register` walks them:
 `Builders`' own reckoning, which importing the package installs (`_reach_with`), since this module does not import
 `Builders`."""
+
+
+_singletons: list[Callable[..., Any]] = []
+"""`Create` and `Update` of a singleton of an object schema, which `Proxies` installs (`_singletons_with`), since this
+module does not import it."""
+
+
+def _singletons_with(create: Callable[..., Any], update: Callable[..., Any]) -> None:
+    """Installs `create` and `update`, which `OfObject.Data.Create` and `OfObject.Data.Update` call."""
+    _singletons[:] = [create, update]
 
 
 def _reach_with(linked: Callable[[Any], Iterable[Any]]) -> None:
@@ -1143,13 +1165,14 @@ def _declare(name: str, schema: Any) -> None:
     _DECLARED[name] = schema
 
 
-def _attach(builder: type, schema: Any, spec: Callable[[Any], Any]) -> None:
-    """Attaches `spec` to `schema`, after the specs attached to it before: its first use hands it a builder of class
-    `builder` over `schema`, then writes back (`_ready`)."""
-    specs = schema.__dict__.get("_specs")
+def _attach(builder: Any, schema: Any, spec: Callable[[Any], Any], writable: bool = True) -> None:
+    """Attaches `spec` to `schema`, a schema or another singleton, after the specs attached to it before: its first use
+    hands it a builder of class `builder` over `schema`, writable or read-only, then writes back (`_ready`)."""
+    specs = getattr(schema, "_specs", None)
     if specs is None:
-        specs = schema.__dict__["_specs"] = _Specs()
-    specs.pending.append((builder, spec))
+        specs = _Specs()
+        object.__setattr__(schema, "_specs", specs)
+    specs.pending.append((builder, spec, writable))
 
 
 def _ready(*schemas: Any) -> None:
@@ -1180,10 +1203,11 @@ def _run(schema: Any) -> None:
     specs.running = True
     try:
         while specs.pending:
-            builder_class, spec = specs.pending.pop(0)
-            builder = builder_class(schema)
+            builder_class, spec, writable = specs.pending.pop(0)
+            builder = builder_class(schema, writable)
             spec(builder)
-            builder.update()
+            if writable:  # a read-only builder skips every write: nothing to write back
+                builder.update()
         del schema.__dict__["_specs"]  # none left: the schema is as it would be had it been built at once
     finally:
         specs.running = False

@@ -193,7 +193,7 @@ def _counted_owners(store: Visitors.OfStore, schema: Schemas.OfObject.Data) -> l
     schema whose adjacency marked `owner()` is the other end: nothing is owned by a counted object (object identity
     47 in [CAP-118: singletons, owned and counted objects](mbse:mbse-basis/docs/capabilities/CAP-118.md#decided))."""
     adjacencies = (*schema.adjacencies.values(), *schema.anonymous)
-    if schema.singleton is not None or any(a.owner for a in adjacencies):
+    if Proxies._has_singletons(schema) or any(a.owner for a in adjacencies):
         return []
     problems = []
     for adjacency in adjacencies:

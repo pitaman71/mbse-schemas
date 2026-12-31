@@ -161,6 +161,8 @@ def implied(store: Any, path_plain: Any) -> Any:
         raise LookupError("names a schema object the store does not hold")
     schemas = [(name, schema) for name, schema in store._schemas.items() if isinstance(schema, S.OfObject.Data)]
     current = next((schema for _, schema in schemas if schema.singleton == singleton), None)
+    if current is None and singleton in getattr(store, "_singletons", {}):  # a singleton Create gave (CAP-349)
+        current = object.__getattribute__(store._singletons[singleton], "_schema")
     if current is None:
         raise LookupError(f"starts from {singleton!r}, which no schema declares a singleton")
     for i, o, _ in steps:

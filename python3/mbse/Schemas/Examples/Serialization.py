@@ -5,62 +5,51 @@
 import json
 import math
 
-from mbse.Schemas.Framework import Builders, Schemas, Plain, Validators
+from mbse.Schemas.Framework import Builders, Plain, Schemas as S, Validators
 from mbse.Schemas.Framework.Errors import DecodeError
 from mbse.Schemas.Examples._support import entries, members, raises, schema_names
 
 
 # --- Schemas ---
 
-
-def install(txn):
-    """The price list's schemas, defined in the store a transaction writes (`store.transaction(install)`), each found by
-    its name, else made."""
-    S = txn.Schemas  # the store's own schemas, by name
-    return txn.uid('examples.serialization/1').mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({
-            'Sample': S.OfObject, 'Currency': S.OfObject, 'Product': S.OfObject, 'Money': S.OfObject,
-            'Prices': S.OfRelation, 'Denomination': S.OfRelation,
-        })
-        .spec([
-            lambda _: _.Sample.name('Sample').ref(True).properties({
-                'label': S.OfStr,
-                'payload': S.OfBytes,
-                'count': S.OfInt,
-                'ratio': S.OfFloat,
-                'flag': S.OfBool,
-            }),
-            # Registered names are strings and need not be identifiers: a dotted name is a path from the store.
-            lambda _: _.Currency.name('iso4217.Currency').ref(True).properties({
-                'code': S.OfStr,  # ISO 4217 alpha, e.g. 'JPY'
-                'numeric': S.OfStr,  # ISO 4217 numeric, e.g. '392'; keeps zeros
-                'minor_units': S.OfInt,  # 0 for JPY, 2 for EUR, 3 for BHD
-            }).adjacencies({'amounts': lambda a: a.relation([_.Denomination]).me('currency')}),
-            lambda _: _.Product.name('Product').ref(True).properties({'sku': S.OfStr}).adjacencies({
-                'prices': lambda a: a.relation([_.Prices]).me('product')}),
-            lambda _: _.Money.name('Money').ref(True).properties({
-                'amount': S.OfInt,  # in minor units
-            }).adjacencies({
-                'products': lambda a: a.relation([_.Prices]).me('price'),
-                'currency': lambda a: a.relation([_.Denomination]).me('money'),
-            }),
-            # product -> [currency] -> money
-            lambda _: _.Prices.name('Prices').links([
-                lambda t: t.name('product'),
-                lambda t: t.name('price'),
-            ]).properties({'currency': S.OfStr}).uniques('price'),
-            # Which currency a money amount is in.
-            lambda _: _.Denomination.name('Denomination').links([
-                lambda t: t.name('money'),
-                lambda t: t.name('currency'),
-            ]).uniques('currency'),
-        ])]))])
+# The price list's schemas, each a global that this module declares with no store. `S.OfObject.Create(name, spec)`
+# names a schema at once, and its spec runs on its first use, so that a spec may link a schema declared after it.
+Sample = S.OfObject.Create('Sample', lambda o: o.ref(True).properties({
+    'label': S.OfStr,
+    'payload': S.OfBytes,
+    'count': S.OfInt,
+    'ratio': S.OfFloat,
+    'flag': S.OfBool,
+}))
+# Registered names are strings and need not be identifiers: a dotted name is a path from the store.
+Currency = S.OfObject.Create('iso4217.Currency', lambda o: o.ref(True).properties({
+    'code': S.OfStr,  # ISO 4217 alpha, e.g. 'JPY'
+    'numeric': S.OfStr,  # ISO 4217 numeric, e.g. '392'; keeps zeros
+    'minor_units': S.OfInt,  # 0 for JPY, 2 for EUR, 3 for BHD
+}).adjacencies({'amounts': lambda a: a.relation([Denomination]).me('currency')}))
+Product = S.OfObject.Create('Product', lambda o: o.ref(True).properties({'sku': S.OfStr}).adjacencies({
+    'prices': lambda a: a.relation([Prices]).me('product')}))
+Money = S.OfObject.Create('Money', lambda o: o.ref(True).properties({
+    'amount': S.OfInt,  # in minor units
+}).adjacencies({
+    'products': lambda a: a.relation([Prices]).me('price'),
+    'currency': lambda a: a.relation([Denomination]).me('money'),
+}))
+# product -> [currency] -> money
+Prices = S.OfRelation.Create('Prices', lambda r: r.links([
+    lambda t: t.name('product'),
+    lambda t: t.name('price'),
+]).properties({'currency': S.OfStr}).uniques('price'))
+# Which currency a money amount is in.
+Denomination = S.OfRelation.Create('Denomination', lambda r: r.links([
+    lambda t: t.name('money'),
+    lambda t: t.name('currency'),
+]).uniques('currency'))
+PRICE_LIST = (Sample, Currency, Product, Money, Prices, Denomination)
 
 
 store = Builders.Store()
-store.transaction(install)  # every write to a store is made within a transaction, all or nothing
-Sample, Currency, Product, Money, Prices, Denomination = (store.registered(name) for name in (
-    'Sample', 'iso4217.Currency', 'Product', 'Money', 'Prices', 'Denomination'))
+store.register(*PRICE_LIST)  # the store holds the global schemas that code registers with it
 
 for schema in [Sample, Currency, Product, Money, Prices, Denomination]:
     assert schema.validate() == [], (schema.name, schema.validate())
@@ -111,7 +100,7 @@ with store.transaction():
     from_plain = Plain.FromPlain(store)
     for scalar, bad in [(int, True), (int, 1.0), (int, '1'), (float, 1), (bool, 0), (str, b'x'), (str, None)]:
         with raises(DecodeError):
-            from_plain(Schemas.OfScalar.Data(scalar), bad)
+            from_plain(S.OfScalar.Data(scalar), bad)
     with raises(DecodeError):
         from_plain(store.Schemas.OfBytes.as_schema(), b'raw')  # bytes arrive as base64 text
     with raises(DecodeError):
@@ -219,17 +208,8 @@ with store.transaction():
         widget.sku = 'W-2'  # instances are read-only
 
 # A schema named 'schema' is shadowed by the store's schema() method, but still reachable by name.
-
-
-def shadowed(txn):
-    """A schema named 'schema'."""
-    S = txn.Schemas
-    return txn.uid('examples.serialization.shadowed/1').mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({'Shadowed': S.OfObject})
-        .spec([lambda _: _.Shadowed.name('schema').ref(True).properties({'label': S.OfStr})])]))])
-
-
-store.transaction(shadowed)
+Shadowed = S.OfObject.Create('schema', lambda o: o.ref(True).properties({'label': S.OfStr}))
+store.register(Shadowed)
 with store.transaction():
     assert store.schema('schema') is store.registered('schema') and store.builder('schema').create().as_schema().name == 'schema'
 

@@ -4,7 +4,7 @@
 // duplicate elision, entries that differ only by a property, entry removal, clone() copying entries, and round trips.
 
 import { ValueError } from "@mbse/schemas/Framework/Errors";
-import { Builders, Plain, Proxies, Reachable, Validators } from "@mbse/schemas/Framework";
+import { Builders, Plain, Proxies, Reachable, Schemas as S, Validators } from "@mbse/schemas/Framework";
 import type { Instance } from "@mbse/schemas/Framework/Proxies";
 import { sortedStrings } from "@mbse/schemas/Framework/Repr";
 import { assert, entries, equal, raises } from "./_support.js";
@@ -12,40 +12,34 @@ import { assert, entries, equal, raises } from "./_support.js";
 
 // --- Schemas ---
 
-/** The family tree's schemas, defined in the store a transaction writes (`store.transaction(install)`): Person, and the
- * relations between persons, Parentage and Mentorship, each found by its name, else made. */
-function install(txn: any): any {
-  const S = txn.Schemas; // the store's own schemas, by name
-  return txn.uid("examples.family_tree/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({ Person: S.OfObject, Parentage: S.OfRelation, Mentorship: S.OfRelation })
-    .spec([
-      (_: any) => _.Person.name("Person").ref(true).properties({
-        given_name: S.OfStr,
-        family_name: S.OfStr,
-        birth_date: S.OfStr, // ISO 8601 calendar date
-      }).adjacencies({
-        children: (a: any) => a.relation([_.Parentage]).me("parent"),
-        parents: (a: any) => a.relation([_.Parentage]).me("child"),
-        mentees: (a: any) => a.relation([_.Mentorship]).me("mentor"),
-        mentors: (a: any) => a.relation([_.Mentorship]).me("mentee"),
-      }),
-      // Both links of these relations are filled by Person objects.
-      (_: any) => _.Parentage.name("Parentage").links([
-        (t: any) => t.name("parent"),
-        (t: any) => t.name("child"),
-      ]).properties({
-        kind: S.OfStr, // 'biological', 'adoptive'
-      }).uniques([[]]), // a set of entries, with no other constraint: an entry equal to one held is that one
-      (_: any) => _.Mentorship.name("Mentorship").links([
-        (t: any) => t.name("mentor"),
-        (t: any) => t.name("mentee"),
-      ]),
-    ])]))]);
-}
+// The family tree's schemas, each a global that this module declares with no store: Person, and the relations between
+// persons, Parentage and Mentorship. `S.OfObject.Create(name, spec)` names a schema at once, and its spec runs on its
+// first use, so that Person's spec may link the relations declared after it.
+const Person: any = S.OfObject.Create("Person", (o: any) => o.ref(true).properties({
+  given_name: S.OfStr,
+  family_name: S.OfStr,
+  birth_date: S.OfStr, // ISO 8601 calendar date
+}).adjacencies({
+  children: (a: any) => a.relation([Parentage]).me("parent"),
+  parents: (a: any) => a.relation([Parentage]).me("child"),
+  mentees: (a: any) => a.relation([Mentorship]).me("mentor"),
+  mentors: (a: any) => a.relation([Mentorship]).me("mentee"),
+}));
+// Both links of these relations are filled by Person objects.
+const Parentage: any = S.OfRelation.Create("Parentage", (r: any) => r.links([
+  (t: any) => t.name("parent"),
+  (t: any) => t.name("child"),
+]).properties({
+  kind: S.OfStr, // 'biological', 'adoptive'
+}).uniques([[]])); // a set of entries, with no other constraint: an entry equal to one held is that one
+const Mentorship: any = S.OfRelation.Create("Mentorship", (r: any) => r.links([
+  (t: any) => t.name("mentor"),
+  (t: any) => t.name("mentee"),
+]));
+const FAMILY_TREE = [Person, Parentage, Mentorship];
 
 const store: any = new Builders.Store();
-store.transaction(install); // every write to a store is made within a transaction, all or nothing
-const [Person, Parentage, Mentorship] = ["Person", "Parentage", "Mentorship"].map((name) => store.registered(name));
+store.register(...FAMILY_TREE); // the store holds the global schemas that code registers with it
 assert(Person.validate().length === 0 && Parentage.validate().length === 0 && Mentorship.validate().length === 0);
 
 function kinds(obj: Instance, adjacency: string): string[] {

@@ -3,7 +3,7 @@
 // Uses ISO 4217 currencies: a price list maps a product -> [currency] -> money.
 
 import { AttributeError, DecodeError, ValueError } from "@mbse/schemas/Framework/Errors";
-import { Builders, JSON, Plain, Schemas, Validators } from "@mbse/schemas/Framework";
+import { Builders, JSON, Plain, Schemas as S, Validators } from "@mbse/schemas/Framework";
 import type { PlainData, PlainMap } from "@mbse/schemas/Framework/Plain";
 import type { Instance } from "@mbse/schemas/Framework/Proxies";
 import { sortedStrings } from "@mbse/schemas/Framework/Repr";
@@ -12,54 +12,43 @@ import { assert, entries, equal, map, members, raises, schema_names } from "./_s
 
 // --- Schemas ---
 
-/** The price list's schemas, defined in the store a transaction writes (`store.transaction(install)`), each found by
- * its name, else made. */
-function install(txn: any): any {
-  const S = txn.Schemas; // the store's own schemas, by name
-  return txn.uid("examples.serialization/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({
-      Sample: S.OfObject, Currency: S.OfObject, Product: S.OfObject, Money: S.OfObject,
-      Prices: S.OfRelation, Denomination: S.OfRelation,
-    })
-    .spec([
-      (_: any) => _.Sample.name("Sample").ref(true).properties({
-        label: S.OfStr,
-        payload: S.OfBytes,
-        count: S.OfInt,
-        ratio: S.OfFloat,
-        flag: S.OfBool,
-      }),
-     // Registered names are strings and need not be identifiers: a dotted name is a path from the store.
-      (_: any) => _.Currency.name("iso4217.Currency").ref(true).properties({
-        code: S.OfStr, // ISO 4217 alpha, e.g. 'JPY'
-        numeric: S.OfStr, // ISO 4217 numeric, e.g. '392'; keeps zeros
-        minor_units: S.OfInt, // 0 for JPY, 2 for EUR, 3 for BHD
-      }).adjacencies({ amounts: (a: any) => a.relation([_.Denomination]).me("currency") }),
-      (_: any) => _.Product.name("Product").ref(true).properties({ sku: S.OfStr }).adjacencies({
-        prices: (a: any) => a.relation([_.Prices]).me("product") }),
-      (_: any) => _.Money.name("Money").ref(true).properties({
-        amount: S.OfInt, // in minor units
-      }).adjacencies({
-        products: (a: any) => a.relation([_.Prices]).me("price"),
-        currency: (a: any) => a.relation([_.Denomination]).me("money"),
-      }),
-     // product -> [currency] -> money
-      (_: any) => _.Prices.name("Prices").links([
-        (t: any) => t.name("product"),
-        (t: any) => t.name("price"),
-      ]).properties({ currency: S.OfStr }).uniques("price"),
-     // Which currency a money amount is in.
-      (_: any) => _.Denomination.name("Denomination").links([
-        (t: any) => t.name("money"),
-        (t: any) => t.name("currency"),
-      ]).uniques("currency"),
-    ])]))]);
-}
+// The price list's schemas, each a global that this module declares with no store. `S.OfObject.Create(name, spec)`
+// names a schema at once, and its spec runs on its first use, so that a spec may link a schema declared after it.
+const Sample: any = S.OfObject.Create("Sample", (o: any) => o.ref(true).properties({
+  label: S.OfStr,
+  payload: S.OfBytes,
+  count: S.OfInt,
+  ratio: S.OfFloat,
+  flag: S.OfBool,
+}));
+// Registered names are strings and need not be identifiers: a dotted name is a path from the store.
+const Currency: any = S.OfObject.Create("iso4217.Currency", (o: any) => o.ref(true).properties({
+  code: S.OfStr, // ISO 4217 alpha, e.g. 'JPY'
+  numeric: S.OfStr, // ISO 4217 numeric, e.g. '392'; keeps zeros
+  minor_units: S.OfInt, // 0 for JPY, 2 for EUR, 3 for BHD
+}).adjacencies({ amounts: (a: any) => a.relation([Denomination]).me("currency") }));
+const Product: any = S.OfObject.Create("Product", (o: any) => o.ref(true).properties({ sku: S.OfStr }).adjacencies({
+  prices: (a: any) => a.relation([Prices]).me("product") }));
+const Money: any = S.OfObject.Create("Money", (o: any) => o.ref(true).properties({
+  amount: S.OfInt, // in minor units
+}).adjacencies({
+  products: (a: any) => a.relation([Prices]).me("price"),
+  currency: (a: any) => a.relation([Denomination]).me("money"),
+}));
+// product -> [currency] -> money
+const Prices: any = S.OfRelation.Create("Prices", (r: any) => r.links([
+  (t: any) => t.name("product"),
+  (t: any) => t.name("price"),
+]).properties({ currency: S.OfStr }).uniques("price"));
+// Which currency a money amount is in.
+const Denomination: any = S.OfRelation.Create("Denomination", (r: any) => r.links([
+  (t: any) => t.name("money"),
+  (t: any) => t.name("currency"),
+]).uniques("currency"));
+const PRICE_LIST = [Sample, Currency, Product, Money, Prices, Denomination];
 
 const store: any = new Builders.Store();
-store.transaction(install); // every write to a store is made within a transaction, all or nothing
-const [Sample, Currency, Product, Money, Prices, Denomination] = ["Sample", "iso4217.Currency", "Product", "Money", "Prices",
-  "Denomination"].map((name) => store.registered(name));
+store.register(...PRICE_LIST); // the store holds the global schemas that code registers with it
 
 for (const schema of [Sample, Currency, Product, Money, Prices, Denomination]) {
   assert(schema.validate().length === 0, `${schema.name}: ${schema.validate()}`);
@@ -115,7 +104,7 @@ store.transaction(() => {
   const from_plain = Plain.FromPlain(store);
   for (const [scalar, bad] of [[BigInt, true], [BigInt, 1.0], [BigInt, "1"], [Number, 1n], [Boolean, 0n], [String, bytes(0x78)],
     [String, null]] as const) {
-    raises(DecodeError, () => from_plain(new Schemas.OfScalar.Data(scalar), bad));
+    raises(DecodeError, () => from_plain(new S.OfScalar.Data(scalar), bad));
   }
   raises(DecodeError, () => from_plain(bytesSchema, new TextEncoder().encode("raw"))); // bytes arrive as base64 text
   raises(DecodeError, () => from_plain(bytesSchema, "not base64!"));
@@ -212,15 +201,8 @@ store.transaction(() => {
 });
 
 // A schema named 'schema' is shadowed by the store's schema() method, but still reachable by name.
-/** A schema named 'schema'. */
-function shadowed(txn: any): any {
-  const S = txn.Schemas;
-  return txn.uid("examples.serialization.shadowed/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({ Shadowed: S.OfObject })
-    .spec([(_: any) => _.Shadowed.name("schema").ref(true).properties({ label: S.OfStr })])]))]);
-}
-
-store.transaction(shadowed);
+const Shadowed: any = S.OfObject.Create("schema", (o: any) => o.ref(true).properties({ label: S.OfStr }));
+store.register(Shadowed);
 store.transaction(() => {
   assert(store.schema("schema") === store.registered("schema") && store.builder("schema").create().as_schema().name === "schema");
 });

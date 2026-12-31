@@ -1,67 +1,59 @@
 # Address book example
 
-from mbse.Schemas.Framework import Builders, Plain, JSON
+from mbse.Schemas.Framework import Builders, JSON, Plain, Schemas as S
 
 
 # --- Schemas ---
 
-
-def install(txn):
-    """The address book's schemas, defined in the store a transaction writes (`store.transaction(install)`), each found
-    by its name, else made. Collections are relations: links are untyped, and each object declares its adjacencies."""
-    S = txn.Schemas  # the store's own schemas, by name
-    return txn.uid('examples.address_book/1').mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({
-            'IntlAddress': S.OfObject, 'Contact': S.OfObject, 'PhoneNumber': S.OfObject, 'EmailAddress': S.OfObject,
-            'ContactAddresses': S.OfRelation, 'ContactPhones': S.OfRelation, 'ContactEmails': S.OfRelation,
-        })
-        .spec([
-            lambda _: _.IntlAddress.name('IntlAddress').ref(True).properties({
-                'street1': S.OfStr,
-                'street2': S.OfStr,
-                'street3': S.OfStr,
-                'dependent_locality': S.OfStr,  # neighborhood, district
-                'locality': S.OfStr,  # city, town, post town
-                'administrative_area': S.OfStr,  # state, province, prefecture
-                'postal_code': S.OfStr,
-                'sorting_code': S.OfStr,  # e.g. French CEDEX
-                'country_code': S.OfStr,  # ISO 3166-1 alpha-2
-            }).adjacencies({'contacts': lambda a: a.relation([_.ContactAddresses]).me('address')}),
-            lambda _: _.Contact.name('Contact').ref(True).properties({
-                'given_name': S.OfStr,
-                'family_name': S.OfStr,
-                'birth_date': S.OfStr,  # ISO 8601 calendar date, YYYY-MM-DD
-                'preferred_language': S.OfStr,  # BCP 47 tag, e.g. 'fr-CA'
-            }).adjacencies({
-                'addresses': lambda a: a.relation([_.ContactAddresses]).me('contact'),
-                'phones': lambda a: a.relation([_.ContactPhones]).me('contact'),
-                'emails': lambda a: a.relation([_.ContactEmails]).me('contact'),
-            }),
-            lambda _: _.PhoneNumber.name('PhoneNumber').ref(True).properties({
-                'number': S.OfStr,  # ITU-T E.164, e.g. '+14155550100'
-            }).adjacencies({'contacts': lambda a: a.relation([_.ContactPhones]).me('phone')}),
-            lambda _: _.EmailAddress.name('EmailAddress').ref(True).properties({
-                'address': S.OfStr,  # RFC 5322 addr-spec
-            }).adjacencies({'contacts': lambda a: a.relation([_.ContactEmails]).me('email')}),
-            lambda _: _.ContactAddresses.name('ContactAddresses').links([
-                lambda t: t.name('contact'),
-                lambda t: t.name('address'),
-            ]).properties({'label': S.OfStr}),  # e.g. 'home', 'work'
-            lambda _: _.ContactPhones.name('ContactPhones').links([
-                lambda t: t.name('contact'),
-                lambda t: t.name('phone'),
-            ]).properties({'label': S.OfStr}),  # e.g. 'mobile', 'work'
-            lambda _: _.ContactEmails.name('ContactEmails').links([
-                lambda t: t.name('contact'),
-                lambda t: t.name('email'),
-            ]).properties({'label': S.OfStr}),  # e.g. 'personal', 'work'
-        ])]))])
+# The address book's schemas, each a global that this module declares with no store: `S.OfObject.Create(name, spec)`
+# names it at once, and its spec runs on its first use, so that a spec may link a schema declared after it.
+# Collections are relations: links are untyped, and each object declares its adjacencies.
+IntlAddress = S.OfObject.Create('IntlAddress', lambda o: o.ref(True).properties({
+    'street1': S.OfStr,
+    'street2': S.OfStr,
+    'street3': S.OfStr,
+    'dependent_locality': S.OfStr,  # neighborhood, district
+    'locality': S.OfStr,  # city, town, post town
+    'administrative_area': S.OfStr,  # state, province, prefecture
+    'postal_code': S.OfStr,
+    'sorting_code': S.OfStr,  # e.g. French CEDEX
+    'country_code': S.OfStr,  # ISO 3166-1 alpha-2
+}).adjacencies({'contacts': lambda a: a.relation([ContactAddresses]).me('address')}))
+Contact = S.OfObject.Create('Contact', lambda o: o.ref(True).properties({
+    'given_name': S.OfStr,
+    'family_name': S.OfStr,
+    'birth_date': S.OfStr,  # ISO 8601 calendar date, YYYY-MM-DD
+    'preferred_language': S.OfStr,  # BCP 47 tag, e.g. 'fr-CA'
+}).adjacencies({
+    'addresses': lambda a: a.relation([ContactAddresses]).me('contact'),
+    'phones': lambda a: a.relation([ContactPhones]).me('contact'),
+    'emails': lambda a: a.relation([ContactEmails]).me('contact'),
+}))
+PhoneNumber = S.OfObject.Create('PhoneNumber', lambda o: o.ref(True).properties({
+    'number': S.OfStr,  # ITU-T E.164, e.g. '+14155550100'
+}).adjacencies({'contacts': lambda a: a.relation([ContactPhones]).me('phone')}))
+EmailAddress = S.OfObject.Create('EmailAddress', lambda o: o.ref(True).properties({
+    'address': S.OfStr,  # RFC 5322 addr-spec
+}).adjacencies({'contacts': lambda a: a.relation([ContactEmails]).me('email')}))
+ContactAddresses = S.OfRelation.Create('ContactAddresses', lambda r: r.links([
+    lambda t: t.name('contact'),
+    lambda t: t.name('address'),
+]).properties({'label': S.OfStr}))  # e.g. 'home', 'work'
+ContactPhones = S.OfRelation.Create('ContactPhones', lambda r: r.links([
+    lambda t: t.name('contact'),
+    lambda t: t.name('phone'),
+]).properties({'label': S.OfStr}))  # e.g. 'mobile', 'work'
+ContactEmails = S.OfRelation.Create('ContactEmails', lambda r: r.links([
+    lambda t: t.name('contact'),
+    lambda t: t.name('email'),
+]).properties({'label': S.OfStr}))  # e.g. 'personal', 'work'
+ADDRESS_BOOK = (IntlAddress, Contact, PhoneNumber, EmailAddress, ContactAddresses, ContactPhones, ContactEmails)
 
 
-# Schemas and objects are built in a store, `store.<schema name>(...)`; a module's install defines its schemas there.
+# Objects are built in a store, `store.<schema name>(...)`; the store holds the global schemas that code registers
+# with it, and the schemas they link, with no transaction open.
 store = Builders.Store()
-store.transaction(install)  # every write to a store is made within a transaction, all or nothing
-IntlAddress = store.registered('IntlAddress')
+store.register(*ADDRESS_BOOK)
 
 # --- Building forms ---
 

@@ -1,68 +1,60 @@
 // Address book example
 
-import { Builders, JSON, Plain, Proxies } from "@mbse/schemas/Framework";
+import { Builders, JSON, Plain, Proxies, Schemas as S } from "@mbse/schemas/Framework";
 import { ValueError } from "@mbse/schemas/Framework/Errors";
 import { assert, equal, raises } from "./_support.js";
 
 
 // --- Schemas ---
 
-/** The address book's schemas, defined in the store a transaction writes (`store.transaction(install)`), each found by
- * its name, else made. Collections are relations: links are untyped, and each object declares its adjacencies. */
-function install(txn: any): any {
-  const S = txn.Schemas; // the store's own schemas, by name
-  return txn.uid("examples.address_book/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({
-      IntlAddress: S.OfObject, Contact: S.OfObject, PhoneNumber: S.OfObject, EmailAddress: S.OfObject,
-      ContactAddresses: S.OfRelation, ContactPhones: S.OfRelation, ContactEmails: S.OfRelation,
-    })
-    .spec([
-      (_: any) => _.IntlAddress.name("IntlAddress").ref(true).properties({
-        street1: S.OfStr,
-        street2: S.OfStr,
-        street3: S.OfStr,
-        dependent_locality: S.OfStr, // neighborhood, district
-        locality: S.OfStr, // city, town, post town
-        administrative_area: S.OfStr, // state, province, prefecture
-        postal_code: S.OfStr,
-        sorting_code: S.OfStr, // e.g. French CEDEX
-        country_code: S.OfStr, // ISO 3166-1 alpha-2
-      }).adjacencies({ contacts: (a: any) => a.relation([_.ContactAddresses]).me("address") }),
-      (_: any) => _.Contact.name("Contact").ref(true).properties({
-        given_name: S.OfStr,
-        family_name: S.OfStr,
-        birth_date: S.OfStr, // ISO 8601 calendar date, YYYY-MM-DD
-        preferred_language: S.OfStr, // BCP 47 tag, e.g. 'fr-CA'
-      }).adjacencies({
-        addresses: (a: any) => a.relation([_.ContactAddresses]).me("contact"),
-        phones: (a: any) => a.relation([_.ContactPhones]).me("contact"),
-        emails: (a: any) => a.relation([_.ContactEmails]).me("contact"),
-      }),
-      (_: any) => _.PhoneNumber.name("PhoneNumber").ref(true).properties({
-        number: S.OfStr, // ITU-T E.164, e.g. '+14155550100'
-      }).adjacencies({ contacts: (a: any) => a.relation([_.ContactPhones]).me("phone") }),
-      (_: any) => _.EmailAddress.name("EmailAddress").ref(true).properties({
-        address: S.OfStr, // RFC 5322 addr-spec
-      }).adjacencies({ contacts: (a: any) => a.relation([_.ContactEmails]).me("email") }),
-      (_: any) => _.ContactAddresses.name("ContactAddresses").links([
-        (t: any) => t.name("contact"),
-        (t: any) => t.name("address"),
-      ]).properties({ label: S.OfStr }), // e.g. 'home', 'work'
-      (_: any) => _.ContactPhones.name("ContactPhones").links([
-        (t: any) => t.name("contact"),
-        (t: any) => t.name("phone"),
-      ]).properties({ label: S.OfStr }), // e.g. 'mobile', 'work'
-      (_: any) => _.ContactEmails.name("ContactEmails").links([
-        (t: any) => t.name("contact"),
-        (t: any) => t.name("email"),
-      ]).properties({ label: S.OfStr }), // e.g. 'personal', 'work'
-    ])]))]);
-}
+// The address book's schemas, each a global that this module declares with no store: `S.OfObject.Create(name, spec)`
+// names it at once, and its spec runs on its first use, so that a spec may link a schema declared after it.
+// Collections are relations: links are untyped, and each object declares its adjacencies.
+const IntlAddress: any = S.OfObject.Create("IntlAddress", (o: any) => o.ref(true).properties({
+  street1: S.OfStr,
+  street2: S.OfStr,
+  street3: S.OfStr,
+  dependent_locality: S.OfStr, // neighborhood, district
+  locality: S.OfStr, // city, town, post town
+  administrative_area: S.OfStr, // state, province, prefecture
+  postal_code: S.OfStr,
+  sorting_code: S.OfStr, // e.g. French CEDEX
+  country_code: S.OfStr, // ISO 3166-1 alpha-2
+}).adjacencies({ contacts: (a: any) => a.relation([ContactAddresses]).me("address") }));
+const Contact: any = S.OfObject.Create("Contact", (o: any) => o.ref(true).properties({
+  given_name: S.OfStr,
+  family_name: S.OfStr,
+  birth_date: S.OfStr, // ISO 8601 calendar date, YYYY-MM-DD
+  preferred_language: S.OfStr, // BCP 47 tag, e.g. 'fr-CA'
+}).adjacencies({
+  addresses: (a: any) => a.relation([ContactAddresses]).me("contact"),
+  phones: (a: any) => a.relation([ContactPhones]).me("contact"),
+  emails: (a: any) => a.relation([ContactEmails]).me("contact"),
+}));
+const PhoneNumber: any = S.OfObject.Create("PhoneNumber", (o: any) => o.ref(true).properties({
+  number: S.OfStr, // ITU-T E.164, e.g. '+14155550100'
+}).adjacencies({ contacts: (a: any) => a.relation([ContactPhones]).me("phone") }));
+const EmailAddress: any = S.OfObject.Create("EmailAddress", (o: any) => o.ref(true).properties({
+  address: S.OfStr, // RFC 5322 addr-spec
+}).adjacencies({ contacts: (a: any) => a.relation([ContactEmails]).me("email") }));
+const ContactAddresses: any = S.OfRelation.Create("ContactAddresses", (r: any) => r.links([
+  (t: any) => t.name("contact"),
+  (t: any) => t.name("address"),
+]).properties({ label: S.OfStr })); // e.g. 'home', 'work'
+const ContactPhones: any = S.OfRelation.Create("ContactPhones", (r: any) => r.links([
+  (t: any) => t.name("contact"),
+  (t: any) => t.name("phone"),
+]).properties({ label: S.OfStr })); // e.g. 'mobile', 'work'
+const ContactEmails: any = S.OfRelation.Create("ContactEmails", (r: any) => r.links([
+  (t: any) => t.name("contact"),
+  (t: any) => t.name("email"),
+]).properties({ label: S.OfStr })); // e.g. 'personal', 'work'
+const ADDRESS_BOOK = [IntlAddress, Contact, PhoneNumber, EmailAddress, ContactAddresses, ContactPhones, ContactEmails];
 
-// Schemas and objects are built in a store, `store.<schema name>(...)`; a module's install defines its schemas there.
+// Objects are built in a store, `store.<schema name>(...)`; the store holds the global schemas that code registers
+// with it, and the schemas they link, with no transaction open.
 const store: any = new Builders.Store();
-store.transaction(install); // every write to a store is made within a transaction, all or nothing
-const IntlAddress = store.registered("IntlAddress");
+store.register(...ADDRESS_BOOK);
 
 // --- Building forms ---
 

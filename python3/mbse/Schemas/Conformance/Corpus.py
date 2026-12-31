@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import math
 
-from mbse.Schemas.Framework import Builders as B, Parametrics
+from mbse.Schemas.Framework import Builders as B, Parametrics, Schemas as S
 
 CASES = ["address_book", "scalars", "family", "enrollment", "yaml_strings", "embedded", "lists", "module"]
 
 def _hold(s, objects):
-    """The case's root, `Corpus.Root` (`rooted`), holding its data: a store's snapshot holds what its singletons reach."""
+    """The case's root, `Corpus.Root`'s singleton `corpus`, holding its data: a store's snapshot holds what
+    its singletons reach."""
 
     def hold(adjacency):
         for item in objects:
@@ -26,174 +27,131 @@ def _hold(s, objects):
     s.Corpus.Root(s.singleton("corpus"), lambda r: r.holds(hold))
 
 
-# --- Schemas, each group a module-scope install ([CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md)) ---
+# --- Schemas, each group the globals that this module declares and a case's store registers ([CAP-348: schemas and other singletons built by fluent callbacks in global constructors](mbse:mbse-basis/docs/capabilities/CAP-348.md)), but the
+# module case's own, each a module-scope install ([CAP-115: schemas defined by idempotent installs](mbse:mbse-basis/docs/capabilities/CAP-115.md)) ---
+
+# Corpus.Root, the case's root, a singleton holding its data: a store's snapshot holds what its singletons reach. Every
+# case registers it, and each case's store holds an instance of its own. The schema declares its singleton, `corpus`,
+# rather than `Create`: the CONF suite and the portability check tell the root from the case's data by its schema's
+# `singleton`, which a singleton that `Create` declares leaves unset ([CAP-349: a schema or another singleton named on the wire by its creator](mbse:mbse-basis/docs/capabilities/CAP-349.md)).
+CorpusHolds = S.OfRelation.Create("Corpus.Holds", lambda r: r.links([lambda t: t.name("corpus"), lambda t: t.name("item")]))
+CorpusRoot = S.OfObject.Create("Corpus.Root", lambda o: o.ref(True).singleton("corpus").adjacencies({
+    "holds": lambda a: a.relation([CorpusHolds]).me("corpus")}))
+ROOTED = (CorpusHolds, CorpusRoot)
+
+Contact = S.OfObject.Create("Contact", lambda o: o.ref(True).properties({
+    "given_name": S.OfStr, "family_name": S.OfStr, "birth_date": S.OfStr,
+}).adjacencies({
+    "addresses": lambda a: a.relation([ContactAddresses]).me("contact"),
+    "phones": lambda a: a.relation([ContactPhones]).me("contact"),
+}))
+Address = S.OfObject.Create("Address", lambda o: o.ref(True).properties({
+    "street1": S.OfStr, "locality": S.OfStr, "postal_code": S.OfStr, "country_code": S.OfStr,
+}).adjacencies({"contacts": lambda a: a.relation([ContactAddresses]).me("address")}))
+Phone = S.OfObject.Create("Phone", lambda o: o.ref(True).properties({"number": S.OfStr}).adjacencies({
+    "contacts": lambda a: a.relation([ContactPhones]).me("phone")}))
+ContactAddresses = S.OfRelation.Create("ContactAddresses", lambda r: r.links([
+    lambda t: t.name("contact"), lambda t: t.name("address")]).properties({"label": S.OfStr}))
+ContactPhones = S.OfRelation.Create("ContactPhones", lambda r: r.links([
+    lambda t: t.name("contact"), lambda t: t.name("phone")]).properties({"label": S.OfStr}))
+ADDRESS_BOOK = (Contact, Address, Phone, ContactAddresses, ContactPhones)
+
+Bag = S.OfObject.Create("Bag", lambda o: o.ref(True).properties({"name": S.OfStr}).adjacencies({
+    "items": lambda a: a.relation([Holds]).me("bag")}))
+Sample = S.OfObject.Create("Sample", lambda o: o.ref(True).properties({
+    "label": S.OfStr, "payload": S.OfBytes, "count": S.OfInt, "ratio": S.OfFloat, "flag": S.OfBool,
+}).adjacencies({"bags": lambda a: a.relation([Holds]).me("item")}))
+Holds = S.OfRelation.Create("Holds", lambda r: r.links([lambda t: t.name("bag"), lambda t: t.name("item")]).properties({
+    "slot": S.OfInt}).uniques(["bag", "slot"]))
+SCALARS = (Bag, Sample, Holds)
+
+Person = S.OfObject.Create("Person", lambda o: o.ref(True).properties({"given_name": S.OfStr, "birth_date": S.OfStr}).adjacencies({
+    "children": lambda a: a.relation([Parentage]).me("parent"),
+    "parents": lambda a: a.relation([Parentage]).me("child"),
+    "mentees": lambda a: a.relation([Mentorship]).me("mentor"),
+    "mentors": lambda a: a.relation([Mentorship]).me("mentee"),
+}))
+Parentage = S.OfRelation.Create("Parentage", lambda r: r.links([lambda t: t.name("parent"), lambda t: t.name("child")]).properties({
+    "kind": S.OfStr}))
+Mentorship = S.OfRelation.Create("Mentorship", lambda r: r.links([lambda t: t.name("mentor"), lambda t: t.name("mentee")]))
+FAMILY = (Person, Parentage, Mentorship)
+
+Student = S.OfObject.Create("Student", lambda o: o.ref(True).properties({"name": S.OfStr}).adjacencies({
+    "enrollments": lambda a: a.relation([Enrollment]).me("student")}))
+Course = S.OfObject.Create("Course", lambda o: o.ref(True).properties({"code": S.OfStr}).adjacencies({
+    "enrollments": lambda a: a.relation([Enrollment]).me("course")}))
+Term = S.OfObject.Create("Term", lambda o: o.ref(True).properties({"code": S.OfStr, "starts": S.OfStr}).adjacencies({
+    "enrollments": lambda a: a.relation([Enrollment]).me("term")}))
+Enrollment = S.OfRelation.Create("Enrollment", lambda r: r.links([
+    lambda t: t.name("student"), lambda t: t.name("course"), lambda t: t.name("term"),
+]).properties({"credits": S.OfInt, "score": S.OfFloat, "audit": S.OfBool}))
+ENROLLMENT = (Student, Course, Term, Enrollment)
+
+Notebook = S.OfObject.Create("Notebook", lambda o: o.ref(True).properties({"title": S.OfStr}).adjacencies({
+    "notes": lambda a: a.relation([Pages]).me("notebook")}))
+Note = S.OfObject.Create("Note", lambda o: o.ref(True).properties({"text": S.OfStr}).adjacencies({
+    "notebooks": lambda a: a.relation([Pages]).me("note")}))
+Pages = S.OfRelation.Create("Pages", lambda r: r.links([lambda t: t.name("notebook"), lambda t: t.name("note")]).properties({
+    "page": S.OfInt}))
+YAML_STRINGS = (Notebook, Note, Pages)
+
+# Value objects (one with a container of its own), union values of objects and of scalars, and an intersection value;
+# a schema with no name of its own is built by its builder, with no store.
+CardPhone = S.OfObject.Create("CardPhone", lambda o: o.properties({
+    "number": S.OfStr, "label": S.OfStr,
+    "extensions": B.OfContainer.Builder().index([S.OfInt]).element([S.OfStr]).create(),
+}))
+Card = S.OfObject.Create("Card", lambda o: o.ref(True).properties({
+    "name": S.OfStr,
+    "home": CardPhone,
+    "reach": B.OfUnion.Builder().branches([
+        lambda t: t.name("phone").schema([CardPhone]),
+        lambda t: t.name("email").schema([B.OfObject.Builder().properties({"address": S.OfStr}).create()]),
+    ]).create(),
+    "ident": B.OfUnion.Builder().branches([
+        lambda t: t.name("number").schema([S.OfInt]),
+        lambda t: t.name("code").schema([S.OfStr]),
+    ]).create(),
+    "meta": B.OfIntersection.Builder().parts([
+        lambda t: t.name("stamp").schema([B.OfObject.Builder().properties({"updated": S.OfStr}).create()]),
+        lambda t: t.name("audit").schema([B.OfObject.Builder().properties({"by": S.OfStr, "updated": S.OfStr}).create()]),
+    ]).create(),
+}).adjacencies({"decks": lambda a: a.relation([Holding]).me("card")}))
+Holding = S.OfRelation.Create("Holding", lambda r: r.links([lambda t: t.name("deck"), lambda t: t.name("card")]))
+Deck = S.OfObject.Create("Deck", lambda o: o.ref(True).properties({"title": S.OfStr}).adjacencies({
+    "cards": lambda a: a.relation([Holding]).me("deck")}))
+EMBEDDED = (CardPhone, Card, Holding, Deck)
 
 
-def rooted(txn):
-    """Corpus.Root, the case's root, a singleton holding its data: a store's snapshot holds what its singletons reach."""
-    S = txn.Schemas
-    return txn.uid("corpus.rooted/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Holds": S.OfRelation, "Root": S.OfObject})
-        .spec([
-            lambda _: _.Holds.name("Corpus.Holds").links([lambda t: t.name("corpus"), lambda t: t.name("item")]),
-            lambda _: _.Root.name("Corpus.Root").ref(True).singleton("corpus").adjacencies({
-                "holds": lambda a: a.relation([_.Holds]).me("corpus")}),
-        ])]))])
-
-
-def address_book(txn):
-    S = txn.Schemas
-    return txn.uid("corpus.address_book/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Contact": S.OfObject, "Address": S.OfObject, "Phone": S.OfObject, "ContactAddresses": S.OfRelation,
-                  "ContactPhones": S.OfRelation})
-        .spec([
-            lambda _: _.Contact.name("Contact").ref(True).properties({
-                "given_name": S.OfStr, "family_name": S.OfStr, "birth_date": S.OfStr,
-            }).adjacencies({
-                "addresses": lambda a: a.relation([_.ContactAddresses]).me("contact"),
-                "phones": lambda a: a.relation([_.ContactPhones]).me("contact"),
-            }),
-            lambda _: _.Address.name("Address").ref(True).properties({
-                "street1": S.OfStr, "locality": S.OfStr, "postal_code": S.OfStr, "country_code": S.OfStr,
-            }).adjacencies({"contacts": lambda a: a.relation([_.ContactAddresses]).me("address")}),
-            lambda _: _.Phone.name("Phone").ref(True).properties({"number": S.OfStr}).adjacencies({
-                "contacts": lambda a: a.relation([_.ContactPhones]).me("phone")}),
-            lambda _: _.ContactAddresses.name("ContactAddresses").links([
-                lambda t: t.name("contact"), lambda t: t.name("address")]).properties({"label": S.OfStr}),
-            lambda _: _.ContactPhones.name("ContactPhones").links([
-                lambda t: t.name("contact"), lambda t: t.name("phone")]).properties({"label": S.OfStr}),
-        ])]))])
-
-
-def scalars(txn):
-    S = txn.Schemas
-    return txn.uid("corpus.scalars/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Bag": S.OfObject, "Sample": S.OfObject, "Holds": S.OfRelation})
-        .spec([
-            lambda _: _.Bag.name("Bag").ref(True).properties({"name": S.OfStr}).adjacencies({
-                "items": lambda a: a.relation([_.Holds]).me("bag")}),
-            lambda _: _.Sample.name("Sample").ref(True).properties({
-                "label": S.OfStr, "payload": S.OfBytes, "count": S.OfInt, "ratio": S.OfFloat, "flag": S.OfBool,
-            }).adjacencies({"bags": lambda a: a.relation([_.Holds]).me("item")}),
-            lambda _: _.Holds.name("Holds").links([lambda t: t.name("bag"), lambda t: t.name("item")]).properties({
-                "slot": S.OfInt}).uniques(["bag", "slot"]),
-        ])]))])
-
-
-def family(txn):
-    S = txn.Schemas
-    return txn.uid("corpus.family/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Person": S.OfObject, "Parentage": S.OfRelation, "Mentorship": S.OfRelation})
-        .spec([
-            lambda _: _.Person.name("Person").ref(True).properties({"given_name": S.OfStr, "birth_date": S.OfStr}).adjacencies({
-                "children": lambda a: a.relation([_.Parentage]).me("parent"),
-                "parents": lambda a: a.relation([_.Parentage]).me("child"),
-                "mentees": lambda a: a.relation([_.Mentorship]).me("mentor"),
-                "mentors": lambda a: a.relation([_.Mentorship]).me("mentee"),
-            }),
-            lambda _: _.Parentage.name("Parentage").links([lambda t: t.name("parent"), lambda t: t.name("child")]).properties({
-                "kind": S.OfStr}),
-            lambda _: _.Mentorship.name("Mentorship").links([lambda t: t.name("mentor"), lambda t: t.name("mentee")]),
-        ])]))])
-
-
-def enrollment(txn):
-    S = txn.Schemas
-    return txn.uid("corpus.enrollment/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Student": S.OfObject, "Course": S.OfObject, "Term": S.OfObject, "Enrollment": S.OfRelation})
-        .spec([
-            lambda _: _.Student.name("Student").ref(True).properties({"name": S.OfStr}).adjacencies({
-                "enrollments": lambda a: a.relation([_.Enrollment]).me("student")}),
-            lambda _: _.Course.name("Course").ref(True).properties({"code": S.OfStr}).adjacencies({
-                "enrollments": lambda a: a.relation([_.Enrollment]).me("course")}),
-            lambda _: _.Term.name("Term").ref(True).properties({"code": S.OfStr, "starts": S.OfStr}).adjacencies({
-                "enrollments": lambda a: a.relation([_.Enrollment]).me("term")}),
-            lambda _: _.Enrollment.name("Enrollment").links([
-                lambda t: t.name("student"), lambda t: t.name("course"), lambda t: t.name("term"),
-            ]).properties({"credits": S.OfInt, "score": S.OfFloat, "audit": S.OfBool}),
-        ])]))])
-
-
-def yaml_strings(txn):
-    S = txn.Schemas
-    return txn.uid("corpus.yaml_strings/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Notebook": S.OfObject, "Note": S.OfObject, "Pages": S.OfRelation})
-        .spec([
-            lambda _: _.Notebook.name("Notebook").ref(True).properties({"title": S.OfStr}).adjacencies({
-                "notes": lambda a: a.relation([_.Pages]).me("notebook")}),
-            lambda _: _.Note.name("Note").ref(True).properties({"text": S.OfStr}).adjacencies({
-                "notebooks": lambda a: a.relation([_.Pages]).me("note")}),
-            lambda _: _.Pages.name("Pages").links([lambda t: t.name("notebook"), lambda t: t.name("note")]).properties({
-                "page": S.OfInt}),
-        ])]))])
-
-
-def embedded(txn):
-    """Value objects (one with a container of its own), union values of objects and of scalars, and an intersection
-    value."""
-    S = txn.Schemas
-    return txn.uid("corpus.embedded/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"CardPhone": S.OfObject, "Card": S.OfObject, "Holding": S.OfRelation, "Deck": S.OfObject})
-        .spec([
-            lambda _: _.CardPhone.name("CardPhone").properties({
-                "number": S.OfStr, "label": S.OfStr,
-                "extensions": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfStr])),
-            }),
-            lambda _: _.Card.name("Card").ref(True).properties({
-                "name": S.OfStr,
-                "home": _.CardPhone,
-                "reach": S.OfUnion(lambda n: n.branches([
-                    lambda t: t.name("phone").schema([_.CardPhone]),
-                    lambda t: t.name("email").schema([S.OfObject(lambda o: o.properties({"address": S.OfStr}))]),
-                ])),
-                "ident": S.OfUnion(lambda n: n.branches([
-                    lambda t: t.name("number").schema([S.OfInt]),
-                    lambda t: t.name("code").schema([S.OfStr]),
-                ])),
-                "meta": S.OfIntersection(lambda i: i.parts([
-                    lambda t: t.name("stamp").schema([S.OfObject(lambda o: o.properties({"updated": S.OfStr}))]),
-                    lambda t: t.name("audit").schema([S.OfObject(lambda o: o.properties({"by": S.OfStr, "updated": S.OfStr}))]),
-                ])),
-            }).adjacencies({"decks": lambda a: a.relation([_.Holding]).me("card")}),
-            lambda _: _.Holding.name("Holding").links([lambda t: t.name("deck"), lambda t: t.name("card")]),
-            lambda _: _.Deck.name("Deck").ref(True).properties({"title": S.OfStr}).adjacencies({
-                "cards": lambda a: a.relation([_.Holding]).me("deck")}),
-        ])]))])
-
-
-def lists(txn):
-    """Containers, dense by position: of scalars, of containers, of union values and of value objects, which hold
-    containers of their own; a tensor by a pair of ints, sparse by an int, a dict by text, and entries by a float."""
-    S = txn.Schemas
-    return txn.uid("corpus.lists/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({"Socket": S.OfObject, "Board": S.OfObject})
-        .spec([
-            lambda _: _.Socket.name("Socket").properties({
-                "name": S.OfStr, "pins": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfStr]))}),
-            lambda _: _.Board.name("Board").ref(True).properties({
-                "name": S.OfStr,
-                "tags": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfStr])),
-                "blobs": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfBytes])),
-                "grid": S.OfContainer(lambda c: c.index([S.OfInt]).element([
-                    S.OfContainer(lambda r: r.index([S.OfInt]).element([S.OfInt]))])),
-                "readings": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfUnion(lambda n: n.branches([
-                    lambda t: t.name("value").schema([S.OfFloat]), lambda t: t.name("note").schema([S.OfStr])]))])),
-                "sockets": S.OfContainer(lambda c: c.index([S.OfInt]).element([_.Socket])),
-                "banks": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfObject(lambda o: o.properties({
-                    "sockets": S.OfContainer(lambda k: k.index([S.OfInt]).element([_.Socket]))}))])),
-                "matrix": S.OfContainer(lambda c: c.index([S.OfObject(lambda o: o.properties({
-                    "r": S.OfInt, "c": S.OfInt}))]).element([S.OfInt])),
-                "cells": S.OfContainer(lambda c: c.index([S.OfInt]).element([S.OfInt]).layout("sparse")),
-                "attrs": S.OfContainer(lambda c: c.index([S.OfStr]).element([S.OfFloat])),
-                "weights": S.OfContainer(lambda c: c.index([S.OfFloat]).element([S.OfStr])),
-            }),
-        ])]))])
+# Containers, dense by position: of scalars, of containers, of union values and of value objects, which hold containers
+# of their own; a tensor by a pair of ints, sparse by an int, a dict by text, and entries by a float.
+Socket = S.OfObject.Create("Socket", lambda o: o.properties({
+    "name": S.OfStr, "pins": B.OfContainer.Builder().index([S.OfInt]).element([S.OfStr]).create()}))
+Board = S.OfObject.Create("Board", lambda o: o.ref(True).properties({
+    "name": S.OfStr,
+    "tags": B.OfContainer.Builder().index([S.OfInt]).element([S.OfStr]).create(),
+    "blobs": B.OfContainer.Builder().index([S.OfInt]).element([S.OfBytes]).create(),
+    "grid": B.OfContainer.Builder().index([S.OfInt]).element([
+        B.OfContainer.Builder().index([S.OfInt]).element([S.OfInt]).create()]).create(),
+    "readings": B.OfContainer.Builder().index([S.OfInt]).element([B.OfUnion.Builder().branches([
+        lambda t: t.name("value").schema([S.OfFloat]), lambda t: t.name("note").schema([S.OfStr])]).create()]).create(),
+    "sockets": B.OfContainer.Builder().index([S.OfInt]).element([Socket]).create(),
+    "banks": B.OfContainer.Builder().index([S.OfInt]).element([B.OfObject.Builder().properties({
+        "sockets": B.OfContainer.Builder().index([S.OfInt]).element([Socket]).create()}).create()]).create(),
+    "matrix": B.OfContainer.Builder().index([B.OfObject.Builder().properties({
+        "r": S.OfInt, "c": S.OfInt}).create()]).element([S.OfInt]).create(),
+    "cells": B.OfContainer.Builder().index([S.OfInt]).element([S.OfInt]).layout("sparse").create(),
+    "attrs": B.OfContainer.Builder().index([S.OfStr]).element([S.OfFloat]).create(),
+    "weights": B.OfContainer.Builder().index([S.OfFloat]).element([S.OfStr]).create(),
+}))
+LISTS = (Socket, Board)
 
 
 def module(txn):
     """The corpus's own schemas as data, beside the address book's, the family's, the embedded values' and the lists':
     parametric schemas, each declaring its set of parameters (Parametrics, installed before), a flat union and a flat
-    intersection."""
+    intersection. It is an install, not globals: a schema's set of parameters is an object of the store's
+    `Parametrics.OfParameters`, which a global's spec, run with no store, cannot build."""
     S = txn.Schemas
     return txn.uid("corpus.module/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
         .symbols({"Grid": S.OfObject, "Tricky": S.OfObject, "Choice": S.OfUnion, "Marked": S.OfIntersection})
@@ -219,7 +177,9 @@ def module(txn):
 
 def patterns(txn):
     """A pattern over the address book's schemas, with a variable, a constraint and a spec, and a collector of it with
-    an expression: recorded once the schemas it names are installed."""
+    an expression: recorded once the schemas it names are registered. It is an install, not globals: a pattern and a
+    collector have no `Create`, and the pattern's set of parameters is an object of the store's
+    `Parametrics.OfParameters`."""
     S = txn.Schemas
     return txn.uid("corpus.patterns/1").mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
         .symbols({"Lives": S.OfPattern, "Homes": S.OfCollector})
@@ -251,8 +211,7 @@ def build():
     cases = {}
 
     s = B.Store()
-    s.transaction(address_book)
-    s.transaction(rooted)
+    s.register(*ADDRESS_BOOK, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         home = s.Address(lambda a: a.street1("10 Downing Street").locality("London").postal_code("SW1A 2AA").country_code("GB"))
         alice = s.Contact(lambda c: (
@@ -265,8 +224,7 @@ def build():
         cases["address_book"] = (s, [home, alice, bob])
 
     s = B.Store()
-    s.transaction(scalars)
-    s.transaction(rooted)
+    s.register(*SCALARS, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         samples = [
             dict(label="", payload=b"", count=0, ratio=0.0, flag=False),
@@ -290,8 +248,7 @@ def build():
         cases["scalars"] = (s, [bag, *items])
 
     s = B.Store()
-    s.transaction(family)
-    s.transaction(rooted)
+    s.register(*FAMILY, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         ada = s.Person(lambda p: p.given_name("Ada").birth_date("1815-12-10"))
         bob = s.Person(lambda p: p.given_name("Bob").parents(lambda a: a.insert(lambda x: x.parent(ada).kind("biological"))))
@@ -304,8 +261,7 @@ def build():
         cases["family"] = (s, [ada, bob, carol])
 
     s = B.Store()
-    s.transaction(enrollment)
-    s.transaction(rooted)
+    s.register(*ENROLLMENT, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         fall = s.Term(lambda t: t.code("2026-FA").starts("2026-09-01"))
         cs101 = s.Course(lambda c: c.code("CS101"))
@@ -318,8 +274,7 @@ def build():
         cases["enrollment"] = (s, [fall, cs101, mia, noah])
 
     s = B.Store()
-    s.transaction(yaml_strings)
-    s.transaction(rooted)
+    s.register(*YAML_STRINGS, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         tricky = ["yes", "No", "on", "OFF", "y", "true", "null", "~", "", "010", "0o17", "0x1F", "1e3", "1_000", "1:30",
                   "2026-09-01", ".inf", ".nan", "NaN", "Infinity", "-0.0", "+1", " lead", "trail ", "a: b", "- dash",
@@ -336,8 +291,7 @@ def build():
         cases["yaml_strings"] = (s, [notebook, *notes])
 
     s = B.Store()
-    s.transaction(embedded)
-    s.transaction(rooted)
+    s.register(*EMBEDDED, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         deck = s.Deck(lambda d: d.title("contacts"))
         cards = [
@@ -356,8 +310,7 @@ def build():
         cases["embedded"] = (s, [deck, *cards])
 
     s = B.Store()
-    s.transaction(lists)
-    s.transaction(rooted)
+    s.register(*LISTS, *ROOTED)
     with s.transaction():  # the case's data, one transaction
         board = s.Board(lambda r: r
             .name("rack")
@@ -391,8 +344,11 @@ def build():
         cases["lists"] = (s, [board])
 
     s = B.Store()
-    for install in (Parametrics.install, address_book, family, embedded, lists, module, patterns, rooted):
-        s.transaction(install)
+    s.transaction(Parametrics.install)
+    s.register(*ADDRESS_BOOK, *FAMILY, *EMBEDDED, *LISTS)
+    s.transaction(module)
+    s.transaction(patterns)
+    s.register(*ROOTED)
     with s.transaction():  # the case's data, none but its root's
         _hold(s, [])
     cases["module"] = (s, [])

@@ -6,42 +6,36 @@
 import * as Y from "yaml";
 
 import { DecodeError, ValueError } from "@mbse/schemas/Framework/Errors";
-import { Builders, JSON, Plain, Proxies, Validators, YAML } from "@mbse/schemas/Framework";
+import { Builders, JSON, Plain, Proxies, Schemas as S, Validators, YAML } from "@mbse/schemas/Framework";
 import type { Instance } from "@mbse/schemas/Framework/Proxies";
 import { assert, equal, raises } from "./_support.js";
 
 
 // --- Schemas ---
 
-/** The weather schemas, defined in the store a transaction writes (`store.transaction(install)`): readings and the
- * stations they come from, each found by its name, else made. */
-function install(txn: any): any {
-  const S = txn.Schemas; // the store's own schemas, by name
-  return txn.uid("examples.text_encodings/1").mutations([(mu: any) => mu.upsert((u: any) => u.exists([(p: any) => p
-    .symbols({ Reading: S.OfObject, Station: S.OfObject, Readings: S.OfRelation })
-    .spec([
-      (_: any) => _.Reading.name("Reading").ref(true).properties({
-        observed: S.OfStr, // ISO 8601, e.g. '2026-09-28T12:00:00Z'
-        value: S.OfFloat,
-        quality: S.OfInt,
-        valid: S.OfBool,
-        raw: S.OfBytes,
-        note: S.OfStr,
-      }).adjacencies({ station: (a: any) => a.relation([_.Readings]).me("reading") }),
-      (_: any) => _.Station.name("Station").ref(true).properties({
-        wmo_id: S.OfStr, // e.g. '03772'; leading zeros matter
-        name: S.OfStr,
-      }).adjacencies({ readings: (a: any) => a.relation([_.Readings]).me("station") }),
-      (_: any) => _.Readings.name("Readings").links([
-        (t: any) => t.name("station"),
-        (t: any) => t.name("reading"),
-      ]).properties({ sensor: S.OfStr }).uniques(["station", "sensor"]), // each reading from one sensor of one station
-    ])]))]);
-}
+// The weather schemas, each a global that this module declares with no store: readings and the stations they come
+// from. `S.OfObject.Create(name, spec)` names a schema at once, and its spec runs on its first use, so that a spec may
+// link a schema declared after it.
+const Reading: any = S.OfObject.Create("Reading", (o: any) => o.ref(true).properties({
+  observed: S.OfStr, // ISO 8601, e.g. '2026-09-28T12:00:00Z'
+  value: S.OfFloat,
+  quality: S.OfInt,
+  valid: S.OfBool,
+  raw: S.OfBytes,
+  note: S.OfStr,
+}).adjacencies({ station: (a: any) => a.relation([Readings]).me("reading") }));
+const Station: any = S.OfObject.Create("Station", (o: any) => o.ref(true).properties({
+  wmo_id: S.OfStr, // e.g. '03772'; leading zeros matter
+  name: S.OfStr,
+}).adjacencies({ readings: (a: any) => a.relation([Readings]).me("station") }));
+const Readings: any = S.OfRelation.Create("Readings", (r: any) => r.links([
+  (t: any) => t.name("station"),
+  (t: any) => t.name("reading"),
+]).properties({ sensor: S.OfStr }).uniques(["station", "sensor"])); // each reading from one sensor of one station
+const WEATHER = [Reading, Station, Readings];
 
 const store: any = new Builders.Store();
-store.transaction(install); // every write to a store is made within a transaction, all or nothing
-const [Reading, Station] = [store.registered("Reading"), store.registered("Station")];
+store.register(...WEATHER); // the store holds the global schemas that code registers with it
 
 const validate = Validators.Validate(store);
 const from_json = JSON.FromJSON(store);

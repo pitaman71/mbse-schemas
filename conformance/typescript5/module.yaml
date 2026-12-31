@@ -47,7 +47,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: Address
+                            value: ContactAddresses
                   - mutations:
                     - as_link:
                         name: schema
@@ -59,7 +59,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: Phone
+                            value: ContactPhones
                   - mutations:
                     - as_link:
                         name: schema
@@ -71,7 +71,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: ContactAddresses
+                            value: Address
                   - mutations:
                     - as_link:
                         name: schema
@@ -83,7 +83,7 @@
                         name: name
                         mutations:
                         - set:
-                            value: ContactPhones
+                            value: Phone
                   - mutations:
                     - as_link:
                         name: schema
@@ -820,7 +820,7 @@
                                             mutations:
                                             - set:
                                                 reference:
-                                                  symbol: '12'
+                                                  symbol: '10'
                     - as_property:
                         name: name
                         mutations:
@@ -850,7 +850,7 @@
                                             mutations:
                                             - set:
                                                 reference:
-                                                  symbol: '13'
+                                                  symbol: '11'
                     - as_property:
                         name: name
                         mutations:
@@ -986,6 +986,170 @@
               name: name
               mutations:
               - set:
+                  value: ContactAddresses
+          - as_adjacency:
+              name: links
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: link
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfSymbol
+                              mutations: []
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: contact
+                  - mutations:
+                    - as_link:
+                        name: link
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfSymbol
+                              mutations: []
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: address
+          - as_adjacency:
+              name: properties
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: property
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfProperty
+                              mutations:
+                              - as_adjacency:
+                                  name: schema
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: schema
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  path:
+                                                    singleton: '.'
+                                                    next:
+                                                      entry:
+                                                        i: schemas
+                                                        o: ''
+                                                        properties:
+                                                          name: Schemas
+                                                        next:
+                                                          entry:
+                                                            i: schemas
+                                                            o: ''
+                                                            properties:
+                                                              name: OfStr
+                                                            next:
+                                                              target: {}
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: label
+        - '11':
+          - as_property:
+              name: name
+              mutations:
+              - set:
+                  value: ContactPhones
+          - as_adjacency:
+              name: links
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: link
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfSymbol
+                              mutations: []
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: contact
+                  - mutations:
+                    - as_link:
+                        name: link
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfSymbol
+                              mutations: []
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: phone
+          - as_adjacency:
+              name: properties
+              mutations:
+              - insert:
+                  entries:
+                  - mutations:
+                    - as_link:
+                        name: property
+                        mutations:
+                        - set:
+                            def:
+                              schema: Schemas.OfProperty
+                              mutations:
+                              - as_adjacency:
+                                  name: schema
+                                  mutations:
+                                  - insert:
+                                      entries:
+                                      - mutations:
+                                        - as_link:
+                                            name: schema
+                                            mutations:
+                                            - set:
+                                                reference:
+                                                  path:
+                                                    singleton: '.'
+                                                    next:
+                                                      entry:
+                                                        i: schemas
+                                                        o: ''
+                                                        properties:
+                                                          name: Schemas
+                                                        next:
+                                                          entry:
+                                                            i: schemas
+                                                            o: ''
+                                                            properties:
+                                                              name: OfStr
+                                                            next:
+                                                              target: {}
+                    - as_property:
+                        name: name
+                        mutations:
+                        - set:
+                            value: label
+        - '12':
+          - as_property:
+              name: name
+              mutations:
+              - set:
                   value: Address
           - as_property:
               name: ref
@@ -1021,7 +1185,7 @@
                                             mutations:
                                             - set:
                                                 reference:
-                                                  symbol: '12'
+                                                  symbol: '10'
                     - as_property:
                         name: name
                         mutations:
@@ -1192,7 +1356,7 @@
                         mutations:
                         - set:
                             value: country_code
-        - '11':
+        - '13':
           - as_property:
               name: name
               mutations:
@@ -1232,7 +1396,7 @@
                                             mutations:
                                             - set:
                                                 reference:
-                                                  symbol: '13'
+                                                  symbol: '11'
                     - as_property:
                         name: name
                         mutations:
@@ -1283,170 +1447,6 @@
                         mutations:
                         - set:
                             value: number
-        - '12':
-          - as_property:
-              name: name
-              mutations:
-              - set:
-                  value: ContactAddresses
-          - as_adjacency:
-              name: links
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: link
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfSymbol
-                              mutations: []
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: contact
-                  - mutations:
-                    - as_link:
-                        name: link
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfSymbol
-                              mutations: []
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: address
-          - as_adjacency:
-              name: properties
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: property
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfProperty
-                              mutations:
-                              - as_adjacency:
-                                  name: schema
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: schema
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  path:
-                                                    singleton: '.'
-                                                    next:
-                                                      entry:
-                                                        i: schemas
-                                                        o: ''
-                                                        properties:
-                                                          name: Schemas
-                                                        next:
-                                                          entry:
-                                                            i: schemas
-                                                            o: ''
-                                                            properties:
-                                                              name: OfStr
-                                                            next:
-                                                              target: {}
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: label
-        - '13':
-          - as_property:
-              name: name
-              mutations:
-              - set:
-                  value: ContactPhones
-          - as_adjacency:
-              name: links
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: link
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfSymbol
-                              mutations: []
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: contact
-                  - mutations:
-                    - as_link:
-                        name: link
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfSymbol
-                              mutations: []
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: phone
-          - as_adjacency:
-              name: properties
-              mutations:
-              - insert:
-                  entries:
-                  - mutations:
-                    - as_link:
-                        name: property
-                        mutations:
-                        - set:
-                            def:
-                              schema: Schemas.OfProperty
-                              mutations:
-                              - as_adjacency:
-                                  name: schema
-                                  mutations:
-                                  - insert:
-                                      entries:
-                                      - mutations:
-                                        - as_link:
-                                            name: schema
-                                            mutations:
-                                            - set:
-                                                reference:
-                                                  path:
-                                                    singleton: '.'
-                                                    next:
-                                                      entry:
-                                                        i: schemas
-                                                        o: ''
-                                                        properties:
-                                                          name: Schemas
-                                                        next:
-                                                          entry:
-                                                            i: schemas
-                                                            o: ''
-                                                            properties:
-                                                              name: OfStr
-                                                            next:
-                                                              target: {}
-                    - as_property:
-                        name: name
-                        mutations:
-                        - set:
-                            value: label
         - '14':
           - as_property:
               name: name
@@ -4274,7 +4274,7 @@
                                             mutations:
                                             - set:
                                                 reference:
-                                                  symbol: '10'
+                                                  symbol: '12'
                     - as_property:
                         name: name
                         mutations:
@@ -4793,7 +4793,7 @@
                         i: schemas
                         o: ''
                         properties:
-                          name: OfObject
+                          name: OfRelation
                         next:
                           target: {}
           '11':
@@ -4812,7 +4812,7 @@
                         i: schemas
                         o: ''
                         properties:
-                          name: OfObject
+                          name: OfRelation
                         next:
                           target: {}
           '12':
@@ -4831,7 +4831,7 @@
                         i: schemas
                         o: ''
                         properties:
-                          name: OfRelation
+                          name: OfObject
                         next:
                           target: {}
           '13':
@@ -4850,7 +4850,7 @@
                         i: schemas
                         o: ''
                         properties:
-                          name: OfRelation
+                          name: OfObject
                         next:
                           target: {}
           '14':

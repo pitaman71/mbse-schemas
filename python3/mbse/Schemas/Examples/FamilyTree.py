@@ -3,47 +3,41 @@
 # Covers self-relations, several relations between the same pair of objects, multiple owners, cycles, a self-loop,
 # duplicate elision, entries that differ only by a property, entry removal, clone() copying entries, and round trips.
 
-from mbse.Schemas.Framework import Builders, Plain, Reachable, Validators
+from mbse.Schemas.Framework import Builders, Plain, Reachable, Schemas as S, Validators
 from mbse.Schemas.Examples._support import entries, raises
 
 
 # --- Schemas ---
 
-
-def install(txn):
-    """The family tree's schemas, defined in the store a transaction writes (`store.transaction(install)`): Person, and
-    the relations between persons, Parentage and Mentorship, each found by its name, else made."""
-    S = txn.Schemas  # the store's own schemas, by name
-    return txn.uid('examples.family_tree/1').mutations([lambda mu: mu.upsert(lambda u: u.exists([lambda p: p
-        .symbols({'Person': S.OfObject, 'Parentage': S.OfRelation, 'Mentorship': S.OfRelation})
-        .spec([
-            lambda _: _.Person.name('Person').ref(True).properties({
-                'given_name': S.OfStr,
-                'family_name': S.OfStr,
-                'birth_date': S.OfStr,  # ISO 8601 calendar date
-            }).adjacencies({
-                'children': lambda a: a.relation([_.Parentage]).me('parent'),
-                'parents': lambda a: a.relation([_.Parentage]).me('child'),
-                'mentees': lambda a: a.relation([_.Mentorship]).me('mentor'),
-                'mentors': lambda a: a.relation([_.Mentorship]).me('mentee'),
-            }),
-            # Both links of these relations are filled by Person objects.
-            lambda _: _.Parentage.name('Parentage').links([
-                lambda t: t.name('parent'),
-                lambda t: t.name('child'),
-            ]).properties({
-                'kind': S.OfStr,  # 'biological', 'adoptive'
-            }).uniques([[]]),  # a set of entries, with no other constraint: an entry equal to one held is that one
-            lambda _: _.Mentorship.name('Mentorship').links([
-                lambda t: t.name('mentor'),
-                lambda t: t.name('mentee'),
-            ]),
-        ])]))])
+# The family tree's schemas, each a global that this module declares with no store: Person, and the relations between
+# persons, Parentage and Mentorship. `S.OfObject.Create(name, spec)` names a schema at once, and its spec runs on its
+# first use, so that Person's spec may link the relations declared after it.
+Person = S.OfObject.Create('Person', lambda o: o.ref(True).properties({
+    'given_name': S.OfStr,
+    'family_name': S.OfStr,
+    'birth_date': S.OfStr,  # ISO 8601 calendar date
+}).adjacencies({
+    'children': lambda a: a.relation([Parentage]).me('parent'),
+    'parents': lambda a: a.relation([Parentage]).me('child'),
+    'mentees': lambda a: a.relation([Mentorship]).me('mentor'),
+    'mentors': lambda a: a.relation([Mentorship]).me('mentee'),
+}))
+# Both links of these relations are filled by Person objects.
+Parentage = S.OfRelation.Create('Parentage', lambda r: r.links([
+    lambda t: t.name('parent'),
+    lambda t: t.name('child'),
+]).properties({
+    'kind': S.OfStr,  # 'biological', 'adoptive'
+}).uniques([[]]))  # a set of entries, with no other constraint: an entry equal to one held is that one
+Mentorship = S.OfRelation.Create('Mentorship', lambda r: r.links([
+    lambda t: t.name('mentor'),
+    lambda t: t.name('mentee'),
+]))
+FAMILY_TREE = (Person, Parentage, Mentorship)
 
 
 store = Builders.Store()
-store.transaction(install)  # every write to a store is made within a transaction, all or nothing
-Person, Parentage, Mentorship = (store.registered(name) for name in ('Person', 'Parentage', 'Mentorship'))
+store.register(*FAMILY_TREE)  # the store holds the global schemas that code registers with it
 assert Person.validate() == [] and Parentage.validate() == [] and Mentorship.validate() == []
 
 

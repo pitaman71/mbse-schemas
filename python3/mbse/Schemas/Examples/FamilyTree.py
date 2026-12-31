@@ -132,10 +132,9 @@ with store.transaction():  # the people and their entries, written within one tr
 
     # --- Building entries ---
 
-    with raises(TypeError):
-        store.Person(lambda p: p.parents(lambda a: a.insert(lambda x: x.child(bob))))  # the object's own link ('child') is implied
-    with raises(TypeError):
-        store.Person(lambda p: p.parents(lambda a: a.insert(lambda x: x.parent(ada).since('1990'))))  # not a property of Parentage
+    with raises(ValueError):  # the object's own link ('child') is implied: writing it is skipped (CAP-346), and 'parent' is not set
+        store.Person(lambda p: p.parents(lambda a: a.insert(lambda x: x.child(bob))))
+    store.builder('Person').parents(lambda a: a.insert(lambda x: x.parent(ada).since('1990')))  # not a property of Parentage: skipped (CAP-346)
     with raises(ValueError):
         store.Person(lambda p: p.parents(lambda a: a.insert(lambda x: x.kind('biological'))))  # the 'parent' link is never set
     with raises(TypeError):

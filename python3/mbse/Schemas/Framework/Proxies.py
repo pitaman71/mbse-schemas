@@ -2054,8 +2054,8 @@ class _Adjacency(_Unassignable, tuple):  # type: ignore[type-arg]
         callback, it visits through it."""
         if isinstance(spec, Mapping):
             return self._lookup(spec)
-        if not _is_function(spec):
-            self.insert(spec)
+        if not _is_function(spec):  # a write, skipped, as a data instance's adjacency is read-only (CAP-346)
+            return self._owner
         _visit(spec, self)
         return self._owner
 

@@ -203,7 +203,7 @@ with store.transaction():
 
     # --- Store corner cases ---
 
-    # Each is refused before it writes.
+    # Each is refused before it writes, but a write to a member the schema lacks, which is skipped.
     with raises(ValueError):
         store.Schemas.OfObject(lambda o: o.name('Sample'))  # a named schema's identity is its name, which Sample holds
     with raises(AttributeError):
@@ -214,8 +214,7 @@ with store.transaction():
         store.Prices(lambda p: p)  # no relation builder is exposed
     with raises(TypeError):
         store.Product(jpy)  # the source instance must have the builder's schema
-    with raises(TypeError):
-        store.Product(lambda p: p.colour('red'))  # not a property or adjacency: it reads as empty, and refuses a write
+    assert store.Product(lambda p: p.colour('red')).colour.get() is None  # not a property or adjacency: it reads as empty, and skips a write (CAP-346)
     with raises(AttributeError):
         widget.sku = 'W-2'  # instances are read-only
 

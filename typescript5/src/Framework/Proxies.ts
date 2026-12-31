@@ -2538,7 +2538,7 @@ class _Adjacency extends Array<any> implements Shellable {
     if (spec !== null && typeof spec === "object" && Object.getPrototypeOf(spec) === Object.prototype) {
       return this._lookup(new Map(Object.entries(spec)));
     }
-    if (!isFunction(spec)) this.insert(spec);
+    if (!isFunction(spec)) return this._owner; // a write, skipped, as a data instance's adjacency is read-only (CAP-346)
     visit(spec, this._proxy);
     return this._owner;
   }

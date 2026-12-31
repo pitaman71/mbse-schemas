@@ -135,8 +135,8 @@ store.transaction(() => { // the people and their entries, written within one tr
 
   // --- Building entries ---
 
-  raises(TypeError, () => store.Person((p: any) => p.parents((a: any) => a.insert((x: any) => x.child(bob))))); // the object's own link ('child') is implied
-  raises(TypeError, () => store.Person((p: any) => p.parents((a: any) => a.insert((x: any) => x.parent(ada).since("1990"))))); // not a property of Parentage
+  raises(ValueError, () => store.Person((p: any) => p.parents((a: any) => a.insert((x: any) => x.child(bob))))); // the object's own link ('child') is implied: writing it is skipped (CAP-346), and 'parent' is not set
+  store.builder("Person").parents((a: any) => a.insert((x: any) => x.parent(ada).since("1990"))); // not a property of Parentage: skipped (CAP-346)
   raises(ValueError, () => store.Person((p: any) => p.parents((a: any) => a.insert((x: any) => x.kind("biological"))))); // the 'parent' link is never set
   raises(TypeError, () => store.Person((p: any) => p.parents({ x: ada }))); // an adjacency takes a Spec
   // --- Validation ---

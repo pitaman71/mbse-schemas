@@ -26,7 +26,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { AttributeError, KeyError, LookupError, ReadOnlyError, ValueError } from "./Errors.js";
+import { AttributeError, KeyError, LookupError, ValueError } from "./Errors.js";
 import * as Mutations from "./Mutations.js";
 import * as Paths from "./Paths.js";
 import * as Changes from "./Changes.js";
@@ -618,7 +618,7 @@ class AdjacencyMember extends Shelled {
    * held is elided, an extension's where its properties are equal too (CAP-117). Where the adjacency holds at most one
    * entry, it must be removed before another. */
   insert(spec: unknown): any {
-    this._builder._check();
+    if (!this._builder._writable) return this._proxy; // skipped, as its mode does not permit it (CAP-346)
     const proxy = makeEntry(this, null, null);
     const entry: Entry = innerOf(proxy);
     if (isFunction(spec)) {
@@ -652,7 +652,7 @@ class AdjacencyMember extends Shelled {
   /** Removes every entry that agrees with `spec`: an entry, linking the same referent, or a template, whose link agrees
    * with every property its callback writes. */
   remove(spec: unknown): any {
-    this._builder._check();
+    if (!this._builder._writable) return this._proxy;
     let template: Entry;
     if (isFunction(spec)) {
       const proxy = makeEntry(this, null, null);
@@ -673,7 +673,7 @@ class AdjacencyMember extends Shelled {
 
   /** Removes every entry. */
   clear(): any {
-    this._builder._check();
+    if (!this._builder._writable) return this._proxy;
     this._store([]);
     return this._proxy;
   }
@@ -693,7 +693,7 @@ class AdjacencyMember extends Shelled {
       throw new TypeError(`${repr(this._members.name)} takes an iterable of what it links, or of entries, a mapping, or a `
         + `callback taking the adjacency; got ${repr(spec)}`);
     }
-    this._builder._check();
+    if (!this._builder._writable) return this._builder._proxy;
     for (let item of spec) {
       item = Proxies._deref(item);
       let referent: any;
@@ -859,7 +859,7 @@ class Entry extends Shelled {
 
   /** Gives a record's entry a new record, with `fields` written: in the adjacency's place, where it is held. */
   _replaceRecord(fields: Record<string, unknown>): void {
-    if (this._index !== null) this._adjacency._builder._check();
+    if (this._index !== null && !this._adjacency._builder._writable) return;
     this._referent = Object.assign(Object.create(Object.getPrototypeOf(this._referent)), this._referent, fields);
     if (this._index !== null) this._adjacency._replace(this._index, this._referent);
   }
@@ -875,9 +875,9 @@ class Entry extends Shelled {
     if (name !== null && (typeof name !== "string" || name === "")) {
       throw new TypeError(`a name is non-empty text, got ${repr(name)}`);
     }
+    if (this._index !== null && !this._adjacency._builder._writable) return;
     this._name = name as string | null;
     if (this._index !== null) { // an entry held: its referent is renamed in place
-      this._adjacency._builder._check();
       this._adjacency._members.rename(this._adjacency._builder._working, this._referent, [name].join("")); // null as ""
       this._adjacency._store(this._adjacency._held());
     }
@@ -1102,7 +1102,7 @@ class Link extends Shelled {
   _call(spec: unknown): unknown {
     const entry = this._entry;
     const members = this._members();
-    if (entry._index !== null) entry._adjacency._builder._check();
+    if (entry._index !== null && !entry._adjacency._builder._writable) return entry._proxy;
     if (entry._records() !== null && Array.isArray(spec)) { // a reference: a list of what it links
       if (spec.length !== 1) throw new TypeError(`link ${repr(members.link)} links one schema, got ${spec.length}`);
       spec = spec[0];
@@ -1232,7 +1232,7 @@ class SpecProp extends ValueProp {
  * mapping an item as plain data, read within the symbols' schemas; given a spec, it holds it in place of its own. Each
  * item is written through the `Mutations` builders. */
 function specCall(builder: Builder, state: any, specs: unknown): unknown {
-  builder._check();
+  if (!builder._writable) return builder._proxy;
   const store: any = builder._store;
   if (Proxies._isContaining(Proxies._durable(specs))) {
     state.as_value(specs);
@@ -1514,15 +1514,8 @@ abstract class Builder extends Shelled {
     return this.update();
   }
 
-  _check(): void {
-    if (!this._writable) {
-      const noun = (this.constructor as typeof Builder)._noun;
-      throw new ReadOnlyError(`${noun} read through a link is read-only; write it by calling the link with a callback`);
-    }
-  }
-
   _write(prop: Prop, value: unknown): void {
-    this._check();
+    if (!this._writable) return; // skipped: a referent read through a link is read-only (CAP-346)
     prop.put(this._working, value);
     this._written.push(prop);
   }

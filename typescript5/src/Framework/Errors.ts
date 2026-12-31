@@ -3,7 +3,8 @@
  *
  * Wrong types raise the built-in `TypeError`. The others mirror Python's built-in exceptions of the same names;
  * `KeyError` is a `LookupError`, as in Python. Problems in data being decoded raise `DecodeError`, the framework's
- * own class, which carries a one-line reason and, where known, a location.
+ * own class, which carries a one-line reason and, where known, a location. A write that a visitor's mode, or the value,
+ * forbids throws nothing: the visitor skips it ([CAP-346: a visitor skips an access that its mode does not permit](mbse:mbse-basis/docs/capabilities/CAP-346.md)).
  */
 
 export class ValueError extends Error {
@@ -24,12 +25,6 @@ export class KeyError extends LookupError {
 
 export class NotImplementedError extends Error {
   override name = "NotImplementedError";
-}
-
-/** A write that a visitor's mode, or the value, forbids: refused, never silently lost (mbse-basis PRI-002). The one raise
- * of the visitor protocol; a `TypeError`, as in Python. */
-export class ReadOnlyError extends TypeError {
-  override name = "ReadOnlyError";
 }
 
 export interface Location {

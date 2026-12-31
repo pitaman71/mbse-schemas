@@ -199,13 +199,13 @@ store.transaction(() => {
 
   // --- Store corner cases ---
 
-  // Each is refused before it writes.
+  // Each is refused before it writes, but a write to a member the schema lacks, which is skipped.
   raises(ValueError, () => store.Schemas.OfObject((o: any) => o.name("Sample"))); // a named schema's identity is its name, which Sample holds
   raises(AttributeError, () => store.Unregistered((u: any) => u));
   raises(TypeError, () => store.Product()); // a callback, an object and a callback, or an object
   raises(TypeError, () => store.Prices((p: any) => p)); // no relation builder is exposed
   raises(TypeError, () => store.Product(jpy)); // the source instance must have the builder's schema
-  raises(TypeError, () => store.Product((p: any) => p.colour("red"))); // not a property or adjacency: it reads as empty, and refuses a write
+  assert(store.Product((p: any) => p.colour("red")).colour.get() === null); // not a property or adjacency: it reads as empty, and skips a write (CAP-346)
   raises(AttributeError, () => {
     (widget as any).sku = "W-2"; // instances are read-only
   });

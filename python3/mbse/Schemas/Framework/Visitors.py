@@ -14,8 +14,8 @@ The methods of `Visitors.OfObject` and `Visitors.OfEntry` are named `as_*`, a pr
 every protocol has `as_schema()`, the schema it visits.
 
 Reads never raise. Every callback is called: a visitor handed over for an absent value, for a value of another kind,
-or for a member the schema lacks, reads as empty (`get()` None, nothing to iterate). The one raise is a write that the
-visitor's mode, or the value, forbids: `Errors.ReadOnlyError`. A write that loses nothing does not raise: inserting an
+or for a member the schema lacks, reads as empty (`get()` None, nothing to iterate). Nor does a write that the visitor's mode,
+or the value, forbids: the visitor skips it, and returns as it would after the write ([CAP-346: a visitor skips an access that its mode does not permit](mbse:mbse-basis/docs/capabilities/CAP-346.md)). A write that loses nothing does not raise either: inserting an
 entry equal to one a set relation holds elides it, and removing where no entry agrees removes nothing. A member is
 written by calling it, never by assignment: assigning to any visitor's member raises `AttributeError`.
 

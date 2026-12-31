@@ -33,7 +33,6 @@ from typing import Any, ClassVar, Generic, TypeVar
 
 from . import Proxies
 from . import Schemas as S
-from .Errors import ReadOnlyError
 from .Proxies import _Dunders, _Empty, _Properties, _Unassignable
 
 __all__ = [
@@ -490,7 +489,8 @@ class _AdjacencyMember(_Unassignable):
         """Adds an entry, linking a referent: given to the entry's link, or built through it; an entry linking a
         referent held is elided, an extension's where its properties are equal too (CAP-117). Where the adjacency holds
         at most one entry, it must be removed before another."""
-        self._builder._check()
+        if not self._builder._writable:  # skipped, as its mode does not permit it (CAP-346)
+            return self
         entry = _Entry(self)
         if _is_function(spec):
             _visit(spec, entry)
@@ -520,7 +520,8 @@ class _AdjacencyMember(_Unassignable):
     def remove(self, spec: Any) -> _AdjacencyMember:
         """Removes every entry that agrees with `spec`: an entry, linking the same referent, or a template, whose link
         agrees with every property its callback writes."""
-        self._builder._check()
+        if not self._builder._writable:
+            return self
         if _is_function(spec):
             template = _Entry(self)
             _visit(spec, template)
@@ -537,7 +538,8 @@ class _AdjacencyMember(_Unassignable):
 
     def clear(self) -> _AdjacencyMember:
         """Removes every entry."""
-        self._builder._check()
+        if not self._builder._writable:
+            return self
         self._store([])
         return self
 
@@ -555,7 +557,8 @@ class _AdjacencyMember(_Unassignable):
         if isinstance(spec, (str, bytes)) or not isinstance(spec, Iterable):
             raise TypeError(f"{self._members.name!r} takes an iterable of what it links, or of entries, a mapping, or a "
                             f"callback taking the adjacency; got {spec!r}")
-        self._builder._check()
+        if not self._builder._writable:
+            return self._builder
         for item in spec:
             item = Proxies._deref(item)
             values: dict[str, Any] = {}  # an extension's entry's properties (CAP-117)
@@ -708,8 +711,8 @@ class _Entry(_Unassignable):
 
     def _replace(self, **fields: Any) -> None:
         """Gives a record's entry a new record, with `fields` written: in the adjacency's place, where it is held."""
-        if self._index is not None:
-            self._adjacency._builder._check()
+        if self._index is not None and not self._adjacency._builder._writable:
+            return
         self._referent = dataclasses.replace(self._referent, **fields)
         if self._index is not None:
             self._adjacency._replace(self._index, self._referent)
@@ -717,9 +720,10 @@ class _Entry(_Unassignable):
     def _rename(self, name: str | None) -> None:
         if name is not None and (not isinstance(name, str) or not name):
             raise TypeError(f"a name is non-empty text, got {name!r}")
+        if self._index is not None and not self._adjacency._builder._writable:
+            return
         self._name = name
         if self._index is not None:  # an entry held: its referent is renamed in place
-            self._adjacency._builder._check()
             self._adjacency._members.rename(self._adjacency._builder._working, self._referent, name or "")
             self._adjacency._store(self._adjacency._held())
 
@@ -905,8 +909,8 @@ class _Link(_Unassignable):
 
     def __call__(self, spec: Any) -> _Entry:
         entry, members = self._entry, self._members()
-        if entry._index is not None:
-            entry._adjacency._builder._check()
+        if entry._index is not None and not entry._adjacency._builder._writable:
+            return entry
         if entry._records() is not None and isinstance(spec, (list, tuple)):  # a reference: a list of what it links
             if len(spec) != 1:
                 raise TypeError(f"link {members.link!r} links one schema, got {len(spec)}")
@@ -1064,13 +1068,9 @@ class _Builder(_Unassignable, Generic[D]):
         """A referent edited through its link: updated, as a reference object is."""
         return self.update()
 
-    def _check(self) -> None:
-        if not self._writable:
-            raise ReadOnlyError(f"{self._noun} read through a link is read-only; write it by calling the link with a "
-                                "callback")
-
     def _write(self, prop: _Prop, value: Any) -> None:
-        self._check()
+        if not self._writable:  # skipped: a referent read through a link is read-only (CAP-346)
+            return
         prop.put(self._working, value)
         self._written.append(prop)
 
@@ -1178,7 +1178,8 @@ class _Spec(Proxies._Property):
         from . import Plain, Transactions
 
         builder = self._parent
-        builder._check()
+        if not builder._writable:
+            return builder
         store = self._store
         if isinstance(Proxies._durable(specs), Proxies._Containing):
             self.as_value(specs)

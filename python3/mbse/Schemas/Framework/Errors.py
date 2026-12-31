@@ -1,8 +1,8 @@
 """Errors: the framework's own error classes.
 
 Mistakes in the calling program raise Python's built-in exceptions. A write that a visitor's mode, or the value,
-forbids raises `ReadOnlyError`, a `TypeError`: the one raise of the visitor protocol. Problems in data being decoded
-raise `DecodeError`, which carries a one-line reason and, where known, a location: a line and column in text, or a
+forbids raises nothing: the visitor skips it ([CAP-346: a visitor skips an access that its mode does not permit](mbse:mbse-basis/docs/capabilities/CAP-346.md)).
+Problems in data being decoded raise `DecodeError`, which carries a one-line reason and, where known, a location: a line and column in text, or a
 path in plain data. See [CAP-159: error handling during deserialization is consistent across Python3 and Typescript5 bindings](mbse:mbse-basis/docs/capabilities/CAP-159.md).
 """
 
@@ -10,13 +10,9 @@ from __future__ import annotations
 
 import json
 import re
-__all__ = ["DecodeError", "ReadOnlyError", "path"]
+__all__ = ["DecodeError", "path"]
 
 _IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
-
-
-class ReadOnlyError(TypeError):
-    """A write that a visitor's mode, or the value, forbids: refused, never silently lost (mbse-basis PRI-002)."""
 
 
 class DecodeError(ValueError):
